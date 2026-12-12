@@ -1,6 +1,6 @@
 # G-Police: Recommissioned — Windows x64
 
-This is **M4Ri0Cz's Windows fork** of [CynicMimic's G-Police: Recommissioned](https://github.com/CynicMimic/gpolice-recommissioned),
+This is an unofficial Windows x64 port of [CynicMimic's G-Police: Recommissioned](https://github.com/CynicMimic/gpolice-recommissioned),
 based on upstream Beta 3 (`084455cc868afd4263c7ea6ecf2c9ea7574f9d8b`).
 It runs the first game's translated PC OEM executable through the native renderer
 on Windows x64. Known graphical artifacts and full-campaign playtesting remain
