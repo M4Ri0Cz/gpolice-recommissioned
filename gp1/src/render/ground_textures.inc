@@ -14,6 +14,11 @@
  * texture-coordinate units. Unknown, emissive or incomplete textures keep the
  * original. A composite is rebuilt when its coarse or source textures change
  * generation (gamma, filtering or mission reloads). */
+/* Windows headers define the obsolete near keyword as an empty macro.
+ * Keep the frozen layout table and its field names byte-for-byte unchanged. */
+#if defined(_WIN32) && defined(near)
+#undef near
+#endif
 #include "ground_layout.h"
 static uint64_t ground_label[GP_RENDER_TEXTURE_CAPACITY];
 static uint8_t *ground_pixels[GP_RENDER_TEXTURE_CAPACITY];

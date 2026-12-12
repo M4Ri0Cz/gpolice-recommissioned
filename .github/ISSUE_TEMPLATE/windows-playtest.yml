@@ -1,0 +1,57 @@
+name: Windows Playtest Bug Report
+description: Report a reproducible GP1 gameplay, graphics, sound or input problem.
+title: "[Windows playtest] "
+body:
+  - type: markdown
+    attributes:
+      value: "Report this fork's Windows build. Redact personal paths. Do not upload game data, translated code or saves."
+  - type: input
+    id: build
+    attributes:
+      label: Build version / source commit
+      description: Include EXE SHA-256 if available; state source-built or private test build.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Windows, CPU, GPU, RAM and graphics driver
+    validations:
+      required: true
+  - type: textarea
+    id: graphics
+    attributes:
+      label: Actual graphics and input settings
+      description: Resolution, window/fullscreen, VSync/FPS caps, AA, filtering, shadows, bloom/blur, traffic, renderer and changed controls. A preset name alone is insufficient.
+    validations:
+      required: true
+  - type: input
+    id: mission
+    attributes:
+      label: Mission / location / objective
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce and frequency
+      description: Include the input/action that triggers it and whether a fresh restart changes the result.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots, short video and sanitized diagnostics
+      description: Attach visual evidence here; remove personal details and unrelated windows. Describe what is visible and give timestamps for videos.

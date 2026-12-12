@@ -1,6 +1,6 @@
 --- a/runtime/win32hle/guest_mem.c
 +++ b/runtime/win32hle/guest_mem.c
-@@ -37,6 +37,56 @@
+@@ -46,6 +46,57 @@
  #ifdef HLE_FLAT
  /* ================================================================ flat */
  
@@ -36,13 +36,14 @@
 +static void flat_remove(size_t at) {
 +    memmove(flat_ranges+at,flat_ranges+at+1,(flat_count-at-1)*sizeof *flat_ranges);flat_count--;
 +}
-+static void flat_free(void *p,size_t size,int vm) {
++static int flat_free(void *p,size_t size,int vm) {
++    int ok=0;
 +    pthread_mutex_lock(&flat_lock);size_t at=flat_lower((uintptr_t)p);
 +    if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
-+        if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0)flat_remove(at);}
-+        else {flat_remove(at);free(p);}
++        if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0){flat_remove(at);ok=1;}}
++        else {flat_remove(at);free(p);ok=1;}
 +    }
-+    pthread_mutex_unlock(&flat_lock);
++    pthread_mutex_unlock(&flat_lock);return ok;
 +}
 +static void *flat_resize(void *p,size_t size) {
 +    pthread_mutex_lock(&flat_lock);size_t at=flat_lower((uintptr_t)p);void *next=NULL;
@@ -57,17 +58,24 @@
  #ifdef __EMSCRIPTEN__
  /* WebAssembly: one linear memory, and a guest VA is an address in it. There
   * is no mmap at a fixed address and no protection, so a fixed reservation
-@@ -104,15 +154,20 @@
+@@ -119,12 +170,11 @@
                     MAP_PRIVATE | MAP_ANONYMOUS | (va ? MAP_FIXED_NOREPLACE : 0), -1, 0);
      if (p == MAP_FAILED) return 0;
      if (va && (uint32_t)(uintptr_t)p != (va & ~0xFFFFu)) { munmap(p, size); return 0; }
 +    if(!flat_add(p,size)){munmap(p,size);return 0;}
      return (uint32_t)(uintptr_t)p;
  }
--void hle_vm_release(uint32_t va, uint32_t size) { munmap((void *)(uintptr_t)va, size); }
-+void hle_vm_release(uint32_t va, uint32_t size) { flat_free((void *)(uintptr_t)va,size,1); }
+-int hle_vm_release_checked(uint32_t va, uint32_t size) {
+-    return munmap((void *)(uintptr_t)va, size) == 0;
+-}
+-void hle_vm_release(uint32_t va, uint32_t size) { (void)hle_vm_release_checked(va, size); }
++int hle_vm_release_checked(uint32_t va, uint32_t size) { return flat_free((void *)(uintptr_t)va,size,1); }
++void hle_vm_release(uint32_t va, uint32_t size) { (void)hle_vm_release_checked(va,size); }
  void hle_vm_zero(uint32_t va, uint32_t size)    { madvise((void *)(uintptr_t)va, size, MADV_DONTNEED); }
  #endif /* !__EMSCRIPTEN__ */
+ 
+@@ -134,8 +184,12 @@
+ }
  
  void *hle_heap_alloc(uint32_t n, int zero) {
 +    if(n>SIZE_MAX-HDR)return NULL;
@@ -79,7 +87,7 @@
      ((uint32_t *)p)[0] = n, ((uint32_t *)p)[1] = MAGIC;
      return p + HDR;
  }
-@@ -120,12 +175,21 @@
+@@ -143,12 +197,21 @@
      if (!u) return;
      if (!hle_heap_ok(u)) { fprintf(stderr, "[win32hle] free of a block this heap did not hand out: %p\n", u); return; }
      ((uint32_t *)((uint8_t *)u - HDR))[1] = 0;
@@ -102,7 +110,7 @@
      if (!p) return NULL;
      ((uint32_t *)p)[0] = n;
      if (zero && n > old) memset(p + HDR + old, 0, n - old);
-@@ -515,7 +579,20 @@
+@@ -910,7 +973,20 @@
  
  #ifdef HLE_FLAT
  int hle_vm_read(uint32_t va, void *out, size_t size) {

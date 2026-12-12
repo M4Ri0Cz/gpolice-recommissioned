@@ -1,25 +1,42 @@
-# Contributing to G-Police: Recommissioned
+# Contributing to the Windows fork
 
-Playtest reports, documentation fixes and code changes are welcome. The [contributor build guide](https://github.com/CynicMimic/gpolice-recommissioned/blob/main/gp1/BUILDING.md) covers the first game. The [sequel guide](gp2/README.md) covers Weapons of Justice and GPed. Start with the [documentation index](gp1/docs/README.md) to find the component you want to change.
+Windows work targets GP1 in `gp1/`. Start a focused `fix/<topic>` branch from
+`windows`, explain a reproducible problem and include appropriate tests. Keep
+`main` and `beta-3` as clean upstream references. Propose substantial architecture
+or scope changes in Discussions first. GP2, GPed, an installer and a replacement
+renderer are not implied by Windows GP1 support.
 
-## Contributions and credit
+Use the [issue templates](https://github.com/M4Ri0Cz/gpolice-recommissioned/issues/new/choose).
+Include build/commit, hardware/driver, actual graphics values, mission and steps.
+Redact personal paths/usernames and unrelated applications from evidence. Never
+upload disc images, original resources/executables, translated OEM code or saves.
 
-By submitting original code or documentation for inclusion in the port, you offer it under the [port license](LICENSE.md). You retain copyright and give the maintainer permission to review, adapt, merge and distribute the contribution under those terms. Submit work you have the right to contribute. Identify any third-party material and its terms in the pull request.
+Follow [BUILDING](BUILDING.md) and [the documentation policy](gp1/docs/DOCUMENTATION.md).
+Explain behavior, ownership, failure paths and actual validation in the current
+feature guide. Preserve all attribution and the license. A successful build is
+not gameplay or independent QA acceptance. State checks skipped for missing
+optional inputs. Never manually repair translated C: change its source hook or
+reproducible project patch and regenerate it.
 
-The maintainer decides which changes enter the official branch and releases. When your contribution is accepted, we credit you in [CREDITS.md](CREDITS.md). Include your preferred public name or handle and a short description of your contribution in the pull request. If you already have a credit, you can update that entry.
+Preserve Windows guest ABI/error contracts, checked memory and file roots,
+configuration atomicity and isolated profiles. Graphics work must respect GL
+context ownership, copied command/job lifetimes and ordered shutdown. Use owned
+silent displays/private data for automated tests, at most four compiler jobs
+(one or two under load), and never alter another project's processes, system
+settings or shared dependencies. Avoid unrelated refactoring.
 
-You may also maintain a fork and publish your own free releases under the port license. Keep all earlier credits, add your contributors and include the credits file with your source and release packages. You can release a fork independently of any decision on your pull request.
+Pull requests should describe the trigger, resulting behavior, reasoning, exact
+targeted checks and remaining limits. Any public binary release needs a separate
+content/dependency/license review; this source branch does not authorize
+redistributing game data or optional artwork.
 
-## Help with a playtest
+## Maintainer publication sequence
 
-Open **Issues** and search for the symptom. If someone has already reported it, add a comment with your beta tag, Linux version, hardware and the steps that reproduced it. An independent confirmation on a different GPU or controller helps narrow down the cause. For a new problem, choose **New issue → Playtest bug report**. A documentation correction can also go straight into a pull request.
-
-## Propose a change
-
-1. Choose one problem. You can browse issues labelled `good first issue` or `help wanted` when available. For a larger feature, describe the idea in an issue first so you and the maintainer can agree on what the change should do.
-2. Click **Fork** on the project page to create a copy under your account. To work locally, open **Code** on your fork, copy its clone URL and use `git clone` with that URL. Create a branch for the change, for example `git switch -c improve-disc-error`. For a small text edit you can use GitHub’s pencil button and follow the prompts in your browser. [GitHub’s first-contribution walkthrough](https://docs.github.com/en/get-started/exploring-projects-on-github/contributing-to-a-project)
-3. For a port change, build the **branch you edited**. Follow the development build instructions in the source checkout. When testing installer changes, package your edited installer and follow the [Beta 2 installer guide](gp2/tools/beta2/INSTALL.md) with your own supported game media. Try the affected action and record the result. For a docs change, check the instructions or links you edited.
-4. Review `git status` and stage the specific files you changed. Commit them with a short description and push your branch to your fork. Keep original game files, extracted assets, translated game code, snapshots, saves, build outputs and raw logs on your computer. Preserve applicable third-party notices.
-5. On GitHub, click **Compare & pull request**. Set the base to the main project’s `main` and the head to your branch. Describe what changed, the issue it addresses, and how you tested it. Mention any part you could not test. If the change fixes issue 12, writing `Fixes #12` connects the two. Check **Files changed** before submitting.
-
-The maintainer reviews the proposal and may request an adjustment. Push follow-up commits to the same branch to update the open pull request.
+After final publication QA and explicit owner approval, push the `windows`
+branch. The owner then sets `windows` as the GitHub default branch and checks
+that the repository landing page shows this fork's README and that all three
+forms appear: Windows Playtest Bug Report, Installation & Compatibility Issue,
+and Feature Request. Issue forms are taken from the default branch, so their
+presence on an unpushed/non-default branch is not live GitHub verification.
+Keep `main` and `beta-3` as clean upstream branches. This documented sequence
+does not authorize an automatic push, default-branch change or public release.

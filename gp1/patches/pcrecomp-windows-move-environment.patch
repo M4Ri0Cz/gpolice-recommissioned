@@ -1,0 +1,393 @@
+diff --git a/runtime/win32hle/kernel32_crt.c b/runtime/win32hle/kernel32_crt.c
+--- a/runtime/win32hle/kernel32_crt.c
++++ b/runtime/win32hle/kernel32_crt.c
+@@ -23,0 +24,4 @@
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#else
+@@ -27,0 +32 @@
++#endif
+@@ -131,0 +137 @@
++#ifndef C1_UPPER
+@@ -140,0 +147 @@
++#endif
+@@ -383,0 +391,3 @@
++#ifdef _WIN32
++#include "kernel32_environment_win32.inc"
++#else
+@@ -428,0 +439,2 @@
++
++#endif
+@@ -552,0 +565,4 @@
++#ifdef _WIN32
++    { "SetEnvironmentVariableW",      k_SetEnvironmentVariableW },
++    { "GetEnvironmentVariableW",      k_GetEnvironmentVariableW },
++#endif
+diff --git a/runtime/win32hle/kernel32_file_win32.c b/runtime/win32hle/kernel32_file_win32.c
+--- a/runtime/win32hle/kernel32_file_win32.c
++++ b/runtime/win32hle/kernel32_file_win32.c
+@@ -257,0 +258,10 @@
++static void k_MoveFileA(void) {
++    char *source = guest_string(A32(0));
++    if (!source) RET(0, 2);
++    char *destination = guest_string(A32(1));
++    if (!destination) { free(source); RET(0, 2); }
++    int ok = hle_path_move(source, destination); DWORD error = GetLastError();
++    free(source); free(destination);
++    if (!ok) hle_set_last_error(error ? error : ERROR_ACCESS_DENIED);
++    RET(ok ? 1u : 0u, 2);
++}
+@@ -292,0 +303 @@
++    { "MoveFileA", k_MoveFileA },
+diff --git a/runtime/win32hle/hle_path_win32.inc b/runtime/win32hle/hle_path_win32.inc
+--- a/runtime/win32hle/hle_path_win32.inc
++++ b/runtime/win32hle/hle_path_win32.inc
+@@ -327 +327,7 @@
+-        if (open_checked(&g_overlay, prefix, 1, NULL)) { *p = saved; free(prefix); free(marker); return 1; }
++        /* Metadata parent directories survive a rolled-back marker. Only an
++         * actual .deleted file marks this component or an ancestor deleted. */
++        WCHAR ancestor[HLE_WPATH]; DWORD attrs = 0;
++        if (swprintf(ancestor, HLE_WPATH, L"%s\\.deleted", prefix) >= 0 &&
++            open_checked(&g_overlay, ancestor, 1, &attrs) && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
++            *p = saved; free(prefix); free(marker); return 1;
++        }
+@@ -854,30 +859,0 @@
+-int hle_path_move(const char *from, const char *to) {
+-    WCHAR *f = guest_to_wide(from), *t = guest_to_wide(to), *src = alloc_wpath(), *dst = alloc_wpath(), *base = alloc_wpath(); DWORD attrs;
+-    if (!f || !t || !src || !dst || !base) { free(f); free(t); free(src); free(dst); free(base); return 0; }
+-    AcquireSRWLockExclusive(&g_path_lock);
+-    int exists = host_path_w(f, src, 0, &attrs);
+-    int dest_exists = host_path_w(t, dst, 0, NULL);
+-    if (dest_exists) { path_fail(ERROR_ALREADY_EXISTS); exists = 0; goto done; }
+-    SetLastError(ERROR_SUCCESS);
+-    if (!exists || !g_overlay.path || !base_host_path_w(f, base, 1, NULL) || !path_under(base, g_overlay_base.path)) { path_fail(ERROR_ACCESS_DENIED); exists = 0; goto done; }
+-    int had_source_marker = marker_exists(base);
+-    if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
+-        WCHAR *ovsrc = alloc_wpath();
+-        if (!ovsrc || !map_base_to_overlay(base, ovsrc, 1, 1) || !path_empty_union(base, ovsrc)) { free(ovsrc); exists = 0; goto done; }
+-        free(ovsrc);
+-        if (!path_for_write_w(t, dst, 0)) { exists = 0; goto done; }
+-        if (!CreateDirectoryW(dst, NULL)) { path_fail(GetLastError()); exists = 0; goto done; }
+-        if (!delete_path_w(f, 1, 1)) { DWORD e = GetLastError(); RemoveDirectoryW(dst); path_fail(e); exists = 0; goto done; }
+-        hle_path_changed(); goto done;
+-    }
+-    if (!valid_component(wcsrchr(dst, L'\\') ? wcsrchr(dst, L'\\') + 1 : dst,
+-                         wcslen(wcsrchr(dst, L'\\') ? wcsrchr(dst, L'\\') + 1 : dst))) { path_fail(ERROR_INVALID_NAME); exists = 0; goto done; }
+-    if (!path_for_write_w(t, dst, 0)) { exists = 0; goto done; }
+-    if (path_under(src, g_overlay.path)) {
+-        if (!MoveFileExW(src, dst, MOVEFILE_WRITE_THROUGH)) { path_fail(GetLastError()); exists = 0; goto done; }
+-    } else if (!copy_new(src, dst)) { exists = 0; goto done; }
+-    if (!had_source_marker && !delete_path_w(f, 0, 1)) { DWORD e = GetLastError(); DeleteFileW(dst); path_fail(e); exists = 0; goto done; }
+-    hle_path_changed();
+-done:
+-    ReleaseSRWLockExclusive(&g_path_lock); free(f); free(t); free(src); free(dst); free(base); return exists;
+-}
+@@ -940,0 +917 @@
++#include "hle_move_win32.inc"
+diff --git a/runtime/win32hle/kernel32_environment_win32.inc b/runtime/win32hle/kernel32_environment_win32.inc
+new file mode 100644
+--- /dev/null
++++ b/runtime/win32hle/kernel32_environment_win32.inc
+@@ -0,0 +1,142 @@
++/* Guest-only UTF-16 environment. Calls are serialized by the HLE machine lock;
++ * never consult or mutate the host process environment. ANSI uses HLE CP1252. */
++typedef struct guest_env_entry {
++    WCHAR *name, *value;
++    struct guest_env_entry *next;
++} guest_env_entry;
++typedef struct guest_env_snapshot {
++    void *bytes; int wide;
++    struct guest_env_snapshot *next;
++} guest_env_snapshot;
++static guest_env_entry *guest_environment;
++static guest_env_snapshot *guest_environment_snapshots;
++static int guest_environment_ready;
++
++static WCHAR *env_guest_string(uint32_t va, int wide) {
++    if (!va) { hle_set_last_error(ERROR_INVALID_PARAMETER); return NULL; }
++    WCHAR *out = malloc(32768u * sizeof *out);
++    if (!out) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
++    for (uint32_t i = 0; i <= 32767u; ++i) {
++        uint32_t width = wide ? 2u : 1u;
++        uint64_t at = (uint64_t)va + (uint64_t)i * width;
++        unsigned char unit[2] = {0};
++        if (at + width > 0x100000000ull || !hle_vm_read((uint32_t)at, unit, width)) {
++            free(out); hle_set_last_error(ERROR_NOACCESS); return NULL;
++        }
++        if (wide) out[i] = (WCHAR)(unit[0] | ((uint16_t)unit[1] << 8));
++        else if (!MultiByteToWideChar(1252, 0, (char *)unit, 1, out + i, 1)) {
++            free(out); hle_set_last_error(ERROR_NO_UNICODE_TRANSLATION); return NULL;
++        }
++        if (!unit[0] && (!wide || !unit[1])) {
++            out[i] = 0;
++            for (uint32_t j = 0; j < i; ++j) {
++                if (out[j] >= 0xd800 && out[j] <= 0xdbff) {
++                    if (++j >= i || out[j] < 0xdc00 || out[j] > 0xdfff) {
++                        free(out); hle_set_last_error(ERROR_NO_UNICODE_TRANSLATION); return NULL;
++                    }
++                } else if (out[j] >= 0xdc00 && out[j] <= 0xdfff) {
++                    free(out); hle_set_last_error(ERROR_NO_UNICODE_TRANSLATION); return NULL;
++                }
++            }
++            return out;
++        }
++    }
++    free(out); hle_set_last_error(ERROR_INVALID_PARAMETER); return NULL;
++}
++static int env_initialize(void) {
++    if (guest_environment_ready) return 1;
++    guest_env_entry *a = calloc(1, sizeof *a), *b = calloc(1, sizeof *b);
++    if (a && b) {
++        a->name = _wcsdup(L"PATH"); a->value = _wcsdup(L"C:\\WINDOWS\\SYSTEM32;C:\\WINDOWS");
++        b->name = _wcsdup(L"WINDIR"); b->value = _wcsdup(L"C:\\WINDOWS");
++        if (a->name && a->value && b->name && b->value) {
++            a->next = b; guest_environment = a; guest_environment_ready = 1; return 1;
++        }
++    }
++    if (a) { free(a->name); free(a->value); free(a); }
++    if (b) { free(b->name); free(b->value); free(b); }
++    hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); return 0;
++}
++static guest_env_entry **env_find(const WCHAR *name) {
++    guest_env_entry **link = &guest_environment;
++    while (*link && CompareStringOrdinal((*link)->name, -1, name, -1, TRUE) != CSTR_EQUAL)
++        link = &(*link)->next;
++    return link;
++}
++static void env_set(int wide) {
++    WCHAR *name = env_guest_string(A32(0), wide), *value = NULL;
++    if (!name) RET(0, 2);
++    if (!*name || wcschr(name, L'=')) { free(name); hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 2); }
++    if (A32(1) && !(value = env_guest_string(A32(1), wide))) { free(name); RET(0, 2); }
++    if (!env_initialize()) { free(name); free(value); RET(0, 2); }
++    guest_env_entry **link = env_find(name), *entry = *link;
++    if (!value) {
++        if (entry) { *link = entry->next; free(entry->name); free(entry->value); free(entry); }
++        free(name); RET(1, 2);
++    }
++    if (entry) { free(entry->value); entry->value = value; free(name); }
++    else {
++        entry = calloc(1, sizeof *entry);
++        if (!entry) { free(name); free(value); hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 2); }
++        entry->name = name; entry->value = value; *link = entry;
++    }
++    RET(1, 2);
++}
++static void env_get(int wide) {
++    WCHAR *name = env_guest_string(A32(0), wide);
++    if (!name) RET(0, 3);
++    if (!env_initialize()) { free(name); RET(0, 3); }
++    guest_env_entry *entry = *env_find(name); free(name);
++    if (!entry) { hle_set_last_error(ERROR_ENVVAR_NOT_FOUND); RET(0, 3); }
++    uint32_t units = wide ? (uint32_t)wcslen(entry->value) + 1u :
++        (uint32_t)WideCharToMultiByte(1252, 0, entry->value, -1, NULL, 0, NULL, NULL);
++    if (!units) { hle_set_last_error(ERROR_NO_UNICODE_TRANSLATION); RET(0, 3); }
++    if (A32(2) < units) RET(units, 3);
++    size_t bytes = (size_t)units * (wide ? 2u : 1u); void *buffer = malloc(bytes);
++    if (!buffer) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 3); }
++    if (wide) memcpy(buffer, entry->value, bytes);
++    else WideCharToMultiByte(1252, 0, entry->value, -1, buffer, (int)units, NULL, NULL);
++    int ok = A32(1) && (uint64_t)A32(1) + bytes <= 0x100000000ull && hle_vm_write(A32(1), buffer, bytes);
++    free(buffer);
++    if (!ok) { hle_set_last_error(ERROR_NOACCESS); RET(0, 3); }
++    if (units == 1) hle_set_last_error(ERROR_SUCCESS);
++    RET(units - 1u, 3);
++}
++static void env_strings(int wide) {
++    if (!env_initialize()) RET(0, 0);
++    size_t units = 1;
++    for (guest_env_entry *e = guest_environment; e; e = e->next) {
++        units += wcslen(e->name) + wcslen(e->value) + 2;
++    }
++    if (units == 1) units = 2;
++    if (units > UINT32_MAX / 2) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 0); }
++    WCHAR *block = calloc(units, sizeof *block); guest_env_snapshot *snapshot = malloc(sizeof *snapshot);
++    if (!block || !snapshot) { free(block); free(snapshot); hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 0); }
++    WCHAR *at = block;
++    for (guest_env_entry *e = guest_environment; e; e = e->next) {
++        size_t n = wcslen(e->name); memcpy(at, e->name, n * 2); at += n; *at++ = L'=';
++        n = wcslen(e->value); memcpy(at, e->value, (n + 1) * 2); at += n + 1;
++    }
++    uint32_t bytes = wide ? (uint32_t)(units * 2) : (uint32_t)units;
++    void *copy = hle_alloc(bytes);
++    if (!copy) { free(block); free(snapshot); hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 0); }
++    if (wide) memcpy(copy, block, bytes);
++    else WideCharToMultiByte(1252, 0, block, (int)units, copy, (int)bytes, NULL, NULL);
++    free(block); snapshot->bytes = copy; snapshot->wide = wide;
++    snapshot->next = guest_environment_snapshots; guest_environment_snapshots = snapshot;
++    RETP(copy, 0);
++}
++static void env_free(int wide) {
++    guest_env_snapshot **link = &guest_environment_snapshots;
++    while (*link && (hle_va((*link)->bytes) != A32(0) || (*link)->wide != wide)) link = &(*link)->next;
++    if (!*link) { hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 1); }
++    guest_env_snapshot *old = *link; *link = old->next; hle_free(old->bytes); free(old); RET(1, 1);
++}
++static void k_SetEnvironmentVariableA(void) { env_set(0); }
++static void k_SetEnvironmentVariableW(void) { env_set(1); }
++static void k_GetEnvironmentVariableA(void) { env_get(0); }
++static void k_GetEnvironmentVariableW(void) { env_get(1); }
++static void k_GetEnvironmentStrings(void) { env_strings(0); }
++static void k_GetEnvironmentStringsW(void) { env_strings(1); }
++static void k_FreeEnvironmentStringsA(void) { env_free(0); }
++static void k_FreeEnvironmentStringsW(void) { env_free(1); }
+diff --git a/runtime/win32hle/hle_move_win32.inc b/runtime/win32hle/hle_move_win32.inc
+new file mode 100644
+--- /dev/null
++++ b/runtime/win32hle/hle_move_win32.inc
+@@ -0,0 +1,154 @@
++/* Included after rooted file helpers. No pathname-based mutation fallback. */
++static int nt_move_publish(HANDLE object, HANDLE parent, const WCHAR *leaf) {
++    size_t chars = wcslen(leaf), bytes = sizeof(FILE_RENAME_INFO) + chars * sizeof(WCHAR);
++    FILE_RENAME_INFO *info = calloc(1, bytes);
++    if (!info) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    info->ReplaceIfExists = FALSE; info->RootDirectory = parent;
++    info->FileNameLength = (DWORD)(chars * sizeof(WCHAR));
++    memcpy(info->FileName, leaf, chars * sizeof(WCHAR));
++    int ok = 0;
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++    extern int hle_test_file_publish_should_fail(void);
++    if (hle_test_file_publish_should_fail()) path_fail(ERROR_ACCESS_DENIED);
++    else
++#endif
++    {
++        IO_STATUS_BLOCK io = {0}; hle_nt_set_information_file_fn set = nt_set_information_file_proc();
++        NTSTATUS status = set ? set(object, &io, info, (ULONG)bytes, FileRenameInformation) : (NTSTATUS)0xC00000BBu;
++        ok = (LONG)status >= 0;
++        if (!ok) path_fail(nt_status_error(status));
++    }
++    free(info); return ok;
++}
++typedef struct {
++    WCHAR source[HLE_WPATH], destination[HLE_WPATH], source_base[HLE_WPATH];
++    WCHAR destination_base[HLE_WPATH], overlay[HLE_WPATH], relative[HLE_WPATH];
++    WCHAR marker[HLE_WPATH], final[HLE_WPATH];
++} move_paths;
++int hle_path_move(const char *from, const char *to) {
++    WCHAR *f = guest_to_wide(from), *t = guest_to_wide(to);
++    move_paths *p = calloc(1, sizeof *p);
++    if (!f || !t || !p) { free(f); free(t); free(p); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    HANDLE source = INVALID_HANDLE_VALUE, staged = INVALID_HANDLE_VALUE;
++    HANDLE source_parent = NULL, destination_parent = NULL, marker_handle = NULL;
++    int ok = 0, source_overlay = 0, created_marker = 0, directory = 0;
++    const hle_root *source_root = NULL; DWORD error = ERROR_SUCCESS, attrs = 0;
++    WCHAR source_leaf[256], leaf[256], temp_leaf[96];
++    AcquireSRWLockExclusive(&g_path_lock);
++    if (!ensure_z_drive()) goto done;
++    if (!host_path_w(f, p->source, 0, &attrs)) {
++        DWORD source_error = GetLastError();
++        if (source_error == ERROR_PATH_NOT_FOUND) {
++            WCHAR *parent = _wcsdup(f);
++            if (parent) {
++                WCHAR *last = wcsrchr(parent, L'\\'), *alt = wcsrchr(parent, L'/');
++                if (!last || (alt && alt > last)) last = alt;
++                if (last) {
++                    if (last == parent + 2 && parent[1] == L':') last[1] = 0; else *last = 0;
++                    DWORD pa = 0;
++                    if (host_path_w(parent, p->final, 0, &pa) && (pa & FILE_ATTRIBUTE_DIRECTORY)) source_error = ERROR_FILE_NOT_FOUND;
++                }
++                free(parent);
++            }
++        }
++        path_fail(source_error); goto done;
++    }
++    SetLastError(ERROR_SUCCESS);
++    if (host_path_w(t, p->destination, 0, NULL)) { path_fail(ERROR_ALREADY_EXISTS); goto done; }
++    error = GetLastError();
++    if (error && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) goto done;
++    SetLastError(ERROR_SUCCESS);
++    base_host_path_w(f, p->source_base, 1, NULL);
++    if (!g_overlay.path || !path_under(p->source_base, g_overlay_base.path)) { path_fail(ERROR_ACCESS_DENIED); goto done; }
++    SetLastError(ERROR_SUCCESS);
++    base_host_path_w(t, p->destination_base, 1, NULL);
++    if (!path_under(p->destination_base, g_overlay_base.path) ||
++        !map_base_to_overlay(p->destination_base, p->overlay, 1, 1) || is_reserved_w(p->overlay)) {
++        path_fail(ERROR_ACCESS_DENIED); goto done;
++    }
++    if (!logical_parent_exists_w(p->destination_base, p->overlay)) { path_fail(ERROR_PATH_NOT_FOUND); goto done; }
++    source_overlay = path_under(p->source, g_overlay.path);
++    source_root = source_overlay ? &g_overlay : &g_overlay_base;
++    directory = !!(attrs & FILE_ATTRIBUTE_DIRECTORY);
++    /* A private tree can be renamed as one object. Merged/base trees retain
++     * the Linux contract: only logically empty directories can be moved. */
++    if (directory) {
++        DWORD base_attrs;
++        int base_exists = open_checked(&g_overlay_base, p->source_base, 0, &base_attrs);
++        if (base_exists && !marker_exists(p->source_base)) {
++            WCHAR overlay_source[HLE_WPATH];
++            if (!map_base_to_overlay(p->source_base, overlay_source, 1, 1) ||
++                !path_empty_union(p->source_base, overlay_source)) goto done;
++        }
++    }
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++    extern void hle_test_file_open_after_resolve(void);
++    hle_test_file_open_after_resolve();
++#endif
++    if (relative_under(p->source, source_root->path, p->relative, HLE_WPATH) <= 0 ||
++        !nt_open_directory_chain(source_root, p->relative, 0, &source_parent, source_leaf, 256)) goto done;
++    ACCESS_MASK access = FILE_READ_ATTRIBUTES | (directory ? FILE_LIST_DIRECTORY : FILE_READ_DATA) |
++                         (source_overlay ? DELETE : 0);
++    if (!nt_open_one(source_parent, source_leaf, access, FILE_SHARE_READ, FILE_OPEN,
++            FILE_OPEN_REPARSE_POINT | (directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE),
++            FILE_ATTRIBUTE_NORMAL, &source, NULL)) goto done;
++    BY_HANDLE_FILE_INFORMATION info;
++    if (!GetFileInformationByHandle(source, &info) || !final_path(source, p->final)) goto done;
++    if (!path_under(p->final, source_root->path) || (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
++        (source_overlay && !directory && info.nNumberOfLinks > 1)) { path_fail(ERROR_ACCESS_DENIED); goto done; }
++    if (relative_under(p->overlay, g_overlay.path, p->relative, HLE_WPATH) <= 0 ||
++        !nt_open_directory_chain(&g_overlay, p->relative, 1, &destination_parent, leaf, 256)) goto done;
++    if (!final_path(destination_parent, p->final) || !path_under(p->final, g_overlay.path)) { path_fail(ERROR_ACCESS_DENIED); goto done; }
++    if (!source_overlay) {
++        for (int i = 0; i < 32; ++i) {
++            swprintf(temp_leaf, 96, L".hle-copyup-%08lX-%08lX", GetCurrentProcessId(), (DWORD)InterlockedIncrement(&g_copy_sequence));
++            if (nt_open_one(destination_parent, temp_leaf, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES |
++                    (directory ? FILE_LIST_DIRECTORY : FILE_WRITE_DATA), 0, FILE_CREATE,
++                    directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
++                    directory ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, &staged, NULL)) break;
++            if (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS) goto done;
++        }
++        if (staged == INVALID_HANDLE_VALUE) { path_fail(ERROR_FILE_EXISTS); goto done; }
++        if (!directory) {
++            BYTE buffer[65536]; uint64_t copied = 0;
++            for (;;) {
++                DWORD got = 0;
++                if (!ReadFile(source, buffer, sizeof buffer, &got, NULL)) goto done;
++                if (!got) break;
++                DWORD at = 0;
++                while (at < got) {
++                    DWORD wrote = 0;
++                    if (!WriteFile(staged, buffer + at, got - at, &wrote, NULL)) goto done;
++                    if (!wrote) { path_fail(ERROR_WRITE_FAULT); goto done; }
++                    at += wrote; copied += wrote;
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++                    extern int hle_test_file_copy_should_fail(uint64_t copied_bytes);
++                    if (hle_test_file_copy_should_fail(copied)) { path_fail(ERROR_DISK_FULL); goto done; }
++#endif
++                }
++            }
++            uint64_t expected = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
++            if (copied != expected) { path_fail(ERROR_READ_FAULT); goto done; }
++            if (!FlushFileBuffers(staged)) goto done;
++            if (!SetFileTime(staged, &info.ftCreationTime, &info.ftLastAccessTime, &info.ftLastWriteTime)) goto done;
++        }
++    }
++    /* Hold a newly created marker handle until no-replace publication either
++     * succeeds or fails. Rollback touches only that exact owned marker. */
++    if (!make_whiteout(p->source_base, p->marker, &created_marker, &marker_handle)) goto done;
++    if (!nt_move_publish(source_overlay ? source : staged, destination_parent, leaf)) goto done;
++    ok = 1; hle_path_changed();
++done:
++    error = ok ? ERROR_SUCCESS : GetLastError();
++    if (!ok && marker_handle) nt_remove_handle(marker_handle);
++    if (marker_handle) CloseHandle(marker_handle);
++    if (!ok && staged != INVALID_HANDLE_VALUE) nt_remove_handle(staged);
++    if (staged != INVALID_HANDLE_VALUE) CloseHandle(staged);
++    if (source != INVALID_HANDLE_VALUE) CloseHandle(source);
++    if (source_parent && source_root && source_parent != source_root->handle) CloseHandle(source_parent);
++    if (destination_parent && destination_parent != g_overlay.handle) CloseHandle(destination_parent);
++    ReleaseSRWLockExclusive(&g_path_lock);
++    free(f); free(t); free(p);
++    if (!ok) path_fail(error ? error : ERROR_ACCESS_DENIED);
++    return ok;
++}

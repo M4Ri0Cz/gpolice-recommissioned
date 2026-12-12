@@ -1,0 +1,10 @@
+--- a/runtime/win32hle/kernel32_file_win32.c
++++ b/runtime/win32hle/kernel32_file_win32.c
+@@ -194,0 +195,5 @@
++static void k_GetFileType(void) {
++    uint32_t handle = A32(0);
++    if (!win_file(handle)) { hle_set_last_error(ERROR_INVALID_HANDLE); RET(0, 1); }
++    hle_set_last_error(ERROR_SUCCESS); RET(FILE_TYPE_DISK, 1);
++}
+@@ -203,0 +208,1 @@
++    { "GetFileType", k_GetFileType },

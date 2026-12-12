@@ -1,5 +1,7 @@
 # Build and test the native Linux port
 
+**Windows fork:** use [the root Windows build guide](../BUILDING.md). The instructions below remain the Linux workflow.
+
 This is the 6 December 2026 Beta 2 contributor source. Run the commands below from the `gp1/` directory. Work in your own checkout on x86-64 Linux. The instructions use Ubuntu or Linux Mint, Python 3.11 or newer, CMake 3.20 or newer, and an OpenGL-capable desktop for playing. Allow several GB for the disc import and generated code. The first build can take tens of minutes.
 
 ## Set up a checkout

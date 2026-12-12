@@ -2,6 +2,9 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "graphics_settings.h"
+#ifdef _WIN32
+#include "windows_startup.h"
+#endif
 #include "opengl_version.h"
 #include <stdio.h>
 #include <errno.h>
@@ -162,7 +165,12 @@ int gp_graphics_first_run(const char *path,GPConfig *c,char *error,size_t size){
  /* Present but off, so a player can switch it on without adding the section. */
  fputs("[Diagnostics]\n; true writes a step-by-step log of each menu-idle attract demo beside the\n"
        "; launcher run.log (or in attract-logs beside this INI). Off by default.\nAttractLog = false\n",f);
- int bad=fflush(f)||fsync(fileno(f));if(fclose(f))bad=1;
+#ifdef _WIN32
+ int bad=fflush(f)||gp_windows_flush_file(f);
+#else
+ int bad=fflush(f)||fsync(fileno(f));
+#endif
+ if(fclose(f))bad=1;
  if(bad){unlink(path);if(size)snprintf(error,size,"Cannot write first-run INI");return 0;}
  next.loaded=1;*c=next;return 1;
 }

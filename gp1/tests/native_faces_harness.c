@@ -31,7 +31,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
 #include <time.h>
 
 uint32_t g_eax, g_ecx, g_edx, g_esp, g_ebx, g_esi, g_edi, g_ebp, g_cur_func;
@@ -380,7 +385,13 @@ static int check(unsigned long cases, unsigned long long seed) {
 }
 
 /* --- Timing: typical city faces, the bridge active and returning at once. */
-static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+static double now(void) {
+#ifdef _WIN32
+    LARGE_INTEGER t,f;QueryPerformanceCounter(&t);QueryPerformanceFrequency(&f);return (double)t.QuadPart/f.QuadPart;
+#else
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;
+#endif
+}
 static void time_one(const char *name, uint8_t lo, uint8_t hi, uint8_t fade, uint32_t lights, uint32_t table_va) {
     rng = 777;
     for (int i = 0; i < 3; i++) for (uint32_t k = 0; k < regions[i].size; k += 4) w32(regions[i].va + k, rnd() & 0x00FF00FFu);
@@ -424,6 +435,15 @@ static void time_one(const char *name, uint8_t lo, uint8_t hi, uint8_t fade, uin
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    /* Match the Linux harness: every guest address is zero-backed. Windows
+     * charges 4 GiB commit, but only touched test pages occupy physical RAM. */
+    void *m=VirtualAlloc(NULL,1ull<<32,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if(!m)return 2;
+    g_mem_base=(ptrdiff_t)(uintptr_t)m;
+    for(unsigned i=0;i<3;i++)
+        if(!VirtualAlloc((void *)((uintptr_t)m+regions[i].va),regions[i].size,MEM_COMMIT,PAGE_READWRITE))return 2;
+#else
     if (UINTPTR_MAX > 0xFFFFFFFFu) {
         void *m = mmap(NULL, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (m == MAP_FAILED) { perror("mmap"); return 2; }
@@ -434,6 +454,7 @@ int main(int argc, char **argv) {
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED) { perror("mmap"); return 2; }
         g_mem_base = 0;
     }
+#endif
     make_table();
     if (argc >= 2 && !strcmp(argv[1], "check"))
         return check(argc > 2 ? strtoul(argv[2], NULL, 10) : 10000, argc > 3 ? strtoull(argv[3], NULL, 10) : 1);

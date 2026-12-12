@@ -1,0 +1,9 @@
+{
+  "source_tag": "v0.2.0-beta.2",
+  "source_commit": "e2df359ff24b9c5072d92bbe4eb0f4bbf7c792da",
+  "release_zip_sha256": "f904c38d28d6373f7dded56f92548467926621bb933f117026e933c6ebdd71fc",
+  "files": {
+    "SettingsFont.bin": "9ce885b0a1d9831008afb8a3e53e39433feaa8aa5e9232c010bd023546e2cf54",
+    "SettingsTitles.bin": "d87b2369642d7d69e2cc514b1d26282e5494d46fca577bfca975049a86ef945b"
+  }
+}

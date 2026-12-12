@@ -365,13 +365,20 @@ void gp_world_dome_end(void) {
 static double ground_configured;
 static double ground_scales[16];static unsigned ground_count;
 static volatile sig_atomic_t ground_index,ground_ready;
+#ifndef _WIN32
 static void ground_next(int sig){(void)sig;if(ground_count)ground_index=(ground_index+1)%(int)ground_count;}
+#endif
 static void ground_setup(void){
     ground_ready=1;const char *cycle=getenv("GP_GROUND_DETAIL_CYCLE"),*one=getenv("GP_GROUND_DETAIL_SCALE");
+#ifdef _WIN32
+    if(cycle){fprintf(stderr,"[ground-detail] GP_GROUND_DETAIL_CYCLE requires POSIX SIGUSR1; use GP_GROUND_DETAIL_SCALE on Windows\n");cycle=NULL;}
+#endif
     const char *text=cycle?cycle:one;if(!text)return;
     char *end;const char *at=text;
     while(*at&&ground_count<16){double v=strtod(at,&end);if(end==at)break;ground_scales[ground_count++]=v;at=*end==','?end+1:end;}
+#ifndef _WIN32
     if(cycle){struct sigaction sa;memset(&sa,0,sizeof sa);sa.sa_handler=ground_next;sigaction(SIGUSR1,&sa,NULL);}
+#endif
     fprintf(stderr,"[ground-detail] prototype scales=%u first=%g\n",ground_count,ground_count?ground_scales[0]:-1.);
 }
 int gp_world_ground_near(uint32_t distance,uint32_t threshold){

@@ -60,7 +60,7 @@ int main(void){
  for(int i=0;i<6;i++){set(&c,"Graphics","TextureFilteringMode",filters[i]);gp_config_resolve(&c);assert(gp_config_int(&c,"Graphics","MipmappedFiltering")== (i>=3));assert(gp_config_int(&c,"Graphics","Anisotropy")== (i==5?4:i==4?2:1));char e[256];assert(!gp_config_validate_opengl(&c,e,sizeof e));}
  set(&c,"Camera","FOVDegrees","70");gp_graphics_step(&c,GP_GRAPHICS_FOV,-1);assert(gp_config_int(&c,"Camera","FOVDegrees")==70);
  set(&c,"Camera","FOVDegrees","90");gp_graphics_step(&c,GP_GRAPHICS_FOV,1);assert(gp_config_int(&c,"Camera","FOVDegrees")==90);
- char name[]="/tmp/gp-graphics-settings-XXXXXX",error[512];int fd=mkstemp(name);assert(fd>=0);
+ char name[4096];const char *private_temp=getenv("TMPDIR");int temporary_n=snprintf(name,sizeof name,"%s/gp-graphics-settings-XXXXXX",private_temp?private_temp:".");assert(temporary_n>0&&(size_t)temporary_n<sizeof name);char error[512];int fd=mkstemp(name);assert(fd>=0);
  FILE *file=fdopen(fd,"w");fputs("; preserve this comment\n[Native]\nConfigVersion=1\n[Mouse]\nSensitivityX=123\n",file);fclose(file);
  GPConfig old;assert(!gp_config_read(&old,name,error,sizeof error));c=old;gp_graphics_upgrade(&c);gp_graphics_preset(&c,2);
  GPConfigChange changes[32];size_t count=gp_graphics_changes(&c,changes,32);assert(count<32);GPConfig out;

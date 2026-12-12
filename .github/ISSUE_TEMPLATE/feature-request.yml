@@ -1,0 +1,25 @@
+name: Feature Request
+description: Propose a focused improvement for the Windows GP1 fork.
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / current behavior
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior and acceptance criteria
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and affected users/platforms
+  - type: textarea
+    id: context
+    attributes:
+      label: Build, settings, mission and examples if relevant
+      description: Optional screenshots/video; no game data, translated code or saves. Larger architecture/scope changes should first be discussed with the maintainer.

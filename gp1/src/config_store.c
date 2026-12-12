@@ -2,6 +2,9 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "config_store.h"
+#ifdef _WIN32
+#include "config_store_windows.inc"
+#else
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -134,3 +137,4 @@ int gp_config_store(const char *path,const GPConfig *expected,const GPConfigChan
                     GPConfig *out,char *error,size_t size) {
     return gp_config_store_checked(path,expected,changes,count,out,NULL,error,size);
 }
+#endif

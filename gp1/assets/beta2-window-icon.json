@@ -1,0 +1,12 @@
+{
+  "tag": "v0.2.0-beta.2",
+  "release_zip_sha256": "f904c38d28d6373f7dded56f92548467926621bb933f117026e933c6ebdd71fc",
+  "deb_member": "gpolice-recommissioned_0.2.0-beta.2-1_all.deb",
+  "tar_prefix": "./usr/share/gpolice-recommissioned/source/gp1/",
+  "files": {
+    "assets/icons/gpolice-recomp.bmp": {
+      "sha256": "3c6e129830d3d67d063eb53ecd94223590e4e1685bb888b735d908a53f7b8c77",
+      "bytes": 262266
+    }
+  }
+}

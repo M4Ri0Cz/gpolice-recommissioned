@@ -1,0 +1,33 @@
+--- a/runtime/win32hle/kernel32.c
++++ b/runtime/win32hle/kernel32.c
+@@ -233,0 +234,12 @@
++#ifdef _WIN32
++/* kernel32_ext.c owns the POSIX version. Windows registers this narrow shim
++ * without pulling that file's unrelated POSIX filesystem implementation in. */
++static void k_GetLocalTime(void) {
++    uint32_t target=A32(0);
++    uint16_t fields[8];
++    hle_win32_local_systemtime(fields);
++    if (!target || !hle_vm_write(target, fields, sizeof fields))
++        hle_fatal("GetLocalTime: invalid guest SYSTEMTIME destination 0x%08X",target);
++    RETV(1);
++}
++#endif
+@@ -611,0 +624,3 @@
++#ifdef _WIN32
++    { "GetLocalTime",       k_GetLocalTime },
++#endif
+--- a/runtime/win32hle/kernel32_host_services.c
++++ b/runtime/win32hle/kernel32_host_services.c
+@@ -83,0 +84,7 @@
++void hle_win32_local_systemtime(uint16_t fields[8]) {
++    SYSTEMTIME value;
++    GetLocalTime(&value);
++    fields[0]=value.wYear; fields[1]=value.wMonth; fields[2]=value.wDayOfWeek;
++    fields[3]=value.wDay; fields[4]=value.wHour; fields[5]=value.wMinute;
++    fields[6]=value.wSecond; fields[7]=value.wMilliseconds;
++}
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -305,0 +306 @@
++void hle_win32_local_systemtime(uint16_t fields[8]);

@@ -1,0 +1,62 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-mingw-ucrt",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/../triplets",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/../cmake/toolchains/windows-llvm-mingw-ucrt.cmake",
+        "GPOLICE_BUILD_GAME": "OFF",
+        "GPOLICE_BUILD_WINDOWS_MEMORY_TEST": "ON",
+        "VCPKG_MANIFEST_DIR": "${sourceDir}/..",
+        "VCPKG_MANIFEST_INSTALL": "ON",
+        "PCRECOMP": "${sourceDir}/third_party/pcrecomp",
+        "GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_KERNEL32_HOST_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_PATH_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_FILE_IO_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_CRASH_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_DEMO_STORAGE_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_CONFIG_STORE_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST": "ON",
+        "GPOLICE_BUILD_WINDOWS_STARTUP_PREFLIGHT": "ON",
+        "GPOLICE_BUILD_WINDOWS_PRODUCTION_PROBE": "ON",
+        "GPOLICE_BUILD_WINDOWS_PRODUCTION": "ON",
+        "GPOLICE_BUILD_WINDOWS_AUDIO_TEST": "ON",
+        "CMAKE_MAKE_PROGRAM": "$env{LLVM_MINGW_ROOT}/bin/ninja.exe",
+        "GPOLICE_CLANG": "$env{LLVM_MINGW_ROOT}/bin/cc.exe",
+        "GPOLICE_WINDRES": "$env{LLVM_MINGW_ROOT}/bin/windres.exe",
+        "GPOLICE_LLVM_READOBJ": "$env{LLVM_MINGW_ROOT}/bin/llvm-readobj.exe",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/../build/windows-dependencies",
+        "VCPKG_APPLOCAL_DEPS": "ON"
+      }
+    },
+    {
+      "name": "windows-debug",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/../build/windows-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "windows-release",
+      "inherits": "windows-base",
+      "binaryDir": "${sourceDir}/../build/windows-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ]
+}

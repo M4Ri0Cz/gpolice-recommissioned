@@ -13,6 +13,11 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #if defined(__SSE__)
 #include <xmmintrin.h>
 #endif
@@ -892,7 +897,14 @@ int gp_native_shadow_surfaces_thread_configure(void){
     const char *option=getenv("GP_RECEIVER_THREAD"),*oracle=getenv("GP_RECEIVER_ORACLE");
     /* The CPUs this process may run on (its affinity, so taskset counts),
      * or the online CPUs when the affinity cannot be read. */
+#ifdef _WIN32
+    DWORD_PTR allowed=0,system=0;long cpus=0;
+    if(GetProcessAffinityMask(GetCurrentProcess(),&allowed,&system))
+        while(allowed){cpus+=(long)(allowed&1);allowed>>=1;}
+    if(cpus<1){SYSTEM_INFO info;GetSystemInfo(&info);cpus=(long)info.dwNumberOfProcessors;}
+#else
     long cpus=sysconf(_SC_NPROCESSORS_ONLN);
+#endif
 #if defined(__linux__)
     cpu_set_t allowed;
     if(!sched_getaffinity(0,sizeof allowed,&allowed))cpus=CPU_COUNT(&allowed);
@@ -928,7 +940,11 @@ int gp_native_shadow_surfaces_thread_configure(void){
         if(pthread_create(&q.thread,NULL,worker,NULL)){
             fprintf(stderr,"[native-shadow-surfaces] receiver thread could not start; receivers inline\n");
             sem_destroy(&q.wake);sem_destroy(&q.done);free(q.ring);q.ring=NULL;q.on=0;on=0;reason="thread start failed";
-        }else{q.started=1;pthread_setname_np(q.thread,"gp-receivers");}
+        }else{q.started=1;
+#ifndef _WIN32
+            pthread_setname_np(q.thread,"gp-receivers");
+#endif
+        }
     }
     fprintf(stderr,"[native-shadow-surfaces] receiver thread %s (%s, %ld CPU%s available%s)%s\n",on?"on":"off",reason,cpus,cpus==1?"":"s",
         on&&!q.spins?", no spinning":"",

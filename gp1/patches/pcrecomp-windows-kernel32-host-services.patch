@@ -1,0 +1,356 @@
+--- a/runtime/win32hle/kernel32.c
++++ b/runtime/win32hle/kernel32.c
+@@ -48,0 +49,3 @@
++#ifdef _WIN32
++int hle_exe_path(char *out, size_t n) { return hle_win32_exe_path(out, n); }
++#else
+@@ -69,0 +73 @@
++#endif
+@@ -139,0 +144 @@
++#ifndef _WIN32
+@@ -147,0 +153 @@
++#endif
+@@ -218,0 +225,3 @@
++#ifdef _WIN32
++    return hle_win32_ticks_ms();
++#else
+@@ -220,0 +230 @@
++#endif
+@@ -224 +234,11 @@
+-static void k_QueryPerformanceFrequency(void) { if (A32(0)) MEM32(A32(0)) = 1000000u, MEM32(A32(0) + 4) = 0; RET(1, 1); }
++static void k_QueryPerformanceFrequency(void) {
++    uint64_t frequency;
++#ifdef _WIN32
++    if (!A32(0) || !hle_win32_qpc_frequency(&frequency) ||
++        !hle_vm_write(A32(0), &frequency, sizeof frequency)) RET(0, 1);
++#else
++    frequency = 1000000u;
++    if (A32(0)) MEM32(A32(0)) = (uint32_t)frequency, MEM32(A32(0) + 4) = 0;
++#endif
++    RET(1, 1);
++}
+@@ -225,0 +246,5 @@
++#ifdef _WIN32
++    uint64_t counter;
++    if (!A32(0) || !hle_win32_qpc_counter(&counter) ||
++        !hle_vm_write(A32(0), &counter, sizeof counter)) RET(0, 1);
++#else
+@@ -228,0 +254 @@
++#endif
+@@ -234,0 +261,3 @@
++#ifdef _WIN32
++    hle_win32_sleep(ms);
++#else
+@@ -237,0 +267 @@
++#endif
+@@ -240 +270,7 @@
+-static void k_SleepEx(void) { uint32_t ms = A32(0); hle_block_begin(); if (ms) usleep(ms * 1000u); else sched_yield(); hle_block_end(); RET(0, 2); }
++static void k_SleepEx(void) { uint32_t ms = A32(0);
++#ifdef _WIN32
++    hle_win32_sleep(ms);
++#else
++    hle_block_begin(); if (ms) usleep(ms * 1000u); else sched_yield(); hle_block_end();
++#endif
++    RET(0, 2); }
+@@ -263,0 +300,3 @@
++#ifdef _WIN32
++        hle_win32_sleep(1);
++#else
+@@ -267,0 +307 @@
++#endif
+@@ -412,0 +453,4 @@
++#ifdef _WIN32
++    uint32_t native_result;
++    if (hle_win32_wait_threads(n, h, all, timeout, &native_result)) return native_result;
++#endif
+@@ -426,0 +471,3 @@
++#ifdef _WIN32
++        hle_win32_sleep(timeout == 0 ? 0 : 1);
++#else
+@@ -429,0 +477 @@
++#endif
+--- a/runtime/win32hle/kernel32_crt.c
++++ b/runtime/win32hle/kernel32_crt.c
+@@ -26,0 +27 @@
++#define ERROR_NOT_ENOUGH_MEMORY       8u
+@@ -34,0 +36 @@
++#ifndef _WIN32
+@@ -80,0 +83,26 @@
++#else
++static void k_CreateThread(void) {
++    uint32_t tid = 0;
++    uint32_t h = hle_win32_thread_create(A32(2), A32(3), (A32(4) & 4u) != 0, &tid);
++    if (!h) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 6); }
++    if (A32(5) && !hle_vm_write(A32(5), &tid, sizeof tid)) {
++        hle_handle_close(h);
++        hle_set_last_error(ERROR_INVALID_PARAMETER);
++        RET(0, 6);
++    }
++    RET(h, 6);
++}
++static void k_ResumeThread(void) { RET(hle_win32_thread_resume(A32(0)), 1); }
++static void k_ExitThread(void) { hle_win32_thread_exit(A32(0)); }
++static void k_GetExitCodeThread(void) {
++    uint32_t code;
++    int ok = hle_win32_thread_exit_code(A32(0), &code);
++    if (!ok) { hle_set_last_error(6u); RET(0, 2); }
++    if (A32(1) && !hle_vm_write(A32(1), &code, sizeof code)) {
++        hle_set_last_error(ERROR_INVALID_PARAMETER);
++        RET(0, 2);
++    }
++    RET(1, 2);
++}
++int hle_thread_done(uint32_t h) { return hle_win32_thread_done(h); }
++#endif
+@@ -330,0 +359,3 @@
++#ifdef _WIN32
++    if (!hle_win32_localtime(&s, &t)) memset(&t, 0, sizeof t);
++#else
+@@ -331,0 +363 @@
++#endif
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -31,0 +32,3 @@
++#ifdef _WIN32
++#include <time.h>
++#endif
+@@ -272,0 +276,18 @@
++#ifdef _WIN32
++/* Native Windows host services used by the kernel32 shims. These helpers are
++ * isolated so their real implementation can be linked into boundary tests. */
++int hle_win32_qpc_frequency(uint64_t *frequency);
++int hle_win32_qpc_counter(uint64_t *counter);
++uint32_t hle_win32_ticks_ms(void);
++int hle_win32_exe_path(char *out, size_t capacity);
++uint32_t hle_win32_thread_current_id(void);
++int hle_win32_localtime(const time_t *value, struct tm *result);
++void hle_win32_sleep(uint32_t milliseconds);
++uint32_t hle_win32_thread_create(uint32_t start, uint32_t parameter, int suspended, uint32_t *tid);
++uint32_t hle_win32_thread_resume(uint32_t handle);
++void hle_win32_thread_exit(uint32_t code);
++int hle_win32_thread_exit_code(uint32_t handle, uint32_t *code);
++int hle_win32_thread_done(uint32_t handle);
++int hle_win32_wait_threads(int count, const uint32_t *handles, int wait_all,
++                           uint32_t timeout_ms, uint32_t *result);
++#endif
+--- /dev/null
++++ b/runtime/win32hle/kernel32_host_services.c
+@@ -0,0 +1,218 @@
++/* Narrow native Windows adapters for kernel32.c and kernel32_crt.c.
++ * Guest addresses and lifted entry points remain owned by the HLE boundary. */
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include "win32hle.h"
++
++#define HLE_H_THREAD 5
++#define HLE_WAIT_FAILED 0xFFFFFFFFu
++#define HLE_WAIT_TIMEOUT 258u
++
++static _Thread_local uint32_t g_win_tid;
++static volatile LONG g_win_next_tid = 0x100;
++
++uint32_t hle_thread_id_new(void) { return (uint32_t)InterlockedAdd(&g_win_next_tid, 4); }
++void hle_thread_id_adopt(uint32_t tid) { g_win_tid = tid; }
++uint32_t hle_win32_thread_current_id(void) {
++    if (!g_win_tid) g_win_tid = hle_thread_id_new();
++    return g_win_tid;
++}
++uint32_t hle_thread_id(void) { return hle_win32_thread_current_id(); }
++
++int hle_win32_exe_path(char *out, size_t capacity) {
++    if (!out || capacity == 0) return 0;
++    out[0] = 0;
++    DWORD cap = 260;
++    for (;;) {
++        WCHAR *wide = (WCHAR *)malloc((size_t)cap * sizeof *wide);
++        if (!wide) return 0;
++        SetLastError(ERROR_SUCCESS);
++        DWORD count = GetModuleFileNameW(NULL, wide, cap);
++        DWORD error = GetLastError();
++        if (!count) { free(wide); return 0; }
++        if (count >= cap || error == ERROR_INSUFFICIENT_BUFFER) {
++            free(wide);
++            if (cap >= 32768) return 0;
++            cap = cap > 16384 ? 32768 : cap * 2;
++            continue;
++        }
++        int needed = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide,
++                                        (int)count, NULL, 0, NULL, NULL);
++        if (needed <= 0 || (size_t)needed + 1 > capacity) {
++            free(wide);
++            return 0;
++        }
++        int written = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide,
++                                          (int)count, out, needed,
++                                          NULL, NULL);
++        free(wide);
++        if (written != needed) { out[0] = 0; return 0; }
++        out[written] = 0;
++        return 1;
++    }
++}
++
++int hle_win32_qpc_frequency(uint64_t *frequency) {
++    LARGE_INTEGER value;
++    if (!frequency || !QueryPerformanceFrequency(&value) || value.QuadPart <= 0) return 0;
++    *frequency = (uint64_t)value.QuadPart;
++    return 1;
++}
++int hle_win32_qpc_counter(uint64_t *counter) {
++    LARGE_INTEGER value;
++    if (!counter || !QueryPerformanceCounter(&value) || value.QuadPart < 0) return 0;
++    *counter = (uint64_t)value.QuadPart;
++    return 1;
++}
++uint32_t hle_win32_ticks_ms(void) {
++    uint64_t frequency, counter;
++    if (!hle_win32_qpc_frequency(&frequency) || !hle_win32_qpc_counter(&counter) || !frequency) return 0;
++    /* Divide before multiplying; GetTickCount is intentionally 32-bit. */
++    return (uint32_t)((counter / frequency) * 1000u + ((counter % frequency) * 1000u) / frequency);
++}
++void hle_win32_sleep(uint32_t milliseconds) {
++    hle_block_begin();
++    if (!milliseconds) {
++        if (!SwitchToThread()) Sleep(0);
++    } else Sleep(milliseconds);
++    hle_block_end();
++}
++int hle_win32_localtime(const time_t *value, struct tm *result) {
++    return value && result && localtime_s(result, value) == 0;
++}
++
++struct win_thread {
++    uint32_t start, parameter, tid, code;
++    HANDLE native;
++    volatile LONG refs;
++    volatile LONG suspend_count;
++    volatile LONG done;
++};
++static _Thread_local struct win_thread *g_self_thread;
++
++static void thread_release(struct win_thread *thread) {
++    if (InterlockedDecrement(&thread->refs) == 0) {
++        if (thread->native) CloseHandle(thread->native);
++        free(thread);
++    }
++}
++static void thread_close_guest_ref(void *object) { thread_release((struct win_thread *)object); }
++static DWORD WINAPI thread_trampoline(void *object) {
++    struct win_thread *thread = (struct win_thread *)object;
++    hle_thread_id_adopt(thread->tid);
++    g_self_thread = thread;
++    uint32_t args[1] = { thread->parameter };
++    thread->code = hle_call_guest(thread->start, 1, args);
++    InterlockedExchange(&thread->done, 1);
++    g_self_thread = NULL;
++    thread_release(thread);
++    return 0;
++}
++uint32_t hle_win32_thread_create(uint32_t start, uint32_t parameter, int suspended,
++                                uint32_t *tid) {
++    struct win_thread *thread = (struct win_thread *)calloc(1, sizeof *thread);
++    if (!thread) return 0;
++    thread->start = start;
++    thread->parameter = parameter;
++    thread->tid = hle_thread_id_new();
++    thread->refs = 2; /* guest handle and native worker */
++    thread->suspend_count = suspended ? 1 : 0;
++    hle_handle_set_closer(HLE_H_THREAD, thread_close_guest_ref);
++    thread->native = CreateThread(NULL, 0, thread_trampoline, thread, CREATE_SUSPENDED, NULL);
++    if (!thread->native) { free(thread); return 0; }
++    uint32_t handle = hle_handle_alloc(HLE_H_THREAD, thread);
++    if (!handle) {
++        thread_release(thread);
++        thread_release(thread);
++        return 0;
++    }
++    if (!suspended && ResumeThread(thread->native) == (DWORD)-1) {
++        hle_handle_close(handle);
++        /* The worker reference is still held by the suspended native thread. */
++        TerminateThread(thread->native, 1);
++        thread_release(thread);
++        return 0;
++    }
++    if (tid) *tid = thread->tid;
++    return handle;
++}
++uint32_t hle_win32_thread_resume(uint32_t handle) {
++    struct win_thread *thread = (struct win_thread *)hle_handle_obj(handle, HLE_H_THREAD);
++    if (!thread) return HLE_WAIT_FAILED;
++    LONG previous;
++    do {
++        previous = InterlockedCompareExchange(&thread->suspend_count, 0, 0);
++        if (!previous) return 0;
++    } while (InterlockedCompareExchange(&thread->suspend_count, previous - 1, previous) != previous);
++    if (ResumeThread(thread->native) == (DWORD)-1) {
++        InterlockedIncrement(&thread->suspend_count);
++        return HLE_WAIT_FAILED;
++    }
++    return (uint32_t)previous;
++}
++void hle_win32_thread_exit(uint32_t code) {
++    if (g_self_thread) {
++        g_self_thread->code = code;
++        InterlockedExchange(&g_self_thread->done, 1);
++        struct win_thread *thread = g_self_thread;
++        g_self_thread = NULL;
++        hle_block_begin();
++        thread_release(thread);
++        ExitThread(code);
++    }
++    hle_block_begin();
++    ExitThread(code);
++}
++int hle_win32_thread_exit_code(uint32_t handle, uint32_t *code) {
++    struct win_thread *thread = (struct win_thread *)hle_handle_obj(handle, HLE_H_THREAD);
++    if (!thread) return 0;
++    if (code) *code = InterlockedCompareExchange(&thread->done, 0, 0) ? thread->code : 259u;
++    return 1;
++}
++int hle_win32_thread_done(uint32_t handle) {
++    struct win_thread *thread = (struct win_thread *)hle_handle_obj(handle, HLE_H_THREAD);
++    return thread && InterlockedCompareExchange(&thread->done, 0, 0);
++}
++int hle_win32_wait_threads(int count, const uint32_t *handles, int wait_all,
++                           uint32_t timeout_ms, uint32_t *result) {
++    if (!count || count > MAXIMUM_WAIT_OBJECTS || !handles || !result) return 0;
++    HANDLE native[MAXIMUM_WAIT_OBJECTS];
++    struct win_thread *retained[MAXIMUM_WAIT_OBJECTS];
++    for (int i = 0; i < count; ++i) {
++        int type = hle_handle_type(handles[i]);
++        if (!type) {
++            for (int j = 0; j < i; ++j) thread_release(retained[j]);
++            *result = HLE_WAIT_FAILED;
++            return 1;
++        }
++        if (type != HLE_H_THREAD) {
++            for (int j = 0; j < i; ++j) thread_release(retained[j]);
++            return 0;
++        }
++        retained[i] = (struct win_thread *)hle_handle_obj(handles[i], HLE_H_THREAD);
++        if (!retained[i]) {
++            for (int j = 0; j < i; ++j) thread_release(retained[j]);
++            *result = HLE_WAIT_FAILED;
++            return 1;
++        }
++        InterlockedIncrement(&retained[i]->refs);
++        native[i] = retained[i]->native;
++    }
++    hle_block_begin();
++    DWORD wait = WaitForMultipleObjects((DWORD)count, native, wait_all != 0,
++                                        timeout_ms == 0xFFFFFFFFu ? INFINITE : timeout_ms);
++    hle_block_end();
++    for (int i = 0; i < count; ++i) thread_release(retained[i]);
++    if (wait >= WAIT_OBJECT_0 && wait < WAIT_OBJECT_0 + (DWORD)count)
++        *result = wait_all ? 0 : wait - WAIT_OBJECT_0;
++    else if (wait == WAIT_TIMEOUT) *result = HLE_WAIT_TIMEOUT;
++    else *result = HLE_WAIT_FAILED;
++    return 1;
++}
++#else
++typedef int hle_win32_host_services_is_windows_only;
++#endif

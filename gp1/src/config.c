@@ -8,6 +8,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <wchar.h>
+static FILE *open_config_text(const char *path) {
+    int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,NULL,0);if(!n){errno=EINVAL;return NULL;}
+    wchar_t *wide=malloc((size_t)n*sizeof *wide);if(!wide){errno=ENOMEM;return NULL;}
+    if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,wide,n)){free(wide);errno=EINVAL;return NULL;}
+    FILE *file=_wfopen(wide,L"r");free(wide);return file;
+}
+#else
+static FILE *open_config_text(const char *path){return fopen(path,"r");}
+#endif
 struct option {const char *section,*key,*value;char type;long low,high;const char *choices;int active;};
 static const struct option schema[]={
 #include "config_schema.inc"
@@ -86,8 +98,8 @@ void gp_config_defaults(GPConfig *config) {
     memset(config,0,sizeof *config);
     for(size_t i=0;i<COUNT;i++)snprintf(config->values[i],GP_CONFIG_VALUE_SIZE,"%s",schema[i].value);
 }
-int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
-    FILE *file=fopen(path,"r");if(!file)return fail(error,size,0,"cannot read %s: %s",path,strerror(errno));
+int gp_config_read_stream(GPConfig *config,FILE *file,const char *path,char *error,size_t size) {
+    if(!file)return fail(error,size,0,"cannot read %s: invalid stream",path?path:"configuration");
     GPConfig next;gp_config_defaults(&next);
     unsigned char seen[COUNT];memset(seen,0,sizeof seen);
     char line[512],section[80]="";unsigned number=0;int result=0;
@@ -124,7 +136,6 @@ int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
         if(schema[i].type=='E'||schema[i].type=='B')for(char *v=next.values[i];*v;v++)*v=(char)tolower((unsigned char)*v);
     }
     if(ferror(file))result=fail(error,size,number,"read failed: %s",strerror(errno));
-    fclose(file);
     if(!result&&!seen[find("Native","ConfigVersion")])result=fail(error,size,number,"[Native] ConfigVersion is required");
     /* Legacy Phosphor controlled the entire replacement. The explicit new
      * master wins; zero intensity must not disable remastered geometry/art. */
@@ -159,6 +170,10 @@ int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
         result=gp_config_validate_opengl(&next,error,size);
     if(!result){next.loaded=1;*config=next;if(size)*error=0;}
     return result;
+}
+int gp_config_read(GPConfig *config,const char *path,char *error,size_t size) {
+    FILE *file=open_config_text(path);if(!file)return fail(error,size,0,"cannot read %s: %s",path,strerror(errno));
+    int result=gp_config_read_stream(config,file,path,error,size);fclose(file);return result;
 }
 const char *gp_config_string(const GPConfig *config,const char *section,const char *key) {
     int i=find(section,key);return i<0?NULL:config->values[i];

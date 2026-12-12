@@ -1,5 +1,25 @@
 # G-Police: Recommissioned development record
 
+## 12 December 2026 — publication follow-up findings
+
+Verified the documented dependency bootstrap from empty project-local targets:
+all nine packages built, zero restored from a prior cache, followed by successful
+project configuration, a hardware-free dependency runtime probe and one focused
+project contract. The initial isolated registry-directory setup error is retained
+as a failed attempt; no private dependency cache replaced the clean run. BUILDING
+now makes registry/temp creation and binary-feed isolation explicit. The three
+optional asset checks retain their disabled status. [Scope and new evidence](WINDOWS.md#dependency-bootstrap-follow-up--12-december-2026).
+
+Documented the approved owner-controlled push/default-branch/live-form sequence
+in CONTRIBUTING without performing public changes. README now attributes the
+78 versus 168 FPS mission-9 reading and unchanged input response to the owner's
+direct 12 December confirmation, separately from controlled A/B evidence. No
+new measurement, renderer change or gameplay acceptance is claimed.
+
+## 12 December 2026 — Windows source publication preparation
+
+Prepared a Windows source branch directly from public Beta 3, retaining Windows implementations, tests and reproducible patches without private history, data or run reports. Environment-selected build roots, a Windows-Python override for the original generation pipeline and contributor font preparation replace workstation-specific prerequisites. CRLF patch input is handled separately from source validation. The source launcher preserves existing profiles and disables optional unbounded recording in new profiles. [Build and failure behavior](WINDOWS.md), [Windows contribution workflow](../../CONTRIBUTING.md). This is source preparation, not a public binary release or gameplay approval.
+
 ## 10 December 2026 · Frame-rate work on the `performance-rewrite` branch
 
 This branch carries the first game's frame-rate work since the Beta 2 source. It is not a release, and `main` still holds the Beta 2 source. Every change below keeps the pictures the same: each was checked against the previous code with byte-for-byte image, depth and state comparisons, or with identical guest-memory results. Build and test as described in the [build guide](../BUILDING.md).

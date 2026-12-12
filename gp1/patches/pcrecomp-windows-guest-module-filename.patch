@@ -1,0 +1,59 @@
+--- a/runtime/win32hle/module.c
++++ b/runtime/win32hle/module.c
+@@ -20,0 +21,4 @@
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#endif
+@@ -23,0 +28 @@
++#ifndef ERROR_MOD_NOT_FOUND
+@@ -24,0 +30,2 @@
++#endif
++#ifndef ERROR_PROC_NOT_FOUND
+@@ -25,0 +33,2 @@
++#endif
++#ifndef ERROR_RESOURCE_NOT_FOUND
+@@ -26,0 +36 @@
++#endif
+@@ -125,0 +136,37 @@ static void k_GetModuleFileNameA(void) {                 /* (hModule, buf, size)
++#ifdef _WIN32
++/* Module paths in g_mod are UTF-8: the Windows path layer produces UTF-8,
++ * while the prepared OEM main-image path is ASCII. The guest API writes
++ * UTF-16 code units to checked 32-bit guest memory. */
++static void k_GetModuleFileNameW(void) {                 /* (hModule, buf, size) */
++    int i = find_mod(A32(0));
++    uint32_t buffer_va = A32(1), size = A32(2);
++    char sys[300];
++    const char *path = i < 0 ? NULL : g_mod[i].system ?
++        (snprintf(sys, sizeof sys, "C:\\WINDOWS\\SYSTEM32\\%s", g_mod[i].base_name), sys) :
++        g_mod[i].guest;
++    if (!path) { hle_set_last_error(ERROR_MOD_NOT_FOUND); RET(0, 3); }
++    if (!size) { hle_set_last_error(ERROR_INSUFFICIENT_BUFFER); RET(0, 3); }
++    if (!buffer_va) { hle_set_last_error(ERROR_NOACCESS); RET(0, 3); }
++    if (!path[0]) { hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 3); }
++
++    WCHAR wide[260];
++    int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
++                                        wide, (int)(sizeof wide / sizeof wide[0]));
++    if (!required) {
++        DWORD error = GetLastError();
++        hle_set_last_error(error ? error : ERROR_NO_UNICODE_TRANSLATION);
++        RET(0, 3);
++    }
++    uint32_t length = (uint32_t)required - 1u; /* exclude the NUL on success */
++    uint32_t copied = size <= length ? size : length + 1u;
++    if (!hle_vm_write(buffer_va, wide, (size_t)copied * sizeof wide[0])) {
++        hle_set_last_error(ERROR_NOACCESS); RET(0, 3);
++    }
++    if (size <= length) {
++        hle_set_last_error(ERROR_INSUFFICIENT_BUFFER);
++        RET(size, 3);                                   /* Win32 truncation is not NUL-terminated */
++    }
++    hle_set_last_error(ERROR_SUCCESS); RET(length, 3);
++}
++#endif
++
+@@ -304,0 +352,3 @@ const win32hle_shim win32hle_module[] = {
++#ifdef _WIN32
++    { "GetModuleFileNameW",   k_GetModuleFileNameW },
++#endif

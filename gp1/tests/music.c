@@ -8,6 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
+#ifdef _WIN32
+#include <io.h>
+#include <fcntl.h>
+#endif
 static int observed_queue(SDL_AudioDeviceID,const void *,Uint32);
 static Uint32 observed_size(SDL_AudioDeviceID);
 static void observed_clear(SDL_AudioDeviceID);
@@ -24,7 +28,7 @@ static void observed_message(uint32_t,uint32_t,uint32_t,uint32_t);
 #undef SDL_ClearQueuedAudio
 #undef SDL_PauseAudioDevice
 #undef hle_post_message
-#ifndef GP_MUSIC_ORIGINAL_TEST
+#if !defined(GP_MUSIC_ORIGINAL_TEST) && !defined(GP_MUSIC_STARTUP_ORIGINAL)
 const recomp_dispatch_entry_t recomp_dispatch_table[]={{0,NULL}};
 const uint32_t recomp_dispatch_count=0;
 #else
@@ -58,6 +62,51 @@ static uint32_t range(uint32_t from,uint32_t to,uint32_t flags){MEM32(p)=123;MEM
 static void set_format(uint32_t format){MEM32(p+4)=format;assert(!command(0x80d,0x400));}
 static void set_volume(uint32_t v){uint32_t a[]={0,v};assert(!hle_call_guest(hle_resolve("auxSetVolume"),2,a));}
 static void synth(int tr,uint32_t frame,int16_t l,int16_t r){int16_t *s=(int16_t*)(track[tr].pcm+frame*2352);for(int i=0;i<588;i++){s[i*2]=l;s[i*2+1]=r;}}
+#ifdef GP_MUSIC_STARTUP_ORIGINAL
+static struct { uint32_t from,to,flags,result,format,caller; unsigned count; } startup_call;
+static void observed_mci_command(void){
+ uint32_t msg=A32(1),flags=A32(2),arg=A32(3),caller=MEM32(g_esp);
+ uint32_t from=msg==0x806?MEM32(arg+4):0,to=msg==0x806?MEM32(arg+8):0;
+ int format=time_format;
+ music_send();
+ if(msg==0x806){startup_call.from=from;startup_call.to=to;startup_call.flags=flags;
+  startup_call.result=g_eax;startup_call.format=(uint32_t)format;startup_call.caller=caller;startup_call.count++;}
+}
+#endif
+static void startup_range_regression(void){
+#ifdef GP_MUSIC_STARTUP_ORIGINAL
+ /* Execute original initializer, then pause/close before a song was selected.
+  * The original getter supplies zero; the initializer supplies track -1. */
+ assert(!hle_call_guest(0x4126d0,0,NULL));
+ assert(MEM32(0x52c358)==0xffffffffu && MEM32(0x52c350)==0 && MEM32(0x52c344)==0);
+ assert(!hle_call_guest(0x412894,0,NULL));
+ assert(!opened && MEM32(0x500600)==1 && MEM32(0x52c344)==0);
+ startup_call.count=0;
+ assert(!hle_call_guest(0x4128b0,0,NULL));
+ assert(startup_call.count==1 && startup_call.from==0 && startup_call.to==255);
+ assert(startup_call.flags==12 && startup_call.format==10 && startup_call.result==282);
+ assert(startup_call.caller==RECOMP_RETADDR); /* Lifted calls use a return cookie. */
+ fprintf(stderr,"startup OEM post-state: state=%u movie-pause=%u depth=%u\n",MEM32(0x52c354),MEM32(0x500600),MEM32(0x500604));
+ assert(MEM32(0x52c354)==0xffffffffu && MEM32(0x500600)==0 && !MEM32(0x500604));
+ /* The original checks MCI_PLAY failure and keeps its no-song state. */
+ assert(opened && !dev && !queued && !notify && !message_n);
+ printf("startup OEM resume: hash-pinned callsite=00412CB2 flags=%x format=%u from=%u to=%u result=%u; no PCM/device/notify\n",
+  startup_call.flags,startup_call.format,startup_call.from,startup_call.to,startup_call.result);
+#else
+ MEM32(p+8)=516;assert(!command(0x803,0x3000));set_format(10);
+ assert(range(0,255,12)==282 && !dev && !queued && !notify && !message_n);
+#endif
+ /* Rejecting the invalid request must not poison an existing valid queue. */
+ set_format(10);assert(!range(tmsf(2,0),tmsf(2,3*2352),13));
+ queued-=2352;assert(!command(0x809,0));
+ uint32_t old_position=status(2,0,0),old_queue=queued,old_capture=capture_n;
+ uint64_t old_generation=play_generation;unsigned old_messages=message_n;int old_unpauses=unpauses;
+ assert(range(0,255,12)==282 && range(tmsf(2,0),255,12)==282);
+ assert(status(2,0,0)==old_position && queued==old_queue && capture_n==old_capture);
+ assert(paused && notify==123 && play_generation==old_generation && message_n==old_messages && unpauses==old_unpauses);
+ assert(!command(0x804,0));message_n=0;
+ puts("startup range: strict zero/255 rejection preserves paused queue, position, generation and notification; valid playback recovers");
+}
 static void inspect_toc(void){
 #ifdef GP_MUSIC_ORIGINAL_TEST
  /* Real lifted OEM code, including its track-length validation and imports. */
@@ -151,7 +200,12 @@ static void mapped_wave_contract(void){
  assert(wave_pcm(bytes,sizeof bytes,&pcm,&count)&&count==4&&gp_readonly_sample(pcm)==1&&gp_readonly_sample(pcm+2)==-1);
  assert(!wave_pcm(bytes,57,&pcm,&count));bytes[50]=255;assert(!wave_pcm(bytes,sizeof bytes,&pcm,&count));bytes[50]=4;
  bytes[32]=1;assert(!wave_pcm(bytes,sizeof bytes,&pcm,&count));bytes[32]=2;
- char path[]="/tmp/gp-readonly-XXXXXX";int fd=mkstemp(path);assert(fd>=0);
+ const char *temp=getenv("TMPDIR");if(!temp||!*temp)temp=".";
+ char path[4096];int path_n=snprintf(path,sizeof path,"%s/gp-readonly-XXXXXX",temp);assert(path_n>0&&(size_t)path_n<sizeof path);
+ int fd=mkstemp(path);assert(fd>=0);
+#ifdef _WIN32
+ assert(_setmode(fd,_O_BINARY)>=0);
+#endif
  assert(write(fd,bytes,sizeof bytes)==sizeof bytes);close(fd);gp_readonly_file f={0};
  assert(gp_readonly_open(&f,path)&&f.size==sizeof bytes&&!memcmp(f.data,bytes,sizeof bytes));
  assert(!gp_readonly_open(&f,"/no/such/audio/file")&&f.data);gp_readonly_close(&f);gp_readonly_close(&f);assert(!f.data&&!f.size);unlink(path);
@@ -159,8 +213,12 @@ static void mapped_wave_contract(void){
 int main(int argc,char **argv){
  mapped_wave_contract();
  assert(!SDL_setenv("SDL_AUDIODRIVER","dummy",1));assert(!SDL_setenv("SDL_VIDEODRIVER","dummy",1));
+#ifdef GP_MUSIC_STARTUP_ORIGINAL
+ static const win32hle_shim observed[]={{"mciSendCommandA",observed_mci_command},{NULL,NULL}};
+ win32hle_register(observed);
+#endif
  gp_register_music();recomp_host_init();p=hle_va(hle_alloc(32));
-#ifdef GP_MUSIC_ORIGINAL_TEST
+#if defined(GP_MUSIC_ORIGINAL_TEST) || defined(GP_MUSIC_STARTUP_ORIGINAL)
  assert(argc==2 && gp_load_snapshot(argv[1]));
 #else
  (void)argc;(void)argv;
@@ -168,6 +226,7 @@ int main(int argc,char **argv){
  const uint32_t lengths[]={4497,2101,2892,9750,9750,9750,9751,9750,9750,10501};
  for(int tr=2;tr<=11;tr++){track[tr].bytes=lengths[tr-2]*2352;track[tr].pcm=calloc(1,track[tr].bytes);assert(track[tr].pcm);for(int i=0;i<4;i++)synth(tr,i,12000+tr,-12000-tr);}
  synth(2,4496,12002,-12002);synth(4,2891,12004,-12004);
+ startup_range_regression();
  MEM32(p+8)=516;assert(!command(0x803,0x3000));assert(MEM32(p+4)==CDID && status(6,0,0)==2);
  assert(status(3,0,0)==11);assert(status(0x4001,0x10,1)==1089);assert(status(0x4001,0x10,2)==1088);
  for(int tr=1;tr<=11;tr++)assert(status(2,0x10,tr)==msf(disc_start(tr)));

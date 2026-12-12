@@ -1,0 +1,273 @@
+--- a/runtime/win32hle/guest_mem.c
++++ b/runtime/win32hle/guest_mem.c
+@@ -20,0 +21,6 @@
++#ifdef _WIN32
++#include <windows.h>
++#define PROT_NONE  0
++#define PROT_READ  1
++#define PROT_WRITE 2
++#else
+@@ -23,0 +30 @@
++#endif
+@@ -25,0 +33 @@
++#ifndef _WIN32
+@@ -30,0 +39 @@
++#endif
+@@ -112,0 +122,5 @@
++int hle_vm_protect(uint32_t va, uint32_t size, uint32_t protection, uint32_t *old_protection) {
++    (void)va; (void)size; (void)protection; (void)old_protection;
++    return 0;
++}
++
+@@ -144,0 +159,6 @@
++#ifdef _WIN32
++static SRWLOCK g_mem_lock = SRWLOCK_INIT;
++static INIT_ONCE g_mem_once = INIT_ONCE_STATIC_INIT;
++#define mem_lock()   AcquireSRWLockExclusive(&g_mem_lock)
++#define mem_unlock() ReleaseSRWLockExclusive(&g_mem_lock)
++#else
+@@ -145,0 +166,3 @@
++#define mem_lock()   pthread_mutex_lock(&g_mem_lock)
++#define mem_unlock() pthread_mutex_unlock(&g_mem_lock)
++#endif
+@@ -155 +178,6 @@
+-static void mem_init_once(void) {
++static void mem_init_once_body(void) {
++#ifdef _WIN32
++    SYSTEM_INFO si;
++    GetSystemInfo(&si);
++    g_host_page = (size_t)si.dwPageSize;
++#else
+@@ -156,0 +185 @@
++#endif
+@@ -164,0 +194,5 @@
++#ifdef _WIN32
++    if (((uintptr_t)want & (GRAN - 1)) != 0)
++        hle_fatal("RECOMP_MEM_BASE %p is not aligned to the Windows allocation granularity", want);
++    void *p = VirtualAlloc(want, (SIZE_T)SPAN, MEM_RESERVE, PAGE_NOACCESS);
++#else
+@@ -170 +204,11 @@
+-    if (p != want) hle_fatal("cannot reserve the guest's 4 GB at %p (RECOMP_MEM_BASE): the range is in use", want);
++#endif
++    if (p != want) {
++#ifdef _WIN32
++        if (p) VirtualFree(p, 0, MEM_RELEASE);
++#endif
++        hle_fatal("cannot reserve the guest's 4 GB at %p (RECOMP_MEM_BASE): the range is in use", want);
++    }
++#else
++#ifdef _WIN32
++    void *p = VirtualAlloc(NULL, (SIZE_T)SPAN, MEM_RESERVE, PAGE_NOACCESS);
++    if (!p) hle_fatal("cannot reserve the guest's 4 GB (VirtualAlloc error %lu)", (unsigned long)GetLastError());
+@@ -174,0 +219 @@
++#endif
+@@ -176,0 +222,7 @@
++#ifdef _WIN32
++static BOOL CALLBACK mem_init_once_callback(PINIT_ONCE once, PVOID parameter, PVOID *context) {
++    (void)once; (void)parameter; (void)context;
++    mem_init_once_body();
++    return TRUE;
++}
++#endif
+@@ -177,0 +230,4 @@
++#ifdef _WIN32
++    if (!InitOnceExecuteOnce(&g_mem_once, mem_init_once_callback, NULL, NULL))
++        hle_fatal("cannot initialize the guest address space (Windows error %lu)", (unsigned long)GetLastError());
++#else
+@@ -179 +235,2 @@
+-    pthread_once(&once, mem_init_once);
++    pthread_once(&once, mem_init_once_body);
++#endif
+@@ -182,0 +240,30 @@
++
++#ifdef _WIN32
++static int win_range_readable(uint32_t va, size_t size) {
++    uintptr_t at = (uintptr_t)host(va);
++    if (size > UINTPTR_MAX - at) return 0;
++    uintptr_t end = at + size;
++    while (at < end) {
++        MEMORY_BASIC_INFORMATION mbi;
++        if (!VirtualQuery((const void *)at, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
++            (mbi.Protect & PAGE_GUARD)) return 0;
++        DWORD p = mbi.Protect & 0xffu;
++        if (p != PAGE_READONLY && p != PAGE_READWRITE && p != PAGE_WRITECOPY &&
++            p != PAGE_EXECUTE_READ && p != PAGE_EXECUTE_READWRITE && p != PAGE_EXECUTE_WRITECOPY)
++            return 0;
++        uintptr_t next = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
++        if (next <= at) return 0;
++        at = next < end ? next : end;
++    }
++    return 1;
++}
++
++static void win_zero_partial(uint32_t va, uint32_t size, uint32_t page) {
++    DWORD old = 0;
++    if (!VirtualProtect(host(page), g_host_page, PAGE_READWRITE, &old))
++        hle_fatal("could not prepare guest page 0x%08X for zero-fill", page);
++    memset(host(va), 0, size);
++    if (!VirtualProtect(host(page), g_host_page, old, &old))
++        hle_fatal("could not restore guest page 0x%08X protection", page);
++}
++#endif
+@@ -185,0 +273,6 @@
++#ifdef _WIN32
++    void *address = host(va);
++    if (prot == PROT_NONE) return VirtualFree(address, (SIZE_T)size, MEM_DECOMMIT) ? 0 : -1;
++    if (prot != (PROT_READ | PROT_WRITE)) return -1;
++    return VirtualAlloc(address, (SIZE_T)size, MEM_COMMIT, PAGE_READWRITE) == address ? 0 : -1;
++#else
+@@ -187,0 +281 @@
++#endif
+@@ -235 +329 @@
+-    pthread_mutex_lock(&g_mem_lock);
++    mem_lock();
+@@ -237 +331 @@
+-    pthread_mutex_unlock(&g_mem_lock);
++    mem_unlock();
+@@ -238,0 +333,35 @@
++}
++
++/* The based Windows host exposes protection changes for committed pages.
++ * Lifted instructions execute as C, so image bytes are still committed RW
++ * unless an actual guest VirtualProtect request changes them explicitly. */
++int hle_vm_protect(uint32_t va, uint32_t size, uint32_t protection, uint32_t *old_protection) {
++#ifdef _WIN32
++    switch (protection) {
++    case PAGE_NOACCESS:
++    case PAGE_READONLY:
++    case PAGE_READWRITE:
++    case PAGE_EXECUTE:
++    case PAGE_EXECUTE_READ:
++    case PAGE_EXECUTE_READWRITE:
++        break;
++    default:
++        return 0;
++    }
++    if (!size || !old_protection || (uint64_t)size > SPAN - (uint64_t)va) return 0;
++    uint64_t end = (uint64_t)va + size;
++    hle_mem_init();
++    mem_lock();
++    int owned = 0;
++    for (int i = 0; i < g_nrng; i++) {
++        if ((uint64_t)va >= g_rng[i].lo && end <= g_rng[i].hi) { owned = 1; break; }
++    }
++    DWORD old = 0;
++    BOOL changed = owned && VirtualProtect(host(va), (SIZE_T)size, (DWORD)protection, &old);
++    if (changed) *old_protection = (uint32_t)old;
++    mem_unlock();
++    return changed != 0;
++#else
++    (void)va; (void)size; (void)protection; (void)old_protection;
++    return 0;
++#endif
+@@ -243 +372 @@
+-static void vm_release_locked(uint32_t va) {
++static int vm_release_locked(uint32_t va) {
+@@ -246 +375,6 @@
+-        remap((uint32_t)g_rng[i].lo, g_rng[i].hi - g_rng[i].lo, PROT_NONE);
++        int status = remap((uint32_t)g_rng[i].lo, g_rng[i].hi - g_rng[i].lo, PROT_NONE);
++#ifdef _WIN32
++        if (status) return 0;
++#else
++        (void)status;
++#endif
+@@ -249,2 +383,3 @@
+-        return;
+-    }
++        return 1;
++    }
++    return 0;
+@@ -254,3 +389,8 @@
+-    pthread_mutex_lock(&g_mem_lock);
+-    vm_release_locked(va);
+-    pthread_mutex_unlock(&g_mem_lock);
++    mem_lock();
++    int released = vm_release_locked(va);
++    mem_unlock();
++#ifdef _WIN32
++    if (!released) fprintf(stderr, "[win32hle] ignored release of unknown guest reservation 0x%08X\n", va);
++#else
++    (void)released;
++#endif
+@@ -261,0 +402,41 @@
++#ifdef _WIN32
++    if (!size) return;
++    if ((uint64_t)size > SPAN - (uint64_t)va) hle_fatal("guest zero range overflows: 0x%08X + 0x%X", va, size);
++    uint64_t end = (uint64_t)va + size;
++    mem_lock();
++    int owned = 0;
++    for (int i = 0; i < g_nrng; i++) {
++        if ((uint64_t)va >= g_rng[i].lo && end <= g_rng[i].hi) { owned = 1; break; }
++    }
++    if (!owned) { mem_unlock(); hle_fatal("guest zero range is not owned: 0x%08X + 0x%X", va, size); }
++    uint64_t lo = va, hi = end;
++    uint64_t first = lo & ~(uint64_t)(g_host_page - 1);
++    uint64_t last = (hi - 1) & ~(uint64_t)(g_host_page - 1);
++    if (first == last) {
++        if (lo == first && hi == first + g_host_page) {
++            if (remap((uint32_t)first, g_host_page, PROT_NONE) ||
++                remap((uint32_t)first, g_host_page, PROT_READ | PROT_WRITE)) {
++                mem_unlock(); hle_fatal("could not zero guest page 0x%08X", (uint32_t)first);
++            }
++        } else {
++            win_zero_partial(va, size, (uint32_t)first);
++        }
++        mem_unlock(); return;
++    }
++
++    uint64_t full_start = lo == first ? lo : first + g_host_page;
++    uint64_t full_end = hi & ~(uint64_t)(g_host_page - 1);
++    if (lo < full_start) {
++        uint64_t prefix_end = hi < full_start ? hi : full_start;
++        win_zero_partial((uint32_t)lo, (uint32_t)(prefix_end - lo), (uint32_t)first);
++    }
++    if (full_start < full_end && (remap((uint32_t)full_start, full_end - full_start, PROT_NONE) ||
++                                  remap((uint32_t)full_start, full_end - full_start, PROT_READ | PROT_WRITE))) {
++        mem_unlock();
++        hle_fatal("could not zero guest pages 0x%08X..0x%08X", (uint32_t)full_start, (uint32_t)full_end);
++    }
++    if (full_end < hi) {
++        win_zero_partial((uint32_t)full_end, (uint32_t)(hi - full_end), (uint32_t)full_end);
++    }
++    mem_unlock();
++#else
+@@ -267,0 +449 @@
++#endif
+@@ -279 +461 @@
+-    pthread_mutex_lock(&g_mem_lock);
++    mem_lock();
+@@ -282,0 +465,3 @@
++#ifdef _WIN32
++            if (!win_range_readable(va, size)) break;
++#endif
+@@ -286 +471 @@
+-    pthread_mutex_unlock(&g_mem_lock);
++    mem_unlock();
+@@ -333 +518 @@
+-    pthread_mutex_lock(&g_mem_lock);
++    mem_lock();
+@@ -335 +520 @@
+-    pthread_mutex_unlock(&g_mem_lock);
++    mem_unlock();
+@@ -353,2 +538,9 @@
+-    pthread_mutex_lock(&g_mem_lock);
+-    if (h[2] == LARGE) vm_release_locked(va);
++    mem_lock();
++    if (h[2] == LARGE) {
++        int released = vm_release_locked(va);
++#ifdef _WIN32
++        if (!released) { mem_unlock(); hle_fatal("could not release large guest heap block at 0x%08X", va); }
++#else
++        (void)released;
++#endif
++    }
+@@ -356 +548 @@
+-    pthread_mutex_unlock(&g_mem_lock);
++    mem_unlock();
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -79,0 +80,4 @@
++/* Windows based hosts may change protection on committed guest pages. Only
++ * Win32 PAGE_* values supported by the backend are accepted; returns 1 on
++ * success and writes the prior protection, otherwise returns 0. */
++int      hle_vm_protect(uint32_t va, uint32_t size, uint32_t protection, uint32_t *old_protection);

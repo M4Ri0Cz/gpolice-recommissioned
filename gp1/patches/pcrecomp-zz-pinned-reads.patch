@@ -1,15 +1,14 @@
-diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 --- a/runtime/win32hle/guest_mem.c
 +++ b/runtime/win32hle/guest_mem.c
-@@ -21,6 +21,7 @@
- #include <pthread.h>
+@@ -28,6 +28,7 @@
  #include <unistd.h>
  #include <sys/mman.h>
+ #endif
 +#include <stdatomic.h>
  #include "win32hle.h"
  
- #ifndef MAP_FIXED_NOREPLACE
-@@ -46,6 +47,10 @@
+ #ifndef _WIN32
+@@ -55,6 +56,10 @@
  static flat_range *flat_ranges;
  static size_t flat_count,flat_capacity;
  static pthread_mutex_t flat_lock=PTHREAD_MUTEX_INITIALIZER;
@@ -20,19 +19,19 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
  static size_t flat_lower(uintptr_t address) {
      size_t lo=0,hi=flat_count;
      while(lo<hi){size_t mid=lo+(hi-lo)/2;if(flat_ranges[mid].start<address)lo=mid+1;else hi=mid;}
-@@ -71,6 +76,10 @@
- }
- static void flat_free(void *p,size_t size,int vm) {
+@@ -81,6 +86,10 @@
+ static int flat_free(void *p,size_t size,int vm) {
+     int ok=0;
      pthread_mutex_lock(&flat_lock);size_t at=flat_lower((uintptr_t)p);
 +    if((uintptr_t)p==atomic_load_explicit(&flat_pin_start,memory_order_relaxed)&&(uintptr_t)p){
 +        fprintf(stderr,"[win32hle] refusing to release the pinned main image at %p\n",p);
-+        pthread_mutex_unlock(&flat_lock);return;
++        pthread_mutex_unlock(&flat_lock);return 0;
 +    }
      if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
-         if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0)flat_remove(at);}
-         else {flat_remove(at);free(p);}
-@@ -209,6 +218,19 @@
- static pthread_mutex_t g_mem_lock = PTHREAD_MUTEX_INITIALIZER;
+         if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0){flat_remove(at);ok=1;}}
+         else {flat_remove(at);free(p);ok=1;}
+@@ -240,6 +249,21 @@
+ #endif
  static struct { uint64_t lo, hi; } g_rng[MAX_RANGES];   /* reserved, sorted by lo */
  static int g_nrng;
 +/* Pinned reservations (hle_vm_pin) are never released. Each 64 KB granule of
@@ -40,6 +39,7 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 + * mapped, so a read whose granules all carry one id lies inside a single
 + * reservation exactly as the locked table search requires, and can copy
 + * without the lock. Ids are never cleared. Second pass, 3 December 2026. */
++#ifndef _WIN32
 +static _Atomic uint16_t g_pin[SPAN / GRAN];
 +static uint16_t g_pin_next = 1;
 +static int pinned_locked(uint64_t lo) { return atomic_load_explicit(&g_pin[lo / GRAN], memory_order_relaxed) != 0; }
@@ -48,26 +48,27 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 +    const uint16_t id = g_pin_next++;
 +    for (uint64_t g = lo / GRAN; g < hi / GRAN; g++) atomic_store_explicit(&g_pin[g], id, memory_order_release);
 +}
++#endif
  static size_t g_host_page;
  
  uint32_t hle_va_bad(const void *p) {
-@@ -307,6 +329,10 @@
- static void vm_release_locked(uint32_t va) {
+@@ -607,6 +631,9 @@
+ static int vm_release_locked(uint32_t va) {
      for (int i = 0; i < g_nrng; i++) {
          if (g_rng[i].lo != va) continue;
-+        if (pinned_locked(va)) {
-+            fprintf(stderr, "[win32hle] refusing to release pinned reservation 0x%08X\n", va);
-+            return;
-+        }
-         remap((uint32_t)g_rng[i].lo, g_rng[i].hi - g_rng[i].lo, PROT_NONE);
-         memmove(&g_rng[i], &g_rng[i + 1], sizeof g_rng[0] * (size_t)(g_nrng - i - 1));
-         g_nrng--;
-@@ -337,19 +363,32 @@
++#ifndef _WIN32
++        if(pinned_locked(va))return 0;
++#endif
+         int status = remap((uint32_t)g_rng[i].lo, g_rng[i].hi - g_rng[i].lo, PROT_NONE);
+ #ifdef _WIN32
+         if (status) return 0;
+@@ -694,21 +721,42 @@
  int hle_vm_read(uint32_t va, void *out, size_t size) {
      if (!size) return 1;
      if (!out || size > SPAN - (uint64_t)va) return 0;
 +    uint64_t end=(uint64_t)va+size;
 +    /* Pinned fast path: every granule must carry the same reservation id. */
++#ifndef _WIN32
 +    const uint16_t id = atomic_load_explicit(&g_pin[va / GRAN], memory_order_acquire);
 +    if (id) {
 +        uint64_t g = va / GRAN, last = (end - 1) / GRAN;
@@ -75,42 +76,55 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 +        if (g == last) { memcpy(out, host(va), size); return 1; }
 +    }
      hle_mem_init();
++#endif
      int found=0;
 -    uint64_t end=(uint64_t)va+size;
-     pthread_mutex_lock(&g_mem_lock);
+     mem_lock();
 -    for (int i=0;i<g_nrng;i++) {
 -        if (va < g_rng[i].lo) break;
 -        if (va >= g_rng[i].lo && end <= g_rng[i].hi) {
+-#ifdef _WIN32
+-            if (!win_range_readable(va, size)) break;
+-#endif
 -            memcpy(out,host(va),size); found=1; break;
 -        }
--    }
-+    /* Ranges are sorted and disjoint: only the last one starting at or
-+     * below va can contain it (the former linear scan's only candidate). */
-+    int lo = 0, hi = g_nrng;
-+    while (lo < hi) { int mid = lo + (hi - lo) / 2; if (g_rng[mid].lo <= va) lo = mid + 1; else hi = mid; }
-+    if (lo > 0 && end <= g_rng[lo - 1].hi) { memcpy(out,host(va),size); found=1; }
-     pthread_mutex_unlock(&g_mem_lock);
++    int lo=0,hi=g_nrng;
++    while(lo<hi){int mid=lo+(hi-lo)/2;if(g_rng[mid].lo<=va)lo=mid+1;else hi=mid;}
++    if(lo>0&&end<=g_rng[lo-1].hi) {
++#ifdef _WIN32
++        if(win_range_readable(va,size))
++#endif
++        {memcpy(out,host(va),size);found=1;}
+     }
+     mem_unlock();
      return found;
- }
++}
 +void hle_vm_pin(uint32_t va, uint32_t size) {
 +    hle_mem_init();
-+    pthread_mutex_lock(&g_mem_lock);
++#ifdef _WIN32
++    /* Windows keeps permission-aware reads: a reservation alone is not a
++     * permanent readable mapping after VirtualProtect. Do not bypass them. */
++    (void)va;(void)size;
++#else
++    mem_lock();
 +    for (int i = 0; i < g_nrng; i++)
 +        if (g_rng[i].lo == va && (uint64_t)va + size <= g_rng[i].hi && size) { pin_locked(g_rng[i].lo, g_rng[i].hi); break; }
-+    pthread_mutex_unlock(&g_mem_lock);
-+}
++    mem_unlock();
++#endif
+ }
  
- /* ---- the heap ----
-  * Small blocks (header included, up to 32 KB) in size classes, four to each
-@@ -382,6 +421,7 @@
+ int hle_vm_write(uint32_t va, const void *data, size_t size) {
+@@ -769,6 +817,9 @@
      if (g_carve + sz > g_carve_end || !g_carve) {
          uint32_t r = vm_reserve_locked(0, CARVE);
          if (!r) return 0;
++#ifndef _WIN32
 +        pin_locked(r, (uint64_t)r + CARVE);   /* carve chunks are never released */
++#endif
          g_carve = r, g_carve_end = r + CARVE;
      }
      va = g_carve;
-@@ -584,6 +624,10 @@
+@@ -978,6 +1029,10 @@
  #else
      if(!size)return 1;
      if(!va||!out||(uint64_t)va+size>UINT64_C(0x100000000))return 0;
@@ -121,10 +135,11 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
      int ok=0;pthread_mutex_lock(&flat_lock);
      size_t at=flat_lower(va);
      if(at==flat_count||flat_ranges[at].start!=va){if(!at)goto done;--at;}
-@@ -595,4 +639,18 @@
+@@ -989,4 +1044,18 @@
      pthread_mutex_unlock(&flat_lock);return ok;
  #endif
  }
+-#endif
 +void hle_vm_pin(uint32_t va, uint32_t size) {
 +#ifdef __EMSCRIPTEN__
 +    (void)va;(void)size;
@@ -139,28 +154,25 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 +    pthread_mutex_unlock(&flat_lock);
 +#endif
 +}
- #endif
-diff -ru a/runtime/win32hle/pe_loader.c b/runtime/win32hle/pe_loader.c
++#endif
 --- a/runtime/win32hle/pe_loader.c
 +++ b/runtime/win32hle/pe_loader.c
-@@ -94,6 +94,10 @@
-         recomp_pe_relocate(base, r.VirtualAddress, r.Size, (int32_t)(base - image_base));
+@@ -185,6 +185,9 @@
+         }
      }
  
-+    /* The main image at its fixed base is never unloaded: checked native
-+     * reads of its static data need no reservation lock (hle_vm_pin). */
-+    if (!anywhere) hle_vm_pin(base, span);
-+
++#ifndef _WIN32
++    if(!anywhere)hle_vm_pin(base,span);
++#endif
      img->base = base;
      img->image_base = image_base;
      img->span = span;
-diff -ru a/runtime/win32hle/win32hle.h b/runtime/win32hle/win32hle.h
 --- a/runtime/win32hle/win32hle.h
 +++ b/runtime/win32hle/win32hle.h
-@@ -81,6 +81,11 @@
-  * overflow, invalid output or unsupported flat host. Failure leaves out intact.
+@@ -101,6 +101,11 @@
   * Zero bytes succeeds without access. Caller owns content/resource locking. */
  int      hle_vm_read(uint32_t va, void *out, size_t size);
+ int      hle_vm_write(uint32_t va, const void *data, size_t size);
 +/* Declare a whole reservation permanent: it is never released afterwards, so
 + * hle_vm_read may copy from it without the reservation lock. A later release
 + * of a pinned range is refused. Only reservations made by this runtime that it

@@ -4,7 +4,9 @@
 #define GP_TEST_PRIVATE_ARENA_H
 #include <assert.h>
 #include <stdlib.h>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 static void gp_test_arena_begin(size_t end){
 #ifdef HLE_FLAT
     void *p=mmap((void *)0x400000,end-0x400000,PROT_READ|PROT_WRITE,

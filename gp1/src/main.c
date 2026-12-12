@@ -41,13 +41,26 @@ void gp_render_ground_textures(int enabled);
 #include "render/fps_overlay.h"
 #include "render/shadows/native_shadow_live.h"
 #include "resource_overrides.h"
+#ifdef _WIN32
+#include "windows_startup.h"
+#ifdef GP_WINDOWS_STARTUP_PREFLIGHT
+#include "windows_startup_preflight.h"
+#endif
+#include <io.h>
+#ifdef PATH_MAX
+#undef PATH_MAX
+#endif
+#define PATH_MAX 32768
+#endif
 #include <SDL2/SDL.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 uint32_t gp_load_snapshot(const char *path);
 void gp_register_compat(void);
@@ -55,6 +68,34 @@ void gp_register_music(void);
 void gp_register_input(void);
 void gp_music_poll(void);
 static GPConfig config;
+#ifdef _WIN32
+#define GP_PATH_SEPARATOR "\\"
+static const char *path_last_separator(const char *path) {
+    const char *a=strrchr(path,'/'),*b=strrchr(path,'\\');return !a?b:!b?a:(a>b?a:b);
+}
+static char *program_path(const char *argv0) { (void)argv0; return gp_windows_executable_path(); }
+static char *resolve_input_path(const char *path) { return gp_windows_resolve_existing_path(path); }
+static int program_asset_path(char *out,size_t capacity,const char *program,const char *relative) {
+    char joined[PATH_MAX];
+    int n=snprintf(joined,sizeof joined,"%s%s%s",program,GP_PATH_SEPARATOR,relative);
+    if(n<0||(size_t)n>=sizeof joined)return -1;
+    char *absolute=gp_windows_absolute_path(joined);
+    if(!absolute)return -1;
+    size_t length=strlen(absolute);
+    if(length>=capacity){free(absolute);return -1;}
+    memcpy(out,absolute,length+1);free(absolute);return (int)length;
+}
+static int path_is_absolute(const char *path) {
+    return (path[0] && path[1]==':' && (path[2]=='\\'||path[2]=='/')) ||
+           ((path[0]=='\\'||path[0]=='/')&&(path[1]=='\\'||path[1]=='/'));
+}
+#else
+#define GP_PATH_SEPARATOR "/"
+static const char *path_last_separator(const char *path) { return strrchr(path,'/'); }
+static char *program_path(const char *argv0) { return realpath(argv0,NULL); }
+static char *resolve_input_path(const char *path) { return realpath(path,NULL); }
+static int path_is_absolute(const char *path) { return path[0]=='/'; }
+#endif
 static char menu_pack[PATH_MAX],monitor_pack[PATH_MAX],font_pack[PATH_MAX],hud_pack[PATH_MAX];
 static int native_graphics_overlay(const gp_render_info *info,gp_render_phase phase) {
     if(gp_frontend_loading_active()){gp_frontend_loading_frame();return 1;}
@@ -127,11 +168,38 @@ static void restore_desktop_on_exit(int status) {
     if(window && (SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN))
         SDL_SetWindowFullscreen(window,0);
 }
+#ifdef _WIN32
+static SDL_threadID native_game_thread;
+#endif
+static int native_graphics_closed;
 static void native_graphics_close(void) {
+    if(native_graphics_closed)return;
+    native_graphics_closed=1;
     restore_desktop_on_exit(0);
     gp_control_menu_close();gp_graphics_menu_close();gp_native_engine_after_frame(NULL);gp_native_engine_overlay(NULL);gp_fps_overlay_reset();
     gp_native_movie_detach();gp_frontend_images_detach();gp_native_shadow_live_detach();gp_native_session_detach();gp_render_close();
 }
+#ifdef _WIN32
+/* ExitProcess bypasses atexit. Drain/join workers while their window and data
+ * still exist. A fatal secondary-thread exit must not steal the GL context. */
+static void native_shutdown_on_exit(int status) {
+    if(SDL_ThreadID()==native_game_thread){
+        if(getenv("GP_RUNTIME_PATH_STATS")){
+            extern void gp_native_transform_stats(uint64_t *,uint64_t *,uint64_t *);
+            extern void gp_native_faces_stats(uint64_t *,uint64_t *,uint64_t *);
+            uint64_t handled,fallbacks,handovers;
+            gp_native_transform_stats(&handled,&fallbacks,&handovers);
+            fprintf(stderr,"[windows-paths] native-transform handled=%llu fallback=%llu handover=%llu\n",
+                    (unsigned long long)handled,(unsigned long long)fallbacks,(unsigned long long)handovers);
+            gp_native_faces_stats(&handled,&fallbacks,&handovers);
+            fprintf(stderr,"[windows-paths] native-faces handled=%llu declined=%llu handover=%llu\n",
+                    (unsigned long long)handled,(unsigned long long)fallbacks,(unsigned long long)handovers);
+        }
+        gp_bench_shutdown();native_graphics_close();
+        fprintf(stderr,"[windows-runtime] native workers and GL context closed before exit=%d\n",status);
+    }else fprintf(stderr,"[windows-runtime] secondary-thread exit=%d; OS process teardown (no cross-thread GL call)\n",status);
+}
+#endif
 static void mouse_settings_applied(const GPConfig *accepted,void *context) {
     (void)context; config=*accepted; gp_controls_configure(&config);gp_graphics_menu_accept_external(&config);
     gp_input_controller_configure(&config);
@@ -190,13 +258,13 @@ static void load_controller_mappings(const char *ini_path) {
     char path[PATH_MAX];
     char *base=SDL_GetBasePath();
     if(base) {
-        int n=snprintf(path,sizeof path,"%s../assets/controllers/gamecontrollerdb.txt",base);
+        int n=snprintf(path,sizeof path,"%s..%sassets%scontrollers%sgamecontrollerdb.txt",base,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR);
         if(n>=0 && (size_t)n<sizeof path)add_controller_mappings(path,0);
         SDL_free(base);
     }
-    const char *slash=strrchr(ini_path,'/');
+    const char *slash=path_last_separator(ini_path);
     if(slash) {
-        int n=snprintf(path,sizeof path,"%.*s/gamecontrollerdb.txt",(int)(slash-ini_path),ini_path);
+        int n=snprintf(path,sizeof path,"%.*s%sgamecontrollerdb.txt",(int)(slash-ini_path),ini_path,GP_PATH_SEPARATOR);
         if(n>=0 && (size_t)n<sizeof path)add_controller_mappings(path,1);
     }
     add_controller_mappings(SDL_GetHint(SDL_HINT_GAMECONTROLLERCONFIG_FILE),0);
@@ -227,6 +295,10 @@ static void startup_dialog(uint32_t hwnd,uint32_t id) {
 }
 static int run_game(int argc, char **argv) {
     gp_app_icon_prepare(); /* Before any SDL video initialization. */
+#ifdef GP_WINDOWS_STARTUP_PREFLIGHT
+    int preflight_stage=gp_windows_startup_preflight_begin(argc,argv);
+    if(preflight_stage<0)return 64;
+#endif
     gp_config_defaults(&config);
     char config_path[PATH_MAX],error[512];
     if(argc==3 && !strcmp(argv[1],"--check-config")) {
@@ -243,10 +315,10 @@ static int run_game(int argc, char **argv) {
         fprintf(stderr,"[native-render] GP_NATIVE_RENDER_DIAGNOSTIC accepts only 1\n");return 64;
     }
     if(!requested_config) {
-        char *program=realpath(argv[0],NULL);
+        char *program=program_path(argv[0]);
         if(!program){perror("executable path");return 1;}
-        char *slash=strrchr(program,'/');if(slash)*slash=0;
-        int n=snprintf(config_path,sizeof config_path,"%s/GPoliceNative.ini",program);free(program);
+        char *slash=(char *)path_last_separator(program);if(slash)*slash=0;
+        int n=snprintf(config_path,sizeof config_path,"%s%sGPoliceNative.ini",program,GP_PATH_SEPARATOR);free(program);
         if(n<0||n>=(int)sizeof config_path)return 64;
         requested_config=config_path;
     }
@@ -280,19 +352,35 @@ static int run_game(int argc, char **argv) {
         fprintf(stderr,"[config] %s\n",error);return 64;
     }
     if(native_renderer) {
-        char *program=realpath(argv[0],NULL);
+        char *program=program_path(argv[0]);
         if(!program){perror("native executable path");return 1;}
-        char *slash=strrchr(program,'/');if(slash)*slash=0;
-        int m=snprintf(monitor_pack,sizeof monitor_pack,"%s/../assets/monitor/GPoliceMonitor.bin",program);
-        int font_n=snprintf(font_pack,sizeof font_pack,"%s/../assets/fonts/GPoliceMenuFonts.bin",program);
+        char *slash=(char *)path_last_separator(program);if(slash)*slash=0;
+        int m,font_n;
+#ifdef _WIN32
+        m=program_asset_path(monitor_pack,sizeof monitor_pack,program,"..\\assets\\monitor\\GPoliceMonitor.bin");
+        font_n=program_asset_path(font_pack,sizeof font_pack,program,"..\\assets\\fonts\\GPoliceMenuFonts.bin");
+#else
+        m=snprintf(monitor_pack,sizeof monitor_pack,"%s%s..%sassets%smonitor%sGPoliceMonitor.bin",program,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR);
+        font_n=snprintf(font_pack,sizeof font_pack,"%s%s..%sassets%sfonts%sGPoliceMenuFonts.bin",program,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR);
+#endif
         if(font_n>0&&font_n<(int)sizeof font_pack&&strcmp(gp_config_string(&config,"Frontend","Style"),"original"))gp_menu_fonts_configure(font_pack);
+#ifdef _WIN32
+        int hud_n=program_asset_path(hud_pack,sizeof hud_pack,program,"..\\assets\\hud\\GPoliceHUD.bin");
+#else
         int hud_n=snprintf(hud_pack,sizeof hud_pack,"%s/../assets/hud/GPoliceHUD.bin",program);
+#endif
         unsigned hud_intensity=(unsigned)gp_config_int(&config,"HUD","PhosphorIntensity");
         gp_hud_art_set_intensity(hud_intensity);gp_render_hud_intensity(hud_intensity);
         if(gp_config_int(&config,"HUD","Remastered")&&hud_n>0&&hud_n<(int)sizeof hud_pack)gp_hud_art_configure(hud_pack);
         else fprintf(stderr,"[hud-phosphor] Disabled by [HUD] Remastered; previous HUD retained\n");
         gp_render_hud_configure(gp_hud_art_enabled());
-        int n=snprintf(menu_pack,sizeof menu_pack,"%s/../assets/menus/GPoliceMenus.bin",program);free(program);
+        int n;
+#ifdef _WIN32
+        n=program_asset_path(menu_pack,sizeof menu_pack,program,"..\\assets\\menus\\GPoliceMenus.bin");
+#else
+        n=snprintf(menu_pack,sizeof menu_pack,"%s%s..%sassets%smenus%sGPoliceMenus.bin",program,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR);
+#endif
+        free(program);
         if(m<0||m>=(int)sizeof monitor_pack)return 64;
         if(n<0||n>=(int)sizeof menu_pack){fprintf(stderr,"[native-render] Artwork path is too long\n");return 64;}
     }
@@ -300,26 +388,47 @@ static int run_game(int argc, char **argv) {
      * symlink: reads may follow one, but the transactional writer rejects it. */
     char native_config_file[PATH_MAX];
     if(config.loaded) {
-        char origin[PATH_MAX];int n;
-        if(requested_config[0]=='/')n=snprintf(native_config_file,sizeof native_config_file,"%s",requested_config);
+        int n;
+        if(path_is_absolute(requested_config))n=snprintf(native_config_file,sizeof native_config_file,"%s",requested_config);
+#ifdef _WIN32
         else {
+            char *absolute=gp_windows_absolute_path(requested_config);
+            if(!absolute){perror("configuration directory");return 1;}
+            n=snprintf(native_config_file,sizeof native_config_file,"%s",absolute);free(absolute);
+        }
+#else
+        else {
+            char origin[PATH_MAX];
             if(!getcwd(origin,sizeof origin)){perror("configuration directory");return 1;}
             n=snprintf(native_config_file,sizeof native_config_file,"%s/%s",origin,requested_config);
         }
+#endif
         if(n<0||n>=(int)sizeof native_config_file){fprintf(stderr,"[config] Native INI path is too long\n");return 64;}
     }
     if(config.loaded&&gp_config_int(&config,"Resources","Enabled")) {
         char override_pack[PATH_MAX];
-        const char *slash=strrchr(native_config_file,'/');
+        const char *slash=path_last_separator(native_config_file);
         size_t directory=(size_t)(slash-native_config_file);
-        int n=snprintf(override_pack,sizeof override_pack,"%.*s/GPoliceOverrides.bin",(int)directory,native_config_file);
+        int n=snprintf(override_pack,sizeof override_pack,"%.*s%sGPoliceOverrides.bin",(int)directory,GP_PATH_SEPARATOR,native_config_file);
         if(n<0||n>=(int)sizeof override_pack){fprintf(stderr,"[resources] Optional pack path is too long; using original resources\n");}
         else gp_resource_overrides_configure(1,override_pack);
     }
-    char *exe = realpath(argv[1], NULL), *data = realpath(argv[2], NULL);
-    char *save = realpath(argv[3], NULL);
+    char *exe = resolve_input_path(argv[1]), *data = resolve_input_path(argv[2]);
+    char *save = resolve_input_path(argv[3]);
     if (!exe || !data || !save) { perror("paths"); return 1; }
-    if (!strcmp(data,save)) { fprintf(stderr,"Save directory must differ from original data\n"); return 1; }
+#ifdef GP_WINDOWS_STARTUP_PREFLIGHT
+    if(preflight_stage>=GP_WINDOWS_PREFLIGHT_H2) {
+        int hash_ok=gp_windows_startup_preflight_verify_snapshot_hash(exe);
+        if(hash_ok!=1){free(exe);free(data);free(save);return 2;}
+    }
+#endif
+    if (
+#ifdef _WIN32
+        !_stricmp(data,save)
+#else
+        !strcmp(data,save)
+#endif
+       ) { fprintf(stderr,"Save directory must differ from original data\n"); return 1; }
     /* Relative resource names resolve in the installation. The HLE overlay
      * redirects writes to save and reads its overrides before original data. */
     gp_audio_remaster_configure(argv[0]);
@@ -345,7 +454,11 @@ static int run_game(int argc, char **argv) {
     if(gp_config_int(&config,"Controller","Enabled") &&
        (SDL_WasInit(SDL_INIT_GAMECONTROLLER)&SDL_INIT_GAMECONTROLLER))
         load_controller_mappings(native_config_file);
+#ifdef _WIN32
+    if (gp_windows_chdir(data)) { perror("data directory"); return 1; }
+#else
     if (chdir(data)) { perror("data directory"); return 1; }
+#endif
     hle_set_drive('C', data);
     hle_set_drive('D', data);
     hle_set_overlay(data, save);
@@ -405,7 +518,12 @@ static int run_game(int argc, char **argv) {
         hle_screen_native_open_hook=native_graphics_open;
         hle_screen_native_present_hook=native_graphics_present;
         hle_screen_native_close_hook=native_graphics_close;
+#ifdef _WIN32
+        native_game_thread=SDL_ThreadID();native_graphics_closed=0;
+        hle_on_exit=native_shutdown_on_exit;
+#else
         hle_on_exit=restore_desktop_on_exit;
+#endif
     }
     gp_crash_context_event("opening SDL window and renderer");
     int initial_fullscreen=config.loaded && gp_config_int(&config,"Display","Fullscreen");
@@ -417,9 +535,28 @@ static int run_game(int argc, char **argv) {
     gp_app_icon_apply((SDL_Window *)hle_screen_window());
     if(native_renderer)gp_graphics_display_open(&config);
     hle_set_pump_hook(gp_pump);
+#ifdef GP_WINDOWS_STARTUP_PREFLIGHT
+    if(preflight_stage==GP_WINDOWS_PREFLIGHT_H1) {
+        gp_windows_startup_preflight_checkpoint("H1",0,0,0,0,SDL_WasInit(0),0);
+        free(exe);free(data);free(save);return 0;
+    }
+#endif
     gp_crash_context_event("loading OEM snapshot");
     uint32_t entry=gp_load_snapshot(exe);
     if (!entry) return 2;
+#ifdef GP_WINDOWS_STARTUP_PREFLIGHT
+    unsigned preflight_handlers=0,preflight_traps=0;
+    if(preflight_stage>=GP_WINDOWS_PREFLIGHT_H2) {
+        if(!gp_windows_startup_preflight_verify_bindings(exe,entry,&preflight_handlers,&preflight_traps)) {
+            fprintf(stderr,"[phase1g4b] S6 IMPORT_BINDING_STATE_MISMATCH entry=0x%08x\n",entry);
+            return 2;
+        }
+        if(preflight_stage==GP_WINDOWS_PREFLIGHT_H2) {
+            gp_windows_startup_preflight_checkpoint("H2",entry,1,preflight_handlers,preflight_traps,SDL_WasInit(0),0);
+            free(exe);free(data);free(save);return 0;
+        }
+    }
+#endif
     if(!gp_ship_collisions_configure(gp_config_int(&config,"Gameplay","CivilianShipCollisions"))) {
         fprintf(stderr,"[ship-collisions] Unexpected OEM collision profiles\n");return 2;
     }
@@ -440,6 +577,7 @@ static int run_game(int argc, char **argv) {
         gp_native_engine_after_frame(gp_graphics_menu_present);
     }
     gp_controls_init(save);
+    gp_demo_tools_history_enabled(gp_config_int(&config,"Demo","RecordHistory"));
     gp_demo_tools_init(save);
     gp_demo_bar_configure(gp_config_int(&config,"Demo","ShowControls"));
     atexit(gp_demo_tools_shutdown);
@@ -468,6 +606,25 @@ static int run_game(int argc, char **argv) {
             gp_config_int(&config,"FreeCamera","Speed"),gp_config_int(&config,"FreeCamera","Sensitivity"),
             gp_config_int(&config,"FreeCamera","InvertY"),gp_config_int(&config,"HUD","Visible"),gp_config_int(&config,"Debug","FOVNumpad"));
     }
+#ifdef GP_WINDOWS_STARTUP_PREFLIGHT
+    if(preflight_stage==GP_WINDOWS_PREFLIGHT_H3) {
+        unsigned handlers=0,traps=0;
+        if(!gp_windows_startup_preflight_verify_bindings(exe,entry,&handlers,&traps)) {
+            fprintf(stderr,"[phase1g4b] S6 IMPORT_BINDING_CHANGED_BEFORE_ENTRY entry=0x%08x\n",entry);
+            return 2;
+        }
+        gp_windows_startup_preflight_checkpoint("H3",entry,1,handlers,traps,SDL_WasInit(0),
+                                                 gp_demo_tools_directory_ready());
+        if(gp_windows_startup_preflight_probe_requested())
+            (void)hle_call_guest(entry,0,NULL);
+        if(!gp_windows_startup_preflight_execute_requested()) {
+            free(exe);free(data);free(save);return 0;
+        }
+        fprintf(stderr,"[phase1g5] GUEST_EXECUTION_ARMED entry=0x%08x handlers=%u traps=%u headless=0\n",
+                entry,handlers,traps);
+        fflush(stderr);
+    }
+#endif
     gp_crash_context_event("entering OEM game");
     fprintf(stderr,"[gpolice] Running AOT compiled PC entry 0x%08x\n",entry);
     return (int)hle_call_guest(entry,0,NULL);

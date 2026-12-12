@@ -20,6 +20,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 #include <time.h>
 
 enum { MAX_RECORDS = 512, MAX_EVENTS = 512, RECORDING_BYTES = 4096 * 8,
@@ -98,10 +101,18 @@ void gp_attract_log_configure(int on, const char *config_path, const GPConfig *c
 }
 
 static void open_log(int shipped_demo) {
+#ifdef _WIN32
+    _mkdir(directory);
+#else
     mkdir(directory, 0775); /* existing directory is fine; fopen reports real failures */
+#endif
     time_t now = time(NULL);
     struct tm local;
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
     localtime_r(&now, &local);
+#endif
     char stamp[32];
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &local);
     demo = MEM32(0x505350);

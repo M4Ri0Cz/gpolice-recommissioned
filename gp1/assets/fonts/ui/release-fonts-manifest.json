@@ -1,0 +1,14 @@
+{
+  "source": "Exact TTF members of the already pinned original Beta 1 Linux player installer; no font regeneration",
+  "archive_sha256": "43e33ee368fc2c6fbf16c58a25c608dff7eca22a7d81d5d7b2fcde96cb58cc00",
+  "files": {
+    "GPoliceMenuReconstruction-Regular.ttf": {
+      "bytes": 3400,
+      "sha256": "183e6568a461f6f50efbfce02e0d2085ecd70a52685d2cb0cf09952b59636945"
+    },
+    "GPInterfaceCondensed-Regular.ttf": {
+      "bytes": 23268,
+      "sha256": "3207429ba24e98ceb106129f215297e6a6141edb0cb7e5e3b3a00ab0d28fa525"
+    }
+  }
+}

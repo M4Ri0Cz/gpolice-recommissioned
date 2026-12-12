@@ -4,6 +4,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#define setenv(name,value,overwrite) ((void)(overwrite), _putenv_s(name,value))
+#define unsetenv(name) _putenv_s(name, "")
+#endif
 #include <string.h>
 
 enum { W=80,H=60,FRAMES=11 };

@@ -1,0 +1,552 @@
+diff --git a/runtime/win32hle/hle_file_open_win32.inc b/runtime/win32hle/hle_file_open_win32.inc
+new file mode 100644
+index 0000000..e73763a
+--- /dev/null
++++ b/runtime/win32hle/hle_file_open_win32.inc
+@@ -0,0 +1,307 @@
++/* Root-anchored Windows file opens included by hle_path_win32.inc. */
++typedef NTSTATUS (NTAPI *hle_nt_create_file_fn)(PHANDLE, ACCESS_MASK,
++    POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER, ULONG, ULONG, ULONG,
++    ULONG, PVOID, ULONG);
++typedef ULONG (WINAPI *hle_rtl_status_to_dos_error_fn)(NTSTATUS);
++
++static hle_nt_create_file_fn nt_create_file_proc(void) {
++    static hle_nt_create_file_fn proc;
++    static LONG ready;
++    LONG state = InterlockedCompareExchange(&ready, 1, 0);
++    if (state == 0) {
++        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
++        proc = ntdll ? (hle_nt_create_file_fn)(uintptr_t)GetProcAddress(ntdll, "NtCreateFile") : NULL;
++        InterlockedExchange(&ready, 2);
++    } else while (InterlockedCompareExchange(&ready, 2, 2) != 2) SwitchToThread();
++    return proc;
++}
++static DWORD nt_status_error(NTSTATUS status) {
++    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
++    hle_rtl_status_to_dos_error_fn convert = ntdll ?
++        (hle_rtl_status_to_dos_error_fn)(uintptr_t)GetProcAddress(ntdll, "RtlNtStatusToDosError") : NULL;
++    if (convert) return convert(status);
++    switch ((uint32_t)status) {
++    case 0xC0000034u: case 0xC000003Au: return ERROR_FILE_NOT_FOUND;
++    case 0xC0000035u: return ERROR_FILE_EXISTS;
++    case 0xC0000022u: return ERROR_ACCESS_DENIED;
++    case 0xC0000033u: case 0xC000000Du: return ERROR_INVALID_NAME;
++    case 0xC0000103u: return ERROR_DIRECTORY;
++    case 0xC0000043u: return ERROR_SHARING_VIOLATION;
++    default: return ERROR_GEN_FAILURE;
++    }
++}
++static ULONG nt_share_mode(ULONG share) {
++    return ((share & 1u) ? FILE_SHARE_READ : 0u) |
++           ((share & 2u) ? FILE_SHARE_WRITE : 0u) |
++           ((share & 4u) ? FILE_SHARE_DELETE : 0u);
++}
++static void nt_remove_handle(HANDLE handle);
++static int nt_open_one(HANDLE parent, const WCHAR *name, ACCESS_MASK access,
++                       ULONG share, ULONG disposition, ULONG options,
++                       ULONG attributes, HANDLE *out, ULONG_PTR *information) {
++    hle_nt_create_file_fn create = nt_create_file_proc();
++    if (!create) { path_fail(ERROR_NOT_SUPPORTED); return 0; }
++    size_t chars = wcslen(name);
++    if (!chars || chars > 32767u || chars * sizeof(WCHAR) > USHRT_MAX) {
++        path_fail(ERROR_FILENAME_EXCED_RANGE); return 0;
++    }
++    UNICODE_STRING object_name = { (USHORT)(chars * sizeof(WCHAR)),
++                                   (USHORT)(chars * sizeof(WCHAR)), (PWSTR)name };
++    OBJECT_ATTRIBUTES object_attributes;
++    memset(&object_attributes, 0, sizeof object_attributes);
++    object_attributes.Length = sizeof object_attributes;
++    object_attributes.RootDirectory = parent;
++    object_attributes.ObjectName = &object_name;
++    object_attributes.Attributes = OBJ_CASE_INSENSITIVE;
++    IO_STATUS_BLOCK io; memset(&io, 0, sizeof io);
++    HANDLE handle = INVALID_HANDLE_VALUE;
++    NTSTATUS status = create(&handle, access | SYNCHRONIZE, &object_attributes,
++        &io, NULL, attributes, share, disposition,
++        options | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
++    if ((LONG)status < 0) { path_fail(nt_status_error(status)); return 0; }
++    if (out) *out = handle; else CloseHandle(handle);
++    if (information) *information = io.Information;
++    return 1;
++}
++static int nt_open_relative(const hle_root *root, const WCHAR *relative,
++                            ACCESS_MASK access, ULONG share, ULONG disposition,
++                            ULONG options, ULONG attributes, HANDLE *out,
++                            ULONG_PTR *information) {
++    if (!root || !root->handle || !relative || !*relative || !out) {
++        path_fail(ERROR_INVALID_NAME); return 0;
++    }
++    WCHAR *copy = _wcsdup(relative);
++    if (!copy) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    HANDLE parent = root->handle, owned_parent = NULL;
++    WCHAR *part = copy; int ok = 0;
++    while (*part) {
++        WCHAR *slash = wcschr(part, L'\\'); int final = slash == NULL;
++        if (slash) *slash = 0;
++        if (!valid_component(part, wcslen(part))) { path_fail(ERROR_INVALID_NAME); break; }
++        HANDLE next = INVALID_HANDLE_VALUE;
++        ACCESS_MASK want = final ? access : FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE;
++        ULONG shares = final ? share : FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
++        ULONG opts = FILE_OPEN_REPARSE_POINT | (final ? options : 0u);
++        ULONG disp = final ? disposition : FILE_OPEN;
++        ULONG_PTR open_information = 0;
++        if (!nt_open_one(parent, part, want, shares, disp, opts, attributes, &next,
++                         final ? &open_information : NULL)) break;
++        BY_HANDLE_FILE_INFORMATION info;
++        if (!GetFileInformationByHandle(next, &info)) {
++            DWORD e = GetLastError();
++            if (final && open_information == FILE_CREATED) nt_remove_handle(next);
++            CloseHandle(next); path_fail(e); break;
++        }
++        if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
++            if (final && open_information == FILE_CREATED) nt_remove_handle(next);
++            CloseHandle(next); path_fail(ERROR_CANT_ACCESS_FILE); break;
++        }
++        WCHAR opened_path[HLE_WPATH];
++        if (!final_path(next, opened_path) || !path_under(opened_path, root->path)) {
++            if (final && open_information == FILE_CREATED) nt_remove_handle(next);
++            CloseHandle(next); path_fail(ERROR_ACCESS_DENIED); break;
++        }
++        if ((!final && !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ||
++            (final && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))) {
++            CloseHandle(next); path_fail(final ? ERROR_ACCESS_DENIED : ERROR_DIRECTORY); break;
++        }
++        if (final && (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA)) && info.nNumberOfLinks > 1) {
++            CloseHandle(next); path_fail(ERROR_ACCESS_DENIED); break;
++        }
++        if (final) { *out = next; if (information) *information = 0; ok = 1; break; }
++        if (owned_parent) CloseHandle(owned_parent);
++        owned_parent = next; parent = next; part = slash + 1;
++        if (!*part) { path_fail(ERROR_INVALID_NAME); break; }
++    }
++    if (owned_parent) CloseHandle(owned_parent);
++    free(copy); return ok;
++}
++static int nt_open_directory_chain(const hle_root *root, const WCHAR *relative,
++                                   int create_missing, HANDLE *parent_out,
++                                   WCHAR *leaf, size_t leaf_capacity) {
++    if (!root || !root->handle || !relative || !*relative || !parent_out || !leaf) {
++        path_fail(ERROR_INVALID_NAME); return 0;
++    }
++    WCHAR *copy = _wcsdup(relative);
++    if (!copy) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    WCHAR *last = wcsrchr(copy, L'\\'), *leaf_source = last ? last + 1 : copy;
++    if (!valid_component(leaf_source, wcslen(leaf_source)) || wcslen(leaf_source) >= leaf_capacity) {
++        free(copy); path_fail(ERROR_INVALID_NAME); return 0;
++    }
++    wcscpy(leaf, leaf_source); if (last) *last = 0; else copy[0] = 0;
++    HANDLE parent = root->handle, owned_parent = NULL; WCHAR *part = copy; int ok = 1;
++    while (*part) {
++        WCHAR *slash = wcschr(part, L'\\'); if (slash) *slash = 0;
++        HANDLE next = INVALID_HANDLE_VALUE;
++        ACCESS_MASK access = FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE |
++                             (create_missing ? FILE_ADD_FILE : 0u);
++        ULONG share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
++        ULONG opts = FILE_OPEN_REPARSE_POINT;
++        if (!nt_open_one(parent, part, access, share, FILE_OPEN, opts, FILE_ATTRIBUTE_NORMAL, &next, NULL)) {
++            DWORD e = GetLastError();
++            if (!create_missing || (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND)) { ok = 0; break; }
++            SetLastError(ERROR_SUCCESS);
++            if (!nt_open_one(parent, part, access, share, FILE_CREATE,
++                    FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY, &next, NULL)) { ok = 0; break; }
++        }
++        BY_HANDLE_FILE_INFORMATION info;
++        if (!GetFileInformationByHandle(next, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
++            (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
++            DWORD e = GetLastError(); CloseHandle(next); path_fail(e ? e : ERROR_CANT_ACCESS_FILE); ok = 0; break;
++        }
++        if (owned_parent) CloseHandle(owned_parent);
++        owned_parent = next; parent = next;
++        if (!slash) break;
++        part = slash + 1;
++    }
++    if (ok) { *parent_out = owned_parent ? owned_parent : root->handle; owned_parent = NULL; }
++    if (owned_parent) CloseHandle(owned_parent);
++    free(copy); return ok;
++}
++static void nt_remove_handle(HANDLE handle) {
++    FILE_DISPOSITION_INFO info; info.DeleteFile = TRUE;
++    SetFileInformationByHandle(handle, FileDispositionInfo, &info, sizeof info);
++}
++static int nt_copy_up(const hle_root *source_root, const WCHAR *source_relative,
++                      const WCHAR *destination_relative, ACCESS_MASK guest_access,
++                      ULONG guest_share, HANDLE *result) {
++    HANDLE source = INVALID_HANDLE_VALUE, parent = NULL, temp = INVALID_HANDLE_VALUE;
++    WCHAR leaf[256]; BYTE *buffer = NULL; int ok = 0;
++    if (!nt_open_relative(source_root, source_relative, FILE_READ_DATA | FILE_READ_ATTRIBUTES,
++            FILE_SHARE_READ, FILE_OPEN, FILE_NON_DIRECTORY_FILE, FILE_ATTRIBUTE_NORMAL, &source, NULL)) goto done;
++    BY_HANDLE_FILE_INFORMATION source_info;
++    if (!GetFileInformationByHandle(source, &source_info)) { path_fail(GetLastError()); goto done; }
++    if (source_info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) {
++        path_fail((source_info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? ERROR_ACCESS_DENIED : ERROR_INVALID_DATA); goto done;
++    }
++    if (!nt_open_directory_chain(&g_overlay, destination_relative, 1, &parent, leaf, 256)) goto done;
++    /* The final name is created with FILE_CREATE relative to the opened
++     * parent. The HLE path lock keeps guest readers from observing this
++     * in-progress copy; failures remove it through its owned file handle. */
++    if (!nt_open_one(parent, leaf, FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE,
++            FILE_SHARE_READ, FILE_CREATE, FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
++            FILE_ATTRIBUTE_NORMAL, &temp, NULL)) goto done;
++    buffer = (BYTE *)malloc(64u * 1024u);
++    if (!buffer) { path_fail(ERROR_NOT_ENOUGH_MEMORY); goto fail_temp; }
++    for (;;) {
++        DWORD got = 0;
++        if (!ReadFile(source, buffer, 64u * 1024u, &got, NULL)) { path_fail(GetLastError()); goto fail_temp; }
++        if (!got) break;
++        DWORD at = 0;
++        while (at < got) {
++            DWORD wrote = 0;
++            if (!WriteFile(temp, buffer + at, got - at, &wrote, NULL) || !wrote) {
++                DWORD e = GetLastError(); path_fail(e ? e : ERROR_WRITE_FAULT); goto fail_temp;
++            }
++            at += wrote;
++        }
++    }
++    if (!FlushFileBuffers(temp)) { path_fail(GetLastError()); goto fail_temp; }
++    FILETIME created, accessed, written;
++    if (GetFileTime(source, &created, &accessed, &written)) SetFileTime(temp, &created, &accessed, &written);
++    CloseHandle(temp); temp = INVALID_HANDLE_VALUE;
++    ACCESS_MASK desired = guest_access;
++    if (!(desired & (GENERIC_READ | GENERIC_WRITE | FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA)))
++        desired |= FILE_READ_ATTRIBUTES;
++    ok = nt_open_relative(&g_overlay, destination_relative, desired, nt_share_mode(guest_share),
++        FILE_OPEN, FILE_NON_DIRECTORY_FILE, FILE_ATTRIBUTE_NORMAL, result, NULL);
++    goto done;
++fail_temp:
++    if (temp != INVALID_HANDLE_VALUE) nt_remove_handle(temp);
++done:
++    free(buffer);
++    if (temp != INVALID_HANDLE_VALUE) CloseHandle(temp);
++    if (parent && parent != g_overlay.handle) CloseHandle(parent);
++    if (source != INVALID_HANDLE_VALUE) CloseHandle(source);
++    return ok;
++}
++static const hle_root *nt_root_for_path(const WCHAR *path) {
++    if (g_overlay.path && path_under(path, g_overlay.path)) return &g_overlay;
++    if (g_overlay_base.path && path_under(path, g_overlay_base.path)) return &g_overlay_base;
++    for (int i = 0; i < 26; ++i) if (g_drive[i].path && path_under(path, g_drive[i].path)) return &g_drive[i];
++    return NULL;
++}
++int hle_path_open_native(const char *guest, uint32_t access, uint32_t share,
++                         uint32_t disposition, uintptr_t *native_handle,
++                         int *already_existed) {
++    if (native_handle) *native_handle = 0;
++    if (already_existed) *already_existed = 0;
++    if (!native_handle || !already_existed || disposition < 1 || disposition > 5 || (share & ~7u)) {
++        path_fail(ERROR_INVALID_PARAMETER); return 0;
++    }
++    WCHAR *name = guest_to_wide(guest), *visible = alloc_wpath(), *base = alloc_wpath(), *overlay = alloc_wpath(), *relative = alloc_wpath();
++    if (!name || !visible || !base || !overlay || !relative) {
++        free(name); free(visible); free(base); free(overlay); free(relative); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0;
++    }
++    AcquireSRWLockExclusive(&g_path_lock);
++    int ok = 0, exists = 0; HANDLE opened = INVALID_HANDLE_VALUE; DWORD attrs = 0;
++    if (!ensure_z_drive()) goto done;
++    SetLastError(ERROR_SUCCESS);
++    exists = host_path_w(name, visible, 1, &attrs);
++    DWORD resolve_error = GetLastError();
++    if (!exists && resolve_error && resolve_error != ERROR_FILE_NOT_FOUND && resolve_error != ERROR_PATH_NOT_FOUND) {
++        path_fail(resolve_error); goto done;
++    }
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++    /* Test-only race interleave. Production builds contain no callback path. */
++    extern void hle_test_file_open_after_resolve(void);
++    hle_test_file_open_after_resolve();
++#endif
++    if ((disposition == 1 && exists) || ((disposition == 3 || disposition == 5) && !exists)) {
++        path_fail(disposition == 1 ? ERROR_FILE_EXISTS : ERROR_FILE_NOT_FOUND); goto done;
++    }
++    if (disposition == 5 && !(access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA))) {
++        path_fail(ERROR_ACCESS_DENIED); goto done;
++    }
++    int mutation = (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA)) ||
++                   disposition == 1 || disposition == 2 || disposition == 5 ||
++                   (disposition == 4 && !exists);
++    const hle_root *target_root = NULL; WCHAR *target_path = visible;
++    if (mutation) {
++        SetLastError(ERROR_SUCCESS);
++        int logical_base_exists = base_host_path_w(name, base, 1, NULL);
++        DWORD base_error = GetLastError();
++        if (!g_overlay.path || !base[0] || (!logical_base_exists && base_error &&
++            base_error != ERROR_FILE_NOT_FOUND && base_error != ERROR_PATH_NOT_FOUND) || !path_under(base, g_overlay_base.path) ||
++            !map_base_to_overlay(base, overlay, 1, 1) || is_reserved_w(overlay)) { path_fail(ERROR_ACCESS_DENIED); goto done; }
++        if (!logical_parent_exists_w(base, overlay)) { if (!GetLastError()) path_fail(ERROR_PATH_NOT_FOUND); goto done; }
++        target_root = &g_overlay; target_path = overlay;
++        if (exists && (attrs & FILE_ATTRIBUTE_READONLY) && (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA))) {
++            path_fail(ERROR_ACCESS_DENIED); goto done;
++        }
++        if (exists && !path_under(visible, g_overlay.path) && disposition != 1 && disposition != 2 && disposition != 5) {
++            const hle_root *source_root = nt_root_for_path(visible);
++            if (!source_root || relative_under(visible, source_root->path, relative, HLE_WPATH) <= 0 ||
++                relative_under(overlay, g_overlay.path, base, HLE_WPATH) <= 0 ||
++                !nt_copy_up(source_root, relative, base, access, share, &opened)) goto done;
++        }
++    } else if (!exists) { path_fail(ERROR_FILE_NOT_FOUND); goto done; }
++    if (opened == INVALID_HANDLE_VALUE) {
++        if (!target_root) target_root = nt_root_for_path(target_path);
++        if (!target_root || relative_under(target_path, target_root->path, relative, HLE_WPATH) <= 0) { path_fail(ERROR_ACCESS_DENIED); goto done; }
++        WCHAR leaf[256]; HANDLE parent = NULL;
++        if (!nt_open_directory_chain(target_root, relative, mutation, &parent, leaf, 256)) goto done;
++        ACCESS_MASK desired = access;
++        if (!(desired & (GENERIC_READ | GENERIC_WRITE | FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA)))
++            desired |= FILE_READ_ATTRIBUTES;
++        int overlay_exists = exists && g_overlay.path && path_under(visible, g_overlay.path);
++        ULONG nt_disposition = disposition == 1 ? FILE_CREATE :
++            disposition == 2 ? (overlay_exists ? FILE_OVERWRITE : FILE_CREATE) :
++            disposition == 4 ? FILE_OPEN_IF : disposition == 5 ? FILE_OVERWRITE : FILE_OPEN;
++        if (disposition == 5 && !overlay_exists) nt_disposition = FILE_CREATE;
++        ULONG_PTR information = 0;
++        int opened_ok = nt_open_one(parent, leaf, desired, nt_share_mode(share), nt_disposition,
++            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL, &opened, &information);
++        if (parent && parent != target_root->handle) CloseHandle(parent);
++        if (!opened_ok) goto done;
++        *already_existed = exists || information == FILE_OPENED || information == FILE_OVERWRITTEN;
++    } else *already_existed = 1;
++    *native_handle = (uintptr_t)opened; opened = INVALID_HANDLE_VALUE;
++    if (mutation) hle_path_changed();
++    ok = 1;
++done:
++    if (opened != INVALID_HANDLE_VALUE) CloseHandle(opened);
++    ReleaseSRWLockExclusive(&g_path_lock);
++    free(name); free(visible); free(base); free(overlay); free(relative);
++    return ok;
++}
+diff --git a/runtime/win32hle/hle_path_win32.inc b/runtime/win32hle/hle_path_win32.inc
+index bbe1d5f..b00271a 100644
+--- a/runtime/win32hle/hle_path_win32.inc
++++ b/runtime/win32hle/hle_path_win32.inc
+@@ -5,0 +6 @@
++#include <winternl.h>
+@@ -130 +131 @@ static void root_clear(hle_root *r) {
+-static HLE_NOINLINE int root_open(const WCHAR *path, hle_root *out) {
++static HLE_NOINLINE int root_open(const WCHAR *path, hle_root *out, int allow_create) {
+@@ -133,3 +134,4 @@ static HLE_NOINLINE int root_open(const WCHAR *path, hle_root *out) {
+-    HANDLE h = CreateFileW(full, FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
+-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+-        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++    ACCESS_MASK access = FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE;
++    if (allow_create) access |= FILE_ADD_FILE;
++    HANDLE h = CreateFileW(full, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+@@ -138,4 +140,4 @@ static HLE_NOINLINE int root_open(const WCHAR *path, hle_root *out) {
+-    if (!GetFileInformationByHandle(h, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+-        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !final_path(h, canonical)) {
+-        DWORD e = GetLastError(); CloseHandle(h); path_fail(e ? e : ERROR_REPARSE_TAG_INVALID); return 0;
+-    }
++    if (!GetFileInformationByHandle(h, &info)) { DWORD e = GetLastError(); CloseHandle(h); path_fail(e); return 0; }
++    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { CloseHandle(h); path_fail(ERROR_DIRECTORY); return 0; }
++    if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) { CloseHandle(h); path_fail(ERROR_REPARSE_TAG_INVALID); return 0; }
++    if (!final_path(h, canonical)) { DWORD e = GetLastError(); CloseHandle(h); path_fail(e); return 0; }
+@@ -254,0 +257 @@ static HLE_NOINLINE int resolve_root(const hle_root *root, const WCHAR *guest, W
++    if (!exists && allow_missing) SetLastError(ERROR_FILE_NOT_FOUND);
+@@ -571 +574,3 @@ static int logical_parent_exists_w(const WCHAR *base, const WCHAR *ov) {
+-    return open_checked(&g_overlay_base, parent, 0, &attrs) && (attrs & FILE_ATTRIBUTE_DIRECTORY);
++    int exists = open_checked(&g_overlay_base, parent, 0, &attrs);
++    if (!exists && GetLastError() == ERROR_FILE_NOT_FOUND) SetLastError(ERROR_PATH_NOT_FOUND);
++    return exists && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+@@ -579 +584 @@ void hle_set_drive(char letter, const char *host_root) {
+-        if (wide && root_open(wide, &candidate)) g_drive[i] = candidate;
++        if (wide && root_open(wide, &candidate, 0)) g_drive[i] = candidate;
+@@ -590 +595 @@ static int ensure_z_drive(void) {
+-    hle_root root = {0}; if (!root_open(volume, &root)) return 0;
++    hle_root root = {0}; if (!root_open(volume, &root, 0)) return 0;
+@@ -597 +602 @@ void hle_set_overlay(const char *base, const char *overlay) {
+-        if (b && o && root_open(b, &rb) && root_open(o, &ro) &&
++        if (b && o && root_open(b, &rb, 0) && root_open(o, &ro, 1) &&
+@@ -782,0 +788,2 @@ void hle_guest_path(const char *host, char *out, size_t n) {
++
++#include "hle_file_open_win32.inc"
+diff --git a/runtime/win32hle/host.c b/runtime/win32hle/host.c
+index 6fa4ce5..6505115 100644
+--- a/runtime/win32hle/host.c
++++ b/runtime/win32hle/host.c
+@@ -18,0 +19,3 @@ void recomp_host_init(void) {
++#ifdef _WIN32
++    win32hle_register(win32hle_kernel32_file_win32);
++#else
+@@ -19,0 +23 @@ void recomp_host_init(void) {
++#endif
+diff --git a/runtime/win32hle/kernel32_file_win32.c b/runtime/win32hle/kernel32_file_win32.c
+new file mode 100644
+index 0000000..5e59e73
+--- /dev/null
++++ b/runtime/win32hle/kernel32_file_win32.c
+@@ -0,0 +1,164 @@
++/* Windows guest file shims backed by root-anchored native file handles.
++ * This is deliberately separate from the POSIX kernel32_ext.c translation
++ * unit; the guest API names and HLE handle table remain the shared boundary. */
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include "win32hle.h"
++
++#define HLE_H_FILE 1
++#define HLE_INVALID_HANDLE 0xFFFFFFFFu
++
++typedef struct { HANDLE native; DWORD access; } hle_win_file;
++static int g_file_closer_registered;
++
++static void win_file_close(void *object) {
++    hle_win_file *file = (hle_win_file *)object;
++    if (!file) return;
++    if (file->native && file->native != INVALID_HANDLE_VALUE) CloseHandle(file->native);
++    file->native = INVALID_HANDLE_VALUE;
++    free(file);
++}
++static uint32_t new_win_file(HANDLE native, DWORD access) {
++    hle_win_file *file = (hle_win_file *)malloc(sizeof *file);
++    if (!file) { CloseHandle(native); hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); return HLE_INVALID_HANDLE; }
++    file->native = native; file->access = access;
++    if (!g_file_closer_registered) {
++        hle_handle_set_closer(HLE_H_FILE, win_file_close);
++        g_file_closer_registered = 1;
++    }
++    uint32_t guest = hle_handle_alloc(HLE_H_FILE, file);
++    if (!guest) { win_file_close(file); hle_set_last_error(ERROR_TOO_MANY_OPEN_FILES); return HLE_INVALID_HANDLE; }
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++    extern void hle_test_file_opened(uintptr_t native_handle);
++    hle_test_file_opened((uintptr_t)native);
++#endif
++    return guest;
++}
++static hle_win_file *win_file(uint32_t guest) {
++    return (hle_win_file *)hle_handle_obj(guest, HLE_H_FILE);
++}
++static char *guest_string(uint32_t va) {
++    if (!va) { hle_set_last_error(ERROR_INVALID_PARAMETER); return NULL; }
++    char *string = (char *)malloc(32768u);
++    if (!string) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
++    for (uint32_t i = 0; i < 32767u; ++i) {
++        if ((uint64_t)va + i > UINT32_MAX || !hle_vm_read(va + i, &string[i], 1)) {
++            free(string); hle_set_last_error(ERROR_NOACCESS); return NULL;
++        }
++        if (!string[i]) return string;
++    }
++    free(string); hle_set_last_error(ERROR_FILENAME_EXCED_RANGE); return NULL;
++}
++static int guest_range(uint32_t va, uint32_t length, int write_access) {
++    if (!length) return 1;
++    uint64_t end = (uint64_t)va + length;
++    if (end > 0x100000000ull) return 0;
++    uint32_t at = va;
++    while ((uint64_t)at < end) {
++        hle_vm_region_info region;
++        if (!hle_vm_query(at, &region) || region.state != MEM_COMMIT || !region.region_size) return 0;
++        uint32_t protection = region.protect & 0xffu;
++        if (region.protect & (PAGE_GUARD | PAGE_NOACCESS)) return 0;
++        if (write_access) {
++            if (protection != PAGE_READWRITE && protection != PAGE_WRITECOPY &&
++                protection != PAGE_EXECUTE_READWRITE && protection != PAGE_EXECUTE_WRITECOPY) return 0;
++        } else if (protection == PAGE_EXECUTE) return 0;
++        uint64_t next = (uint64_t)region.region_base + region.region_size;
++        if (next <= at) return 0;
++        at = (uint32_t)(next < end ? next : end);
++    }
++    return 1;
++}
++static void k_CreateFileA(void) {
++    char *name = guest_string(A32(0));
++    DWORD access = A32(1), share = A32(2), disposition = A32(4), flags = A32(5);
++    DWORD security_attributes = A32(3), template_handle = A32(6);
++    if (!name) RET(HLE_INVALID_HANDLE, 7);
++    if (disposition < 1 || disposition > 5 || (share & ~7u)) {
++        free(name); hle_set_last_error(ERROR_INVALID_PARAMETER); RET(HLE_INVALID_HANDLE, 7);
++    }
++    if (security_attributes || template_handle ||
++        (flags & ~(FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_RANDOM_ACCESS)) ||
++        ((flags & FILE_ATTRIBUTE_NORMAL) && (flags & ~FILE_ATTRIBUTE_NORMAL))) {
++        free(name); hle_set_last_error(ERROR_NOT_SUPPORTED); RET(HLE_INVALID_HANDLE, 7);
++    }
++    uintptr_t native = 0; int existed = 0;
++    if (!hle_path_open_native(name, access, share, disposition, &native, &existed)) {
++        DWORD error = GetLastError(); free(name); hle_set_last_error(error ? error : ERROR_ACCESS_DENIED);
++        RET(HLE_INVALID_HANDLE, 7);
++    }
++    free(name);
++    uint32_t guest = new_win_file((HANDLE)native, access);
++    if (guest == HLE_INVALID_HANDLE) RET(guest, 7);
++    hle_set_last_error(existed && (disposition == 2 || disposition == 4) ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
++    RET(guest, 7);
++}
++static void k_ReadFile(void) {
++    hle_win_file *file = win_file(A32(0));
++    uint32_t buffer_va = A32(1), length = A32(2), count_va = A32(3), overlapped = A32(4);
++    if (!file) { hle_set_last_error(ERROR_INVALID_HANDLE); RET(0, 5); }
++    if (overlapped || !count_va || !guest_range(count_va, sizeof(uint32_t), 1) ||
++        (length && !guest_range(buffer_va, length, 1))) {
++        hle_set_last_error(overlapped ? ERROR_INVALID_PARAMETER : ERROR_NOACCESS); RET(0, 5);
++    }
++    uint32_t count = 0;
++    if (!hle_vm_write(count_va, &count, sizeof count)) { hle_set_last_error(ERROR_NOACCESS); RET(0, 5); }
++    if (!(file->access & (GENERIC_READ | FILE_READ_DATA))) { hle_set_last_error(ERROR_ACCESS_DENIED); RET(0, 5); }
++    BYTE *temporary = length ? (BYTE *)malloc(length) : NULL;
++    if (length && !temporary) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 5); }
++    DWORD got = 0;
++    BOOL success = ReadFile(file->native, temporary, length, &got, NULL);
++    if (!success) hle_set_last_error(GetLastError());
++    else if (got && !hle_vm_write(buffer_va, temporary, got)) { success = FALSE; hle_set_last_error(ERROR_NOACCESS); }
++    if (success) {
++        count = got;
++        if (!hle_vm_write(count_va, &count, sizeof count)) { success = FALSE; hle_set_last_error(ERROR_NOACCESS); }
++    }
++    free(temporary); RET(success ? 1u : 0u, 5);
++}
++static void k_WriteFile(void) {
++    hle_win_file *file = win_file(A32(0));
++    uint32_t buffer_va = A32(1), length = A32(2), count_va = A32(3), overlapped = A32(4);
++    if (!file) { hle_set_last_error(ERROR_INVALID_HANDLE); RET(0, 5); }
++    if (overlapped || !count_va || !guest_range(count_va, sizeof(uint32_t), 1) ||
++        (length && !guest_range(buffer_va, length, 0))) {
++        hle_set_last_error(overlapped ? ERROR_INVALID_PARAMETER : ERROR_NOACCESS); RET(0, 5);
++    }
++    uint32_t count = 0;
++    if (!hle_vm_write(count_va, &count, sizeof count)) { hle_set_last_error(ERROR_NOACCESS); RET(0, 5); }
++    if (!(file->access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA))) {
++        hle_set_last_error(ERROR_ACCESS_DENIED); RET(0, 5);
++    }
++    BYTE *temporary = length ? (BYTE *)malloc(length) : NULL;
++    if (length && !temporary) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 5); }
++    if (length && !hle_vm_read(buffer_va, temporary, length)) {
++        free(temporary); hle_set_last_error(ERROR_NOACCESS); RET(0, 5);
++    }
++    DWORD wrote = 0;
++    BOOL success = WriteFile(file->native, temporary, length, &wrote, NULL);
++    if (!success) hle_set_last_error(GetLastError());
++    count = wrote;
++    if (!hle_vm_write(count_va, &count, sizeof count)) { success = FALSE; hle_set_last_error(ERROR_NOACCESS); }
++    free(temporary); RET(success ? 1u : 0u, 5);
++}
++static void k_CloseHandle(void) {
++    uint32_t handle = A32(0);
++    if (hle_handle_close(handle) || handle == 0xFFFFFFFFu || handle == 0xFFFFFFFEu ||
++        (handle >= 0x11u && handle <= 0x13u)) RET(1, 1);
++    hle_set_last_error(ERROR_INVALID_HANDLE); RET(0, 1);
++}
++
++const win32hle_shim win32hle_kernel32_file_win32[] = {
++    { "CreateFileA", k_CreateFileA },
++    { "ReadFile", k_ReadFile },
++    { "WriteFile", k_WriteFile },
++    { "CloseHandle", k_CloseHandle },
++    { NULL, NULL }
++};
++#else
++typedef int hle_kernel32_file_win32_windows_only;
++#endif
+diff --git a/runtime/win32hle/win32hle.h b/runtime/win32hle/win32hle.h
+index 17a392d..4f93bb7 100644
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -254,0 +255,5 @@ void hle_path_list_free(char **names, size_t count);
++/* Open a guest file without returning a host pathname. The native HANDLE is
++ * returned through uintptr_t so it is never narrowed into a guest value. */
++int hle_path_open_native(const char *guest, uint32_t access, uint32_t share,
++                         uint32_t disposition, uintptr_t *native_handle,
++                         int *already_existed);
+@@ -316,0 +322,3 @@ extern const win32hle_shim win32hle_kernel32_ext[];   /* file I/O, Global*, .ini
++#ifdef _WIN32
++extern const win32hle_shim win32hle_kernel32_file_win32[]; /* root-anchored Windows files */
++#endif

@@ -1,5 +1,9 @@
 # G-Police: Recommissioned — active native baseline
 
+## Windows fork status
+
+The Windows fork uses the public upstream Beta 3 renderer with preserved guest safety/ABI and separate Windows build adapters. [Current Windows notes](WINDOWS.md) and the [root README](../../README.md) distinguish preceding technical QA/performance evidence from new source-build and full-campaign gameplay acceptance. Graphical artifacts remain open; there is no public Windows installer or GP2/GPed port. Earlier platform-specific results below retain their original scope.
+
 **9 December 2026 · Traffic density lookups.** On `performance-rewrite`, the installed players (`4d0c0d17…` x86-64, `236e5354…` i686) find shadow-casting vehicles through hash indexes, keep 512 shadow footprints instead of 128, and let the Medium shadow tier skip civilian traffic before reading it. Pictures are byte-identical to the previous players (`1cdfc3b0…`, `06d8f7a2…`). At 1920 × 1080 frames are up to 0.2 ms shorter. `GP_CASTER_INDEX=0` restores the old lookups for comparison. [Report](TRAFFIC-PERFORMANCE-20261209.md) · [Record](DEVELOPMENT.md#traffic-performance)
 
 **8 December 2026.** The exemption and all five routes were verified again on

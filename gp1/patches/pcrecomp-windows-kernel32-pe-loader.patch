@@ -1,0 +1,904 @@
+--- a/runtime/win32hle/guest_mem.c
++++ b/runtime/win32hle/guest_mem.c
+@@ -91,17 +91,23 @@
+     pthread_mutex_unlock(&g_res_lock);
+     return r;
+ }
+-void hle_vm_release(uint32_t va, uint32_t size) {
++int hle_vm_release_checked(uint32_t va, uint32_t size) {
+     (void)size;
++    int released = 0;
+     pthread_mutex_lock(&g_res_lock);
+     for (int i = 0; i < g_nres; i++) {
+         if (g_res[i].lo != va) continue;
+         if (g_res[i].fixed) memset((void *)(uintptr_t)va, 0, g_res[i].hi - g_res[i].lo);
+         else free((void *)(uintptr_t)va);
+         g_res[i] = g_res[--g_nres];
++        released = 1;
+         break;
+     }
+     pthread_mutex_unlock(&g_res_lock);
++    return released;
++}
++void hle_vm_release(uint32_t va, uint32_t size) {
++    (void)hle_vm_release_checked(va, size);
+ }
+ void hle_vm_zero(uint32_t va, uint32_t size) { memset((void *)(uintptr_t)va, 0, size); }
+ 
+@@ -115,7 +121,10 @@
+     if (va && (uint32_t)(uintptr_t)p != (va & ~0xFFFFu)) { munmap(p, size); return 0; }
+     return (uint32_t)(uintptr_t)p;
+ }
+-void hle_vm_release(uint32_t va, uint32_t size) { munmap((void *)(uintptr_t)va, size); }
++int hle_vm_release_checked(uint32_t va, uint32_t size) {
++    return munmap((void *)(uintptr_t)va, size) == 0;
++}
++void hle_vm_release(uint32_t va, uint32_t size) { (void)hle_vm_release_checked(va, size); }
+ void hle_vm_zero(uint32_t va, uint32_t size)    { madvise((void *)(uintptr_t)va, size, MADV_DONTNEED); }
+ #endif /* !__EMSCRIPTEN__ */
+ 
+@@ -301,7 +310,8 @@
+         if (at < SHIM_HI && at + size > SHIM_LO) at = SHIM_HI;
+         if (next > at && next - at >= size && at + size <= ANY_HI && !(at < SHIM_HI && at + size > SHIM_LO))
+             return (uint32_t)at;
+-        if (i < g_nrng && g_rng[i].hi > at) at = g_rng[i].hi;
++        if (i < g_nrng && g_rng[i].hi > at)
++            at = (g_rng[i].hi + GRAN - 1) & ~(uint64_t)(GRAN - 1);
+     }
+     return 0;
+ }
+@@ -324,12 +334,145 @@
+     return (uint32_t)lo;
+ }
+ 
++/* Reserve-only counterpart used by the Win32 VirtualAlloc shim. Existing HLE
++ * callers keep the historical committed read/write behavior of
++ * hle_vm_reserve(). */
++static uint32_t vm_reserve_only_locked(uint32_t va, uint32_t size) {
++    if (!size) return 0;
++    uint64_t lo = va & ~(uint64_t)(GRAN - 1);
++    uint64_t hi = ((uint64_t)(va ? va : 0) + size + 0xfffu) & ~0xfffull;
++    if (!va) {
++        uint64_t n = ((uint64_t)size + GRAN - 1) & ~(uint64_t)(GRAN - 1);
++        uint64_t logical = ((uint64_t)size + 0xfffu) & ~0xfffull;
++        if (n >= SPAN || logical >= SPAN) return 0;
++        lo = find_gap((uint32_t)n);
++        if (!lo) return 0;
++        hi = lo + logical;
++    } else if (lo < GRAN || hi > SPAN || overlaps(lo, hi)) return 0;
++    if (g_nrng >= MAX_RANGES) return 0;
++#ifdef _WIN32
++    /* The 4 GiB parent reservation already owns these pages at the OS level.
++       Keep the logical child reserved and inaccessible until commit. */
++#else
++    if (remap((uint32_t)lo, hi - lo, PROT_READ | PROT_WRITE)) return 0;
++#endif
++    add_range(lo, hi);
++    return (uint32_t)lo;
++}
++
+ uint32_t hle_vm_reserve(uint32_t va, uint32_t size) {
+     hle_mem_init();
+     mem_lock();
+     uint32_t r = vm_reserve_locked(va, size);
+     mem_unlock();
+     return r;
++}
++
++uint32_t hle_vm_reserve_only(uint32_t va, uint32_t size) {
++#ifdef _WIN32
++    hle_mem_init(); mem_lock();
++    uint32_t result = vm_reserve_only_locked(va, size);
++    mem_unlock(); return result;
++#else
++    (void)va; (void)size; return 0;
++#endif
++}
++
++static int vm_owned_locked(uint32_t va, uint32_t size, uint32_t *base, uint32_t *end) {
++    uint64_t hi = (uint64_t)va + size;
++    if (!size || hi > SPAN) return 0;
++    for (int i = 0; i < g_nrng; i++) {
++        if ((uint64_t)va >= g_rng[i].lo && hi <= g_rng[i].hi) {
++            if (base) *base = (uint32_t)g_rng[i].lo;
++            if (end) *end = (uint32_t)g_rng[i].hi;
++            return 1;
++        }
++    }
++    return 0;
++}
++
++int hle_vm_commit(uint32_t va, uint32_t size, uint32_t protection) {
++#ifdef _WIN32
++    if (!size || (va & 0xfffu) || (size & 0xfffu) ||
++        (uint64_t)size > SPAN - (uint64_t)va) return 0;
++    switch (protection) {
++    case PAGE_READONLY: case PAGE_READWRITE: case PAGE_EXECUTE:
++    case PAGE_EXECUTE_READ: case PAGE_EXECUTE_READWRITE: case PAGE_NOACCESS: break;
++    default: return 0;
++    }
++    hle_mem_init(); mem_lock();
++    int owned = vm_owned_locked(va, size, NULL, NULL);
++    void *address = host(va);
++    int ok = owned && VirtualAlloc(address, size, MEM_COMMIT, protection) == address;
++    mem_unlock(); return ok;
++#else
++    (void)va; (void)size; (void)protection; return 0;
++#endif
++}
++
++int hle_vm_decommit(uint32_t va, uint32_t size) {
++#ifdef _WIN32
++    if (!size || (va & 0xfffu) || (size & 0xfffu) ||
++        (uint64_t)size > SPAN - (uint64_t)va) return 0;
++    hle_mem_init(); mem_lock();
++    int owned = vm_owned_locked(va, size, NULL, NULL);
++    int ok = owned && VirtualFree(host(va), size, MEM_DECOMMIT);
++    mem_unlock(); return ok;
++#else
++    (void)va; (void)size; return 0;
++#endif
++}
++
++int hle_vm_query(uint32_t va, hle_vm_region_info *info) {
++#ifdef _WIN32
++    if (!info || (uint64_t)va >= SPAN) return 0;
++    hle_mem_init(); mem_lock();
++    uint32_t base = 0, end = 0;
++    if (!vm_owned_locked(va, 1, &base, &end)) {
++        uint64_t lo = va & ~0xfffull, hi = SPAN;
++        for (int i = 0; i < g_nrng; i++) {
++            if (g_rng[i].hi <= va) continue;
++            if (g_rng[i].lo <= va) { mem_unlock(); return 0; }
++            hi = g_rng[i].lo;
++            break;
++        }
++        info->allocation_base = 0; info->allocation_size = 0;
++        info->allocation_protect = 0; info->state = MEM_FREE;
++        info->protect = 0; info->type = 0; info->region_base = (uint32_t)lo;
++        info->region_size = hi - lo > UINT32_MAX ? UINT32_MAX : (uint32_t)(hi - lo);
++        mem_unlock(); return 1;
++    }
++    /* VirtualQuery describes the suffix starting at the queried page. Walk
++     * from the owned allocation base to discover the true containing run;
++     * probing backwards would still require one syscall per preceding page. */
++    uint64_t cursor = base, gb = base;
++    uint32_t state = 0, protection = 0, type = 0;
++    int ok = 1, have_region = 0;
++    while (cursor < end) {
++        MEMORY_BASIC_INFORMATION mbi;
++        if (!VirtualQuery(host((uint32_t)cursor), &mbi, sizeof mbi) || !mbi.RegionSize) {
++            ok = 0; break;
++        }
++        uint64_t next = cursor + mbi.RegionSize;
++        if (next > end) next = end;
++        if (next <= cursor) { ok = 0; break; }
++        if (!have_region || mbi.State != state || mbi.Protect != protection || mbi.Type != type) {
++            if (have_region && cursor > va) break;
++            gb = cursor; state = mbi.State; protection = mbi.Protect; type = mbi.Type;
++            have_region = 1;
++        }
++        cursor = next;
++    }
++    if (ok && have_region) {
++        info->allocation_base = base; info->allocation_size = end - base;
++        info->allocation_protect = PAGE_READWRITE;
++        info->state = state; info->protect = protection; info->type = type;
++        info->region_base = (uint32_t)gb; info->region_size = cursor - gb;
++    } else ok = 0;
++    mem_unlock(); return ok;
++#else
++    (void)va; (void)info; return 0;
++#endif
+ }
+ 
+ /* The based Windows host exposes protection changes for committed pages.
+@@ -385,6 +519,9 @@
+     return 0;
+ }
+ void hle_vm_release(uint32_t va, uint32_t size) {
++    (void)hle_vm_release_checked(va, size);
++}
++int hle_vm_release_checked(uint32_t va, uint32_t size) {
+     (void)size;
+     mem_lock();
+     int released = vm_release_locked(va);
+@@ -394,6 +531,7 @@
+ #else
+     (void)released;
+ #endif
++    return released;
+ }
+ 
+ /* Decommit: the range reads as zero when touched again. Whole host pages are
+@@ -470,6 +608,33 @@
+     }
+     mem_unlock();
+     return found;
++}
++
++int hle_vm_write(uint32_t va, const void *data, size_t size) {
++#ifdef _WIN32
++    if (!size) return 1;
++    if (!data || size > UINT32_MAX || size > SPAN - (uint64_t)va) return 0;
++    hle_mem_init(); mem_lock();
++    int found = 0;
++    if (vm_owned_locked(va, (uint32_t)size, NULL, NULL)) {
++        uintptr_t at = (uintptr_t)host(va), end = at + size;
++        while (at < end) {
++            MEMORY_BASIC_INFORMATION mbi;
++            if (!VirtualQuery((const void *)at, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
++                (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) break;
++            DWORD p = mbi.Protect & 0xffu;
++            if (p != PAGE_READWRITE && p != PAGE_WRITECOPY &&
++                p != PAGE_EXECUTE_READWRITE && p != PAGE_EXECUTE_WRITECOPY) break;
++            uintptr_t next = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
++            if (next <= at) break;
++            at = next < end ? next : end;
++        }
++        if (at == end) { memcpy(host(va), data, size); found = 1; }
++    }
++    mem_unlock(); return found;
++#else
++    (void)va; (void)data; (void)size; return 0;
++#endif
+ }
+ 
+ /* ---- the heap ----
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -77,6 +77,18 @@
+ void     hle_mem_init(void);                            /* map the guest block; idempotent */
+ uint32_t hle_vm_reserve(uint32_t va, uint32_t size);
+ void     hle_vm_release(uint32_t va, uint32_t size);
++int      hle_vm_release_checked(uint32_t va, uint32_t size);
++/* Windows HLE allocation contract. The reservation owns an address interval;
++ * commit/decommit operates on page-aligned subranges without releasing it. */
++uint32_t hle_vm_reserve_only(uint32_t va, uint32_t size);
++int      hle_vm_commit(uint32_t va, uint32_t size, uint32_t protection);
++int      hle_vm_decommit(uint32_t va, uint32_t size);
++typedef struct {
++    uint32_t allocation_base, allocation_size, allocation_protect;
++    uint32_t state, protect, type;
++    uint32_t region_base, region_size;
++} hle_vm_region_info;
++int      hle_vm_query(uint32_t va, hle_vm_region_info *info);
+ /* Windows based hosts may change protection on committed guest pages. Only
+  * Win32 PAGE_* values supported by the backend are accepted; returns 1 on
+  * success and writes the prior protection, otherwise returns 0. */
+@@ -85,6 +97,7 @@
+  * overflow, invalid output or unsupported flat host. Failure leaves out intact.
+  * Zero bytes succeeds without access. Caller owns content/resource locking. */
+ int      hle_vm_read(uint32_t va, void *out, size_t size);
++int      hle_vm_write(uint32_t va, const void *data, size_t size);
+ void     hle_vm_zero(uint32_t va, uint32_t size);       /* decommit: reads as zero again */
+ /* The heap every Heap/Local/Global block comes from: a 16-byte header before
+  * each block holds its size. */
+@@ -116,6 +129,7 @@
+  * A real bind walks the guest IAT and writes these VAs into it; the selftest
+  * (and any direct caller) uses hle_resolve() to get one by name. */
+ typedef struct { const char *name; recomp_func_t fn; } win32hle_shim;
++extern const win32hle_shim win32hle_kernel32_memory[];
+ 
+ /* Register a NULL-terminated array of shims. Called once per module at startup
+  * (kernel32, user32, gdi32, ... each export one). Returns the count added. */
+--- a/runtime/win32hle/kernel32.c
++++ b/runtime/win32hle/kernel32.c
+@@ -201,62 +201,9 @@
+ static void k_GlobalSize(void)  { RET(blk_size(APTR(0)), 1); }
+ static void k_GlobalHandle(void){ RET(A32(0), 1); }
+ 
+-/* --- virtual memory ---
+- * A reservation is an mmap of the whole range, read-write (pages cost nothing
+- * until touched); commit within it hands back the address; decommit drops the
+- * pages (they read as zero when committed again); release unmaps the
+- * reservation, whose size is remembered here. */
+-#define MEM_COMMIT   0x1000u
+-#define MEM_RESERVE  0x2000u
+-#define MEM_DECOMMIT 0x4000u
+-#define MEM_RELEASE  0x8000u
+-#define MAX_REGIONS 1024
+-static struct { uint32_t base, size; } g_region[MAX_REGIONS];
+-
+-static int region_of(uint32_t a) {
+-    for (int i = 0; i < MAX_REGIONS; i++)
+-        if (g_region[i].size && a >= g_region[i].base && a - g_region[i].base < g_region[i].size) return i;
+-    return -1;
+-}
+-
+-static void k_VirtualAlloc(void) {                       /* (addr, size, type, protect) */
+-    uint32_t addr = A32(0), size = (A32(1) + 0xFFFu) & ~0xFFFu, type = A32(2);
+-    if (addr && region_of(addr) >= 0) {                  /* commit inside a reservation */
+-        RET(addr & ~0xFFFu, 4);
+-    }
+-    if (!size) { g_last_error = ERROR_INVALID_PARAMETER; RET(0, 4); }
+-    uint32_t p = hle_vm_reserve(addr, size);
+-    if (!p) { g_last_error = ERROR_NOT_ENOUGH_MEMORY; RET(0, 4); }
+-    for (int i = 0; i < MAX_REGIONS; i++)
+-        if (!g_region[i].size) { g_region[i].base = p, g_region[i].size = size; break; }
+-    (void)type;
+-    RET(p, 4);
+-}
+-static void k_VirtualFree(void) {                        /* (addr, size, type) */
+-    uint32_t addr = A32(0), size = A32(1), type = A32(2);
+-    int i = region_of(addr);
+-    if (i < 0) { g_last_error = ERROR_INVALID_PARAMETER; RET(0, 3); }
+-    if (type & MEM_RELEASE) {
+-        hle_vm_release(g_region[i].base, g_region[i].size);
+-        g_region[i].size = 0;
+-    } else if (type & MEM_DECOMMIT) {
+-        uint32_t a = addr & ~0xFFFu, end = size ? (addr + size + 0xFFFu) & ~0xFFFu : g_region[i].base + g_region[i].size;
+-        hle_vm_zero(a, end - a);
+-    }
+-    RET(1, 3);
+-}
+-static void k_VirtualProtect(void) { if (A32(3)) MEM32(A32(3)) = 0x04u; RET(1, 4); }   /* PAGE_READWRITE before */
+-static void k_VirtualQuery(void) {                       /* (addr, &MEMORY_BASIC_INFORMATION, len) */
+-    uint32_t a = A32(0), m = A32(1);
+-    int i = region_of(a);
+-    if (!m || A32(2) < 28) RET(0, 3);
+-    MEM32(m) = a & ~0xFFFu;
+-    MEM32(m + 4) = i >= 0 ? g_region[i].base : a & ~0xFFFFu;
+-    MEM32(m + 8) = 0x04u;
+-    MEM32(m + 12) = i >= 0 ? g_region[i].base + g_region[i].size - (a & ~0xFFFu) : 0x1000u;
+-    MEM32(m + 16) = MEM_COMMIT, MEM32(m + 20) = 0x04u, MEM32(m + 24) = 0x20000u;
+-    RET(28, 3);
+-}
++/* Virtual-memory imports live in kernel32_vm.c so their Win32 contract can be
++ * exercised independently from the POSIX-only process and synchronization
++ * services in this module. */
+ /* Bad pointers: nothing below 64 KB is mapped on either OS; above it the
+  * host would have to probe, and a game asks only to be careful. */
+ static void k_IsBadReadPtr(void)  { RET(A32(0) < 0x10000u && A32(1) ? 1u : 0u, 2); }
+@@ -609,10 +556,6 @@
+     { "GlobalUnlock",       k_GlobalUnlock },
+     { "GlobalSize",         k_GlobalSize },
+     { "GlobalHandle",       k_GlobalHandle },
+-    { "VirtualAlloc",       k_VirtualAlloc },
+-    { "VirtualFree",        k_VirtualFree },
+-    { "VirtualProtect",     k_VirtualProtect },
+-    { "VirtualQuery",       k_VirtualQuery },
+     { "IsBadReadPtr",       k_IsBadReadPtr },
+     { "IsBadWritePtr",      k_IsBadWritePtr },
+     { "IsBadCodePtr",       k_IsBadCodePtr },
+--- a/runtime/win32hle/host.c
++++ b/runtime/win32hle/host.c
+@@ -15,6 +15,7 @@
+ 
+ void recomp_host_init(void) {
+     win32hle_register(win32hle_kernel32);
++    win32hle_register(win32hle_kernel32_memory);
+     win32hle_register(win32hle_kernel32_ext);
+     win32hle_register(win32hle_kernel32_crt);
+     win32hle_register(win32hle_module);
+--- a/runtime/win32hle/pe_loader.c
++++ b/runtime/win32hle/pe_loader.c
+@@ -2,51 +2,82 @@
+  * pe_loader.c - see pe_loader.h. Maps a 32-bit PE into guest memory and binds its IAT
+  * to resolver-provided addresses. No windows.h: that is the point.
+  */
+-#define _GNU_SOURCE
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#include <fcntl.h>
+-#include <unistd.h>
+-#include <sys/stat.h>
++#include <limits.h>
++#ifdef _WIN32
++#define fseeko _fseeki64
++#define ftello _ftelli64
++#else
++#include <sys/types.h>
++#endif
+ #include "pe_format.h"
+ #include "pe_loader.h"
+ #include "win32hle.h"
+ 
+ #define PAGE 0x1000u
++#define PE_SCN_CNT_UNINITIALIZED_DATA 0x00000080u
+ static uint32_t round_up(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
+ 
+ /* Read a whole file into a malloc'd buffer; *len gets the size. NULL on error. */
+ static uint8_t *slurp(const char *path, size_t *len) {
+-    int fd = open(path, O_RDONLY);
+-    if (fd < 0) return NULL;
+-    struct stat st;
+-    if (fstat(fd, &st) < 0) { close(fd); return NULL; }
+-    uint8_t *buf = (uint8_t *)malloc((size_t)st.st_size);
+-    ssize_t n = buf ? read(fd, buf, (size_t)st.st_size) : -1;
+-    close(fd);
+-    if (n != (ssize_t)st.st_size) { free(buf); return NULL; }
+-    *len = (size_t)st.st_size;
++    if (!path || !len) return NULL;
++    FILE *f = fopen(path, "rb");
++    if (!f) return NULL;
++    if (fseeko(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
++    int64_t end = (int64_t)ftello(f);
++    if (end <= 0 || (uint64_t)end > SIZE_MAX || fseeko(f, 0, SEEK_SET) != 0) {
++        fclose(f); return NULL;
++    }
++    size_t bytes = (size_t)end;
++    uint8_t *buf = (uint8_t *)malloc(bytes);
++    if (!buf) { fclose(f); return NULL; }
++    size_t got = fread(buf, 1, bytes, f);
++    int failed = ferror(f) || got != bytes;
++    if (fclose(f) != 0) failed = 1;
++    if (failed) { free(buf); return NULL; }
++    *len = bytes;
+     return buf;
+ }
+ 
+-void recomp_pe_relocate(uint32_t base, uint32_t reloc_rva, uint32_t reloc_size, int32_t delta) {
+-    if (!reloc_rva || !reloc_size || !delta) return;
++static int power_of_two(uint32_t v) { return v && !(v & (v - 1)); }
++static int file_range(size_t len, uint32_t off, uint32_t size) {
++    return (uint64_t)off + size <= len;
++}
++static int image_range(uint32_t image_size, uint32_t rva, uint32_t size) {
++    return (uint64_t)rva + size <= image_size;
++}
++
++int recomp_pe_relocate_checked(uint32_t base, uint32_t reloc_rva, uint32_t reloc_size,
++                               int32_t delta, uint32_t image_size) {
++    if (!reloc_rva && !reloc_size) return delta == 0;
++    if (!reloc_rva || !reloc_size) return 0;
++    if (!image_range(image_size, reloc_rva, reloc_size)) return 0;
++    if (!delta) return 1;
+     uint32_t off = 0;
+     while (off < reloc_size) {
+-        pe_base_reloc *blk = (pe_base_reloc *)hle_ptr(base + reloc_rva + off);
+-        if (blk->SizeOfBlock < sizeof *blk) break;
+-        uint32_t nent = (blk->SizeOfBlock - (uint32_t)sizeof *blk) / 2;
+-        uint16_t *ent = (uint16_t *)(blk + 1);
++        if (reloc_size - off < sizeof(pe_base_reloc)) return 0;
++        pe_base_reloc blk;
++        memcpy(&blk, hle_ptr(base + reloc_rva + off), sizeof blk);
++        if (blk.SizeOfBlock < sizeof blk || (blk.SizeOfBlock & 1u) || blk.SizeOfBlock > reloc_size - off ||
++            blk.VirtualAddress >= image_size) return 0;
++        uint32_t nent = (blk.SizeOfBlock - (uint32_t)sizeof blk) / 2;
++        uint16_t *ent = (uint16_t *)hle_ptr(base + reloc_rva + off + sizeof blk);
+         for (uint32_t i = 0; i < nent; i++) {
+             uint32_t type = ent[i] >> 12, where = ent[i] & 0x0FFF;
+-            if (type == PE_REL_HIGHLOW)
+-                MEM32(base + blk->VirtualAddress + where) += (uint32_t)delta;
+-            /* type 0 (ABSOLUTE) is padding; others are unused on x86 PE32 */
+-        }
+-        off += blk->SizeOfBlock;
+-    }
++            uint64_t target = (uint64_t)blk.VirtualAddress + where;
++            if (type == 0) continue;
++            if (type != PE_REL_HIGHLOW || target + sizeof(uint32_t) > image_size) return 0;
++            MEM32(base + (uint32_t)target) += (uint32_t)delta;
++        }
++        off += blk.SizeOfBlock;
++    }
++    return off == reloc_size;
++}
++void recomp_pe_relocate(uint32_t base, uint32_t reloc_rva, uint32_t reloc_size, int32_t delta) {
++    (void)recomp_pe_relocate_checked(base, reloc_rva, reloc_size, delta, UINT32_MAX);
+ }
+ 
+ static int pe_map_at(const char *path, pe_image *img, int anywhere);
+@@ -54,20 +85,78 @@
+ int recomp_pe_map_any(const char *path, pe_image *img) { return pe_map_at(path, img, 1); }
+ 
+ static int pe_map_at(const char *path, pe_image *img, int anywhere) {
++    if (!img) { fprintf(stderr, "[pe] missing image result\n"); return 1; }
+     size_t flen;
+     uint8_t *file = slurp(path, &flen);
+     if (!file) { fprintf(stderr, "[pe] cannot read %s\n", path); return 1; }
+ 
++    memset(img, 0, sizeof *img);
++    if (flen < sizeof(pe_dos_header)) { free(file); fprintf(stderr, "[pe] truncated DOS header\n"); return 1; }
+     pe_dos_header *dos = (pe_dos_header *)file;
+-    if (flen < sizeof *dos || dos->e_magic != 0x5A4D) { free(file); fprintf(stderr, "[pe] not MZ\n"); return 1; }
+-    if ((size_t)dos->e_lfanew + sizeof(pe_nt_headers32) > flen) { free(file); fprintf(stderr, "[pe] bad e_lfanew\n"); return 1; }
++    if (dos->e_magic != 0x5A4D) { free(file); fprintf(stderr, "[pe] not MZ\n"); return 1; }
++    if (dos->e_lfanew < 0 || !file_range(flen, (uint32_t)dos->e_lfanew, sizeof(pe_nt_headers32))) {
++        free(file); fprintf(stderr, "[pe] bad e_lfanew\n"); return 1;
++    }
+     pe_nt_headers32 *nt = (pe_nt_headers32 *)(file + dos->e_lfanew);
+-    if (nt->Signature != 0x00004550 || nt->OptionalHeader.Magic != 0x10B) {
++    if (nt->Signature != 0x00004550 || nt->FileHeader.Machine != 0x014c ||
++        nt->OptionalHeader.Magic != 0x10B || nt->FileHeader.SizeOfOptionalHeader < sizeof(pe_opt_header32) ||
++        nt->OptionalHeader.NumberOfRvaAndSizes > 16) {
+         free(file); fprintf(stderr, "[pe] not a PE32\n"); return 1;
+     }
+     pe_opt_header32 *opt = &nt->OptionalHeader;
++    uint64_t section_table = (uint64_t)dos->e_lfanew + 4 + sizeof(pe_file_header) + nt->FileHeader.SizeOfOptionalHeader;
++    uint64_t section_table_end = section_table + (uint64_t)nt->FileHeader.NumberOfSections * sizeof(pe_section_header);
++    if (!nt->FileHeader.NumberOfSections || nt->FileHeader.NumberOfSections > 96 ||
++        section_table_end > flen || !opt->SizeOfImage || !opt->SizeOfHeaders ||
++        opt->SizeOfHeaders > opt->SizeOfImage || opt->SizeOfHeaders > flen ||
++        !power_of_two(opt->SectionAlignment) || !power_of_two(opt->FileAlignment) ||
++        opt->SectionAlignment < opt->FileAlignment ||
++        (opt->SectionAlignment < PAGE && opt->SectionAlignment != opt->FileAlignment) ||
++        (opt->SectionAlignment >= PAGE && (opt->FileAlignment < 0x200u || opt->FileAlignment > 0x10000u)) ||
++        (opt->SizeOfHeaders % opt->FileAlignment) ||
++        (opt->SectionAlignment >= PAGE && opt->SizeOfImage % opt->SectionAlignment) ||
++        (opt->ImageBase & 0xffffu)) {
++        free(file); fprintf(stderr, "[pe] invalid image layout\n"); return 1;
++    }
++    for (uint32_t i = 0; i < opt->NumberOfRvaAndSizes; ++i) {
++        pe_data_dir d = opt->DataDirectory[i];
++        if (d.Size && !image_range(opt->SizeOfImage, d.VirtualAddress, d.Size)) {
++            free(file); fprintf(stderr, "[pe] data directory %u exceeds image\n", i); return 1;
++        }
++    }
++    pe_section_header *sec = (pe_section_header *)(file + section_table);
++    for (uint32_t i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
++        int uninitialized = (sec[i].Characteristics & PE_SCN_CNT_UNINITIALIZED_DATA) != 0;
++        uint32_t mapped = sec[i].VirtualSize > sec[i].SizeOfRawData ? sec[i].VirtualSize : sec[i].SizeOfRawData;
++        if ((mapped && !image_range(opt->SizeOfImage, sec[i].VirtualAddress, mapped)) ||
++            (!uninitialized && sec[i].SizeOfRawData && !file_range(flen, sec[i].PointerToRawData, sec[i].SizeOfRawData)) ||
++            (!uninitialized && sec[i].SizeOfRawData && (sec[i].PointerToRawData < opt->SizeOfHeaders ||
++                                      sec[i].PointerToRawData % opt->FileAlignment ||
++                                      sec[i].SizeOfRawData % opt->FileAlignment)) ||
++            (mapped && (sec[i].VirtualAddress < opt->SizeOfHeaders ||
++                        sec[i].VirtualAddress % opt->SectionAlignment))) {
++            free(file); fprintf(stderr, "[pe] invalid section %u range/alignment\n", i); return 1;
++        }
++        for (uint32_t j = 0; j < i; ++j) {
++            uint64_t a0 = sec[i].VirtualAddress, a1 = a0 + mapped;
++            uint64_t b0 = sec[j].VirtualAddress;
++            uint32_t other = sec[j].VirtualSize > sec[j].SizeOfRawData ? sec[j].VirtualSize : sec[j].SizeOfRawData;
++            uint64_t b1 = b0 + other;
++            uint64_t ra0 = sec[i].PointerToRawData, ra1 = ra0 + sec[i].SizeOfRawData;
++            uint64_t rb0 = sec[j].PointerToRawData, rb1 = rb0 + sec[j].SizeOfRawData;
++            int other_uninitialized = (sec[j].Characteristics & PE_SCN_CNT_UNINITIALIZED_DATA) != 0;
++            if ((mapped && other && a0 < b1 && b0 < a1 && !uninitialized && !other_uninitialized) ||
++                (sec[i].SizeOfRawData && sec[j].SizeOfRawData && !uninitialized && !other_uninitialized &&
++                 ra0 < rb1 && rb0 < ra1)) {
++                free(file); fprintf(stderr, "[pe] overlapping sections %u and %u\n", j, i); return 1;
++            }
++        }
++    }
+     uint32_t image_base = opt->ImageBase;
+     uint32_t span = round_up(opt->SizeOfImage, PAGE);
++    if (span < opt->SizeOfImage || (uint64_t)image_base + span > 0x100000000ull) {
++        free(file); fprintf(stderr, "[pe] image VA overflows guest space\n"); return 1;
++    }
+ 
+     /* Reserve the image's VA range, fixed, so every MEM32(va) in lifted code
+      * lands. A range already in use (on a flat host, its heap or a library)
+@@ -82,16 +171,18 @@
+     /* headers, then each section's raw data (the rest of VirtualSize is the
+      * zero MAP_ANONYMOUS already gave us, i.e. .bss). */
+     memcpy(hle_ptr(base), file, opt->SizeOfHeaders);
+-    pe_section_header *sec = (pe_section_header *)((uint8_t *)&nt->OptionalHeader + nt->FileHeader.SizeOfOptionalHeader);
+     for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+-        uint32_t copy = sec[i].SizeOfRawData < sec[i].VirtualSize ? sec[i].SizeOfRawData : sec[i].VirtualSize;
+-        if (copy && (size_t)sec[i].PointerToRawData + copy <= flen)
+-            memcpy(hle_ptr(base + sec[i].VirtualAddress), file + sec[i].PointerToRawData, copy);
++        uint32_t copy = (sec[i].Characteristics & PE_SCN_CNT_UNINITIALIZED_DATA) ? 0 : sec[i].SizeOfRawData;
++        if (copy) memcpy(hle_ptr(base + sec[i].VirtualAddress), file + sec[i].PointerToRawData, copy);
+     }
+ 
+     if (base != image_base) {
+         pe_data_dir r = opt->DataDirectory[PE_DIR_BASERELOC];
+-        recomp_pe_relocate(base, r.VirtualAddress, r.Size, (int32_t)(base - image_base));
++        if (!recomp_pe_relocate_checked(base, r.VirtualAddress, r.Size,
++                                        (int32_t)(base - image_base), span)) {
++            hle_vm_release(base, span); free(file);
++            fprintf(stderr, "[pe] malformed/unsupported relocation directory\n"); return 1;
++        }
+     }
+ 
+     img->base = base;
+@@ -99,8 +190,11 @@
+     img->span = span;
+     img->entry = base + opt->AddressOfEntryPoint;
+     img->import_rva = opt->DataDirectory[PE_DIR_IMPORT].VirtualAddress;
++    img->import_size = opt->DataDirectory[PE_DIR_IMPORT].Size;
+     img->resource_rva = opt->DataDirectory[PE_DIR_RESOURCE].VirtualAddress;
+     img->resource_size = opt->DataDirectory[PE_DIR_RESOURCE].Size;
++    img->reloc_rva = opt->DataDirectory[PE_DIR_BASERELOC].VirtualAddress;
++    img->reloc_size = opt->DataDirectory[PE_DIR_BASERELOC].Size;
+     img->stamp = nt->FileHeader.TimeDateStamp;
+     free(file);
+     fprintf(stderr, "[pe] %s mapped at 0x%08X, span 0x%X\n", path, base, span);
+@@ -108,17 +202,30 @@
+ }
+ 
+ int recomp_pe_bind(const pe_image *img, uint32_t (*resolve)(const char *name)) {
+-    if (!img->import_rva) return 0;
++    if (!img || !resolve) return -1;
++    if (!img->import_rva && !img->import_size) return 0;
++    if (!img->import_rva || img->import_size < sizeof(pe_import_descriptor) ||
++        !image_range(img->span, img->import_rva, img->import_size)) return -1;
+     uint32_t base = img->base;
+-    int unresolved = 0, bound = 0;
+-    pe_import_descriptor *d = (pe_import_descriptor *)hle_ptr(base + img->import_rva);
+-    for (; d->Name; d++) {
++    int unresolved = 0, bound = 0, terminated = 0;
++    uint32_t desc_count = img->import_size / (uint32_t)sizeof(pe_import_descriptor);
++    for (uint32_t di = 0; di < desc_count; ++di) {
++        pe_import_descriptor *d = (pe_import_descriptor *)hle_ptr(base + img->import_rva + di * sizeof *d);
++        if (!d->Name && !d->FirstThunk && !d->OriginalFirstThunk &&
++            !d->TimeDateStamp && !d->ForwarderChain) { terminated = 1; break; }
++        if (!d->Name || !d->FirstThunk || !image_range(img->span, d->Name, 1) ||
++            !image_range(img->span, d->FirstThunk, sizeof(uint32_t))) return -1;
+         const char *dll = (const char *)hle_ptr(base + d->Name);
+-        uint32_t *ilt = (uint32_t *)hle_ptr(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+-        uint32_t *iat = (uint32_t *)hle_ptr(base + d->FirstThunk);
+-        for (; *ilt; ilt++, iat++) {
++        if (!memchr(dll, 0, img->span - d->Name)) return -1;
++        uint32_t ilt_rva = d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk;
++        if (!image_range(img->span, ilt_rva, sizeof(uint32_t))) return -1;
++        for (uint32_t ti = 0; ti < img->span / 4; ++ti) {
++            uint64_t irva = (uint64_t)ilt_rva + ti * 4ull, arva = (uint64_t)d->FirstThunk + ti * 4ull;
++            if (irva + 4 > img->span || arva + 4 > img->span) return -1;
++            uint32_t thunk = MEM32(base + (uint32_t)irva);
++            if (!thunk) break;
+             uint32_t va = 0;
+-            if (*ilt & PE_ORDINAL_FLAG) {
++            if (thunk & PE_ORDINAL_FLAG) {
+                 /* by ordinal: win32hle keys shims by name, so the resolver is
+                  * asked for "dll#N" (the DLL's name in lower case), which a
+                  * module registers as an alias (dsound.dll#1 is
+@@ -127,19 +234,23 @@
+                 char nm[96];
+                 size_t k = 0;
+                 for (; dll[k] && k < 80; k++) nm[k] = (char)(dll[k] >= 'A' && dll[k] <= 'Z' ? dll[k] + 32 : dll[k]);
+-                snprintf(nm + k, sizeof nm - k, "#%u", *ilt & 0xFFFFu);
++                snprintf(nm + k, sizeof nm - k, "#%u", thunk & 0xFFFFu);
+                 char *name = strdup(nm);
+                 va = resolve(name);
+                 if (!va) fprintf(stderr, "[pe] unresolved import %s\n", name);
+             } else {
+-                const char *name = (const char *)hle_ptr(base + *ilt + 2); /* skip hint word */
++                if (!image_range(img->span, thunk, 3)) return -1;
++                const char *name = (const char *)hle_ptr(base + thunk + 2); /* skip hint word */
++                if (!memchr(name, 0, img->span - thunk - 2)) return -1;
+                 va = resolve(name);
+                 if (!va) fprintf(stderr, "[pe] unresolved import %s!%s\n", dll, name);
+             }
+             if (va) bound++; else unresolved++;
+-            *iat = va;
+-        }
+-    }
++            MEM32(base + (uint32_t)arva) = va;
++            if (ti == img->span / 4 - 1) return -1;
++        }
++    }
++    if (!terminated) return -1;
+     fprintf(stderr, "[pe] bound %d imports, %d unresolved\n", bound, unresolved);
+     return unresolved;
+ }
+--- a/runtime/win32hle/pe_loader.h
++++ b/runtime/win32hle/pe_loader.h
+@@ -12,8 +12,9 @@
+     uint32_t image_base;  /* the PE's preferred ImageBase */
+     uint32_t span;        /* SizeOfImage, page-rounded */
+     uint32_t entry;       /* entry point VA (base + AddressOfEntryPoint) */
+-    uint32_t import_rva;  /* import directory RVA (0 if none) */
++    uint32_t import_rva, import_size;  /* import directory RVA/size (0 if none) */
+     uint32_t resource_rva, resource_size;  /* resource directory (0 if none) */
++    uint32_t reloc_rva, reloc_size; /* base-relocation directory */
+     uint32_t stamp;       /* FileHeader.TimeDateStamp: which build this is */
+ } pe_image;
+ 
+@@ -33,5 +34,8 @@
+  * base+reloc_rva (reloc_size bytes). Used by the loader when the base differs,
+  * and exposed on its own so it can be tested directly. */
+ void recomp_pe_relocate(uint32_t base, uint32_t reloc_rva, uint32_t reloc_size, int32_t delta);
++/* Checked form used by the image loader and malformed-image tests. */
++int recomp_pe_relocate_checked(uint32_t base, uint32_t reloc_rva, uint32_t reloc_size,
++                               int32_t delta, uint32_t image_size);
+ 
+ #endif /* PE_LOADER_H */
+--- /dev/null
++++ b/runtime/win32hle/kernel32_vm.c
+@@ -0,0 +1,210 @@
++/* Kernel32 virtual-memory imports. Kept separate from kernel32.c so the
++ * Windows guest-memory contract can be tested without compiling POSIX host
++ * services. The Linux implementation intentionally retains its historical
++ * best-effort behavior; Windows uses the based production VM backend. */
++#include <stdint.h>
++#include <string.h>
++#include "win32hle.h"
++
++#define MEM_COMMIT   0x00001000u
++#define MEM_RESERVE  0x00002000u
++#define MEM_DECOMMIT 0x00004000u
++#define MEM_RELEASE  0x00008000u
++#define MEM_FREE     0x00010000u
++#define MEM_PRIVATE  0x00020000u
++#define PAGE_NOACCESS          0x01u
++#define PAGE_READONLY          0x02u
++#define PAGE_READWRITE         0x04u
++#define PAGE_EXECUTE           0x10u
++#define PAGE_EXECUTE_READ      0x20u
++#define PAGE_EXECUTE_READWRITE 0x40u
++#define ERROR_NOT_ENOUGH_MEMORY 8u
++#define ERROR_INVALID_PARAMETER 87u
++#define ERROR_INVALID_ADDRESS 487u
++#define ERROR_NOACCESS 998u
++
++typedef struct { uint32_t base, size, allocation_protect; } vm_allocation;
++#define VM_ALLOCATION_CAPACITY 1024
++static vm_allocation g_allocations[VM_ALLOCATION_CAPACITY];
++
++static int allocation_slot(void) {
++    for (int i = 0; i < VM_ALLOCATION_CAPACITY; ++i)
++        if (!g_allocations[i].size) return i;
++    return -1;
++}
++static int allocation_for(uint32_t va) {
++    for (int i = 0; i < VM_ALLOCATION_CAPACITY; ++i) {
++        vm_allocation *a = &g_allocations[i];
++        if (a->size && va >= a->base && (uint64_t)va < (uint64_t)a->base + a->size) return i;
++    }
++    return -1;
++}
++static int valid_protection(uint32_t p) {
++    return p == PAGE_NOACCESS || p == PAGE_READONLY || p == PAGE_READWRITE ||
++           p == PAGE_EXECUTE || p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE;
++}
++static int round_pages(uint32_t address, uint32_t size, uint32_t *base, uint32_t *span) {
++    if (!size) return 0;
++    uint64_t lo = address & ~0xfffull;
++    uint64_t hi = ((uint64_t)address + size + 0xfffull) & ~0xfffull;
++    if (hi > 0x100000000ull || hi <= lo) return 0;
++    *base = (uint32_t)lo; *span = (uint32_t)(hi - lo); return 1;
++}
++
++static void k_VirtualAlloc(void) {
++    uint32_t address = A32(0), size = A32(1), type = A32(2), protect = A32(3);
++    uint32_t result = 0, failure = address ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY;
++#ifndef _WIN32
++    uint32_t rounded = (size + 0xfffu) & ~0xfffu;
++    int existing = allocation_for(address);
++    if (address && existing >= 0) RET(address & ~0xfffu, 4);
++    if (!rounded) { hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 4); }
++    result = hle_vm_reserve(address, rounded);
++    if (!result) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 4); }
++    for (int i = 0; i < VM_ALLOCATION_CAPACITY; ++i)
++        if (!g_allocations[i].size) { g_allocations[i] = (vm_allocation){result, rounded, PAGE_READWRITE}; break; }
++    (void)type; (void)protect;
++    RET(result, 4);
++#else
++    if (!size || !valid_protection(protect) || !(type & (MEM_RESERVE | MEM_COMMIT)) ||
++        (type & ~(MEM_RESERVE | MEM_COMMIT))) {
++        hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 4);
++    }
++    uint32_t page = 0, span = 0;
++    if ((type & MEM_RESERVE) && (type & MEM_COMMIT)) {
++        int slot = allocation_slot();
++        if (slot < 0) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 4); }
++        result = hle_vm_reserve_only(address, size);
++        uint32_t commit_at = address ? address : result;
++        if (result && round_pages(commit_at, size, &page, &span) &&
++            hle_vm_commit(page, span, protect)) {
++            hle_vm_region_info q;
++            if (hle_vm_query(result, &q)) {
++                g_allocations[slot] = (vm_allocation){result, q.allocation_size, protect};
++            } else { hle_vm_release(result, 0); result = 0; }
++        } else if (result) { hle_vm_release(result, 0); result = 0; }
++    } else if (type & MEM_RESERVE) {
++        int slot = allocation_slot();
++        if (slot < 0) { hle_set_last_error(ERROR_NOT_ENOUGH_MEMORY); RET(0, 4); }
++        result = hle_vm_reserve_only(address, size);
++        if (result) {
++            hle_vm_region_info q;
++            if (hle_vm_query(result, &q)) g_allocations[slot] = (vm_allocation){result, q.allocation_size, protect};
++            else { hle_vm_release(result, 0); result = 0; }
++        }
++    } else {
++        uint32_t base, span;
++        if (!round_pages(address, size, &base, &span) || !hle_vm_commit(base, span, protect)) {
++            hle_set_last_error(ERROR_INVALID_ADDRESS); RET(0, 4);
++        }
++        result = base;
++    }
++    if (!result) hle_set_last_error(failure);
++    RET(result, 4);
++#endif
++}
++
++static void k_VirtualFree(void) {
++    uint32_t address = A32(0), size = A32(1), type = A32(2);
++    int slot = allocation_for(address);
++#ifndef _WIN32
++    if (slot < 0) { hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 3); }
++    if (type & MEM_RELEASE) {
++        hle_vm_release(g_allocations[slot].base, g_allocations[slot].size);
++        g_allocations[slot].size = 0;
++    } else if (type & MEM_DECOMMIT) {
++        uint32_t start = address & ~0xfffu;
++        uint32_t end = size ? (address + size + 0xfffu) & ~0xfffu :
++            g_allocations[slot].base + g_allocations[slot].size;
++        hle_vm_zero(start, end - start);
++    }
++    RET(1, 3);
++#else
++    if (slot < 0 || (type != MEM_RELEASE && type != MEM_DECOMMIT)) {
++        hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 3);
++    }
++    vm_allocation *a = &g_allocations[slot];
++    if (type == MEM_RELEASE) {
++        if (address != a->base || size != 0) { hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 3); }
++        if (!hle_vm_release_checked(a->base, a->size)) {
++            hle_set_last_error(ERROR_INVALID_ADDRESS); RET(0, 3);
++        }
++        memset(a, 0, sizeof *a);
++    } else {
++        uint32_t base, span;
++        if (!size && address == a->base) base = a->base, span = a->size;
++        else if (!round_pages(address, size, &base, &span)) {
++            hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 3);
++        }
++        if (base < a->base ||
++            (uint64_t)base + span > (uint64_t)a->base + a->size) {
++            hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 3);
++        }
++#ifdef _WIN32
++        if (!hle_vm_decommit(base, span)) { hle_set_last_error(ERROR_INVALID_ADDRESS); RET(0, 3); }
++#else
++        hle_vm_zero(base, span);
++#endif
++    }
++    RET(1, 3);
++#endif
++}
++
++static void k_VirtualProtect(void) {
++    uint32_t address = A32(0), size = A32(1), protect = A32(2), old_out = A32(3);
++#ifndef _WIN32
++    if (old_out) MEM32(old_out) = PAGE_READWRITE;
++    (void)address; (void)size; (void)protect;
++    RET(1, 4);
++#else
++    uint32_t base, span, old = 0;
++    if (!old_out || !valid_protection(protect) || !round_pages(address, size, &base, &span)) {
++        hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 4);
++    }
++#ifdef _WIN32
++    if (!hle_vm_protect(address, size, protect, &old)) {
++        hle_set_last_error(ERROR_NOACCESS); RET(0, 4);
++    }
++    if (!hle_vm_write(old_out, &old, sizeof old)) {
++        /* The native call must not leave a protection change behind when its
++           output pointer is invalid. Restore the previous page mode. */
++        uint32_t ignored;
++        (void)hle_vm_protect(address, size, old, &ignored);
++        hle_set_last_error(ERROR_NOACCESS); RET(0, 4);
++    }
++#endif
++    RET(1, 4);
++#endif
++}
++
++static void k_VirtualQuery(void) {
++    uint32_t address = A32(0), output = A32(1), length = A32(2);
++#ifndef _WIN32
++    int slot = allocation_for(address);
++    if (!output || length < 28) RET(0, 3);
++    MEM32(output) = address & ~0xfffu;
++    MEM32(output + 4) = slot >= 0 ? g_allocations[slot].base : address & ~0xffffu;
++    MEM32(output + 8) = PAGE_READWRITE;
++    MEM32(output + 12) = slot >= 0 ? g_allocations[slot].base + g_allocations[slot].size - (address & ~0xfffu) : 0x1000u;
++    MEM32(output + 16) = MEM_COMMIT; MEM32(output + 20) = PAGE_READWRITE; MEM32(output + 24) = MEM_PRIVATE;
++    RET(28, 3);
++#else
++    if (!output || length < 28) { hle_set_last_error(ERROR_INVALID_PARAMETER); RET(0, 3); }
++    hle_vm_region_info q;
++#ifdef _WIN32
++    if (!hle_vm_query(address, &q)) { hle_set_last_error(ERROR_INVALID_ADDRESS); RET(0, 3); }
++    int owned = allocation_for(q.allocation_base);
++    if (owned >= 0) q.allocation_protect = g_allocations[owned].allocation_protect;
++#endif
++    uint32_t mbi[7] = {q.region_base, q.allocation_base, q.allocation_protect,
++                       q.region_size, q.state, q.protect, q.type};
++    if (!hle_vm_write(output, mbi, sizeof mbi)) { hle_set_last_error(ERROR_NOACCESS); RET(0, 3); }
++    RET(28, 3);
++#endif
++}
++
++const win32hle_shim win32hle_kernel32_memory[] = {
++    {"VirtualAlloc", k_VirtualAlloc}, {"VirtualFree", k_VirtualFree},
++    {"VirtualProtect", k_VirtualProtect}, {"VirtualQuery", k_VirtualQuery},
++    {NULL, NULL}
++};

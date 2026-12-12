@@ -9,9 +9,14 @@
 #include "controls_strafe.h"
 #include "camera_tools.h"
 #include "render/shadows/native_shadow_live.h"
+#ifdef _WIN32
+#include "windows_demo_storage.h"
+#include <errno.h>
+#else
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#endif
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
@@ -19,7 +24,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 enum { HEADER=256, RECORD=288, MAX_FILES=256 };
 static const unsigned saved_addresses[]={0x531a0c,0x531a10,0x5319f8,0x5324b8,0x509e5c,0x5324bc,0x531a14,0x5052b0};
@@ -34,6 +41,7 @@ static uint64_t output_complete_count,output_complete_time;
 static char directory[4096],partial[4096],completed[4096],message[192]="R records from the current moment";
 static char names[MAX_FILES][96];static unsigned missions[MAX_FILES];
 static FILE *journal,*writer,*reader;
+static int history_enabled=1;
 static uint8_t header[HEADER],journal_header[HEADER],input[RECORD],next_record[RECORD],scan_input[RECORD];
 static int next_ready,scan_pending;
 static uint8_t replay_frame_phase;
@@ -57,7 +65,23 @@ static void write32(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_
 static uint64_t read64(const uint8_t *p){return read32(p)|(uint64_t)read32(p+4)<<32;}
 static void write64(uint8_t *p,uint64_t v){write32(p,(uint32_t)v);write32(p+4,(uint32_t)(v>>32));}
 static void status(const char *s){snprintf(message,sizeof message,"%s",s);fprintf(stderr,"[demo] %s\n",message);}
-static int path(char *out,size_t size,const char *name){return snprintf(out,size,"%s/%s",directory,name)<(int)size;}
+static int path(char *out,size_t size,const char *name){
+#ifdef _WIN32
+    /* Windows startup resolves private roots to extended-length paths. Their
+     * namespace requires backslashes; a forward slash can make enumeration
+     * and recording paths invalid even though ordinary Win32 paths accept it. */
+    return snprintf(out,size,"%s\\%s",directory,name)<(int)size;
+#else
+    return snprintf(out,size,"%s/%s",directory,name)<(int)size;
+#endif
+}
+#ifdef _WIN32
+static FILE *open_path(const char *name,const char *mode){return gp_demo_storage_fopen(name,mode);}
+static int remove_path(const char *name){return gp_demo_storage_unlink(name);}
+#else
+static FILE *open_path(const char *name,const char *mode){return fopen(name,mode);}
+static int remove_path(const char *name){return unlink(name);}
+#endif
 static int file_header(FILE *f,uint8_t h[HEADER],unsigned *v,uint64_t *n){
     memset(h,0,HEADER);if(fread(h,1,128,f)!=128)return 0;
     *v=read32(h+8);unsigned hs,rs;
@@ -73,25 +97,42 @@ static int file_header(FILE *f,uint8_t h[HEADER],unsigned *v,uint64_t *n){
     off_t size=ftello(f);if(size<(off_t)hs||((uint64_t)size-hs)%rs||((uint64_t)size-hs)/rs!=*n)return 0;
     return fseeko(f,hs,SEEK_SET)==0;
 }
+static int consider_entry(const char *entry,void *unused){
+    (void)unused;if(listed>=MAX_FILES)return 0;
+    size_t n=strlen(entry);if(n<5||n>=sizeof names[0]||strcmp(entry+n-4,".gpd"))return 1;
+    char p[4096];uint8_t h[HEADER];unsigned v;uint64_t count_in;if(!path(p,sizeof p,entry))return 1;
+    FILE *f=open_path(p,"rb");if(!f)return 1;int good=file_header(f,h,&v,&count_in);fclose(f);if(!good)return 1;
+    memcpy(names[listed],entry,n+1);missions[listed++]=read32(h+12)+1;return listed<MAX_FILES;
+}
 void gp_demo_tools_refresh(void){
-    listed=0;if(!directory[0])return;DIR *d=opendir(directory);if(!d)return;
-    struct dirent *entry;
-    while((entry=readdir(d))&&listed<MAX_FILES){
-        size_t n=strlen(entry->d_name);if(n<5||n>=sizeof names[0]||strcmp(entry->d_name+n-4,".gpd"))continue;
-        char p[4096];uint8_t h[HEADER];unsigned v;uint64_t count_in;if(!path(p,sizeof p,entry->d_name))continue;
-        FILE *f=fopen(p,"rb");if(!f)continue;int good=file_header(f,h,&v,&count_in);fclose(f);if(!good)continue;
-        memcpy(names[listed],entry->d_name,n+1);missions[listed++]=read32(h+12)+1;
-    }closedir(d);
+    listed=0;if(!directory[0])return;
+#ifdef _WIN32
+    gp_demo_storage_enumerate(directory,(GPDemoDirectoryVisit)consider_entry,NULL);
+#else
+    DIR *d=opendir(directory);if(!d)return;struct dirent *entry;
+    while((entry=readdir(d))&&listed<MAX_FILES)consider_entry(entry->d_name,NULL);
+    closedir(d);
+#endif
     for(unsigned i=0;i<listed;i++)for(unsigned j=i+1;j<listed;j++)if(strcmp(names[i],names[j])<0){
         char temp[96];memcpy(temp,names[i],96);memcpy(names[i],names[j],96);memcpy(names[j],temp,96);
         unsigned m=missions[i];missions[i]=missions[j];missions[j]=m;
     }
 }
 void gp_demo_tools_init(const char *save){
-    if(!save||snprintf(directory,sizeof directory,"%s/demos",save)>=(int)sizeof directory){directory[0]=0;status("Demo directory path is too long");return;}
+#ifdef _WIN32
+    const char *separator="\\";
+#else
+    const char *separator="/";
+#endif
+    if(!save||snprintf(directory,sizeof directory,"%s%s%s",save,separator,"demos")>=(int)sizeof directory){directory[0]=0;status("Demo directory path is too long");return;}
+#ifdef _WIN32
+    if(gp_demo_storage_mkdir(directory)){directory[0]=0;status("Cannot create demos directory");return;}
+#else
     if(mkdir(directory,0700)&&errno!=EEXIST){directory[0]=0;status("Cannot create demos directory");return;}
+#endif
     gp_demo_tools_refresh();
 }
+int gp_demo_tools_directory_ready(void){return directory[0]!=0;}
 unsigned gp_demo_tools_count(void){return listed;}
 const char *gp_demo_tools_name(unsigned i){return i<listed?names[i]:"";}
 unsigned gp_demo_tools_mission(unsigned i){return i<listed?missions[i]:0;}
@@ -111,6 +152,7 @@ static void snapshot(void){
 }
 static void free_playback(void){if(reader)fclose(reader);reader=NULL;next_ready=0;cursor=0;virtual_clock=0;}
 static void close_journal(void){if(journal)fclose(journal);journal=NULL;journal_count=journal_time=0;have_input=initial=scan_pending=animation_pending=effect_pending=vis_scope=vis_bad=0;}
+void gp_demo_tools_history_enabled(int enabled){history_enabled=!!enabled;if(!history_enabled){gp_demo_tools_record_close();close_journal();}}
 static uint32_t mission_record_for_node(uint32_t node){
     uint32_t object=node?MEM32(node+0xc):0;return object?MEM32(object+0x68):0;
 }
@@ -142,10 +184,17 @@ static uint32_t state_hash(void){
     for(unsigned i=0;i<7;i++){hash^=values[i];hash*=16777619u;}return hash;
 }
 static void start_journal(void){
-    close_journal();if(!directory[0]||MEM32(0x509e64))return;
+    close_journal();if(!history_enabled||!directory[0]||MEM32(0x509e64))return;
+#ifdef _WIN32
+    journal=gp_demo_storage_open_journal(directory);
+    if(!journal){int error=errno;char diagnostic[192];
+        snprintf(diagnostic,sizeof diagnostic,"Cannot create mission input history (errno=%d: %s)",error,strerror(error));
+        status(diagnostic);return;}
+#else
     char temp[4096];if(snprintf(temp,sizeof temp,"%s/.session-XXXXXX",directory)>=(int)sizeof temp)return;
     int fd=mkstemp(temp);if(fd<0){status("Cannot create mission input history");return;}
     unlink(temp);journal=fdopen(fd,"w+b");if(!journal){close(fd);return;}
+#endif
     memset(journal_header,0,HEADER);memcpy(journal_header,"GPNDEMO2",8);write32(journal_header+8,2);
     write32(journal_header+28,6);
     write32(journal_header+12,MEM8(0x509e88));write32(journal_header+16,MEM8(0x504fdd));
@@ -153,14 +202,48 @@ static void start_journal(void){
     for(unsigned i=0;i<4;i++)write32(journal_header+64+4*i,MEM32(rules[i]));
     journal_raw=0;
 }
+#ifdef _WIN32
+static char recording_stamp[40];
+static unsigned recording_serial;
+static int publish_recording(void){
+    for(;;){
+        /* Final publication, not an earlier existence check, decides ownership.
+         * Another writer may publish while this clip is being recorded. Keep
+         * the completed .part unchanged and retry only a final-name collision. */
+        if(!gp_demo_storage_publish(partial,completed))return 0;
+        if(errno!=EEXIST||++recording_serial>=10000)return -1;
+        char name[96];snprintf(name,sizeof name,"mission-%02u-%s-%04u.gpd",
+            read32(header+12)+1,recording_stamp,recording_serial);
+        if(!path(completed,sizeof completed,name)){errno=ENAMETOOLONG;return -1;}
+    }
+}
+#endif
 static int open_recording(void){
-    time_t now=time(NULL);struct tm tm;localtime_r(&now,&tm);char stamp[40];strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&tm);
+#ifdef GP_DEMO_TOOLS_TEST_CLOCK
+    extern time_t gp_demo_tools_test_time(void);
+    time_t now=gp_demo_tools_test_time();
+#else
+    time_t now=time(NULL);
+#endif
+    struct tm tm;
+#ifdef _WIN32
+    if(gp_demo_storage_localtime(now,&tm))return 0;
+#else
+    if(!localtime_r(&now,&tm))return 0;
+#endif
+    char stamp[40];strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",&tm);
     for(unsigned serial=0;serial<10000;serial++){
         char name[96];snprintf(name,sizeof name,"mission-%02u-%s-%04u.gpd",read32(header+12)+1,stamp,serial);
         if(!path(completed,sizeof completed,name)||snprintf(partial,sizeof partial,"%s.part",completed)>=(int)sizeof partial)return 0;
+#ifdef _WIN32
+        writer=gp_demo_storage_open_exclusive(partial,"w+b",0);
+        if(!writer){if(errno==EEXIST)continue;return 0;}
+        memcpy(recording_stamp,stamp,strlen(stamp)+1);recording_serial=serial;
+#else
         if(access(completed,F_OK)==0)continue;
         int fd=open(partial,O_RDWR|O_CREAT|O_EXCL,0600);if(fd<0){if(errno==EEXIST)continue;return 0;}
         writer=fdopen(fd,"w+b");if(!writer){close(fd);unlink(partial);return 0;}
+#endif
         return fwrite(header,1,HEADER,writer)==HEADER;
     }return 0;
 }
@@ -297,13 +380,28 @@ void gp_demo_tools_record_close(void){
     int valid=output_complete_count>clip_first;end_time=output_complete_time;
     write64(header+32,output_complete_count);write64(header+56,end_time);
     int ok=valid;
+#ifdef _WIN32
+    if(fflush(writer)||gp_demo_storage_truncate(writer,(unsigned long long)HEADER+output_complete_count*RECORD))ok=0;
+    if(fseeko(writer,0,SEEK_SET)||fwrite(header,1,HEADER,writer)!=HEADER||fflush(writer)||gp_demo_storage_flush(writer))ok=0;
+#else
     if(fflush(writer)||ftruncate(fileno(writer),(off_t)(HEADER+output_complete_count*RECORD)))ok=0;
     if(fseeko(writer,0,SEEK_SET)||fwrite(header,1,HEADER,writer)!=HEADER||fflush(writer)||fsync(fileno(writer)))ok=0;
+#endif
     if(fclose(writer))ok=0;
     writer=NULL;if(mode==1)mode=0;
+#ifdef _WIN32
+    if(ok&&publish_recording())ok=0;
+#else
     if(ok&&link(partial,completed))ok=0;
-    if(ok){unlink(partial);char s[160];snprintf(s,sizeof s,"Saved recording - %.1f seconds",(double)(end_time-clip_time)/1000);status(s);gp_demo_tools_refresh();}
-    else if(!valid){unlink(partial);status("Recording ended before any new simulation steps");}
+#endif
+    if(ok){
+#ifndef _WIN32
+        /* Linux publishes a hard link. Windows already renamed the source:
+         * deleting that old name again could remove another writer's new file. */
+        remove_path(partial);
+#endif
+        char s[160];snprintf(s,sizeof s,"Saved recording - %.1f seconds",(double)(end_time-clip_time)/1000);status(s);gp_demo_tools_refresh();}
+    else if(!valid){remove_path(partial);status("Recording ended before any new simulation steps");}
     else status("Recording kept as .part after storage failure");
 }
 /* World traversal lazily activates map effects at 0x47AEF2. These create
@@ -434,7 +532,7 @@ int gp_demo_tools_play_start(unsigned index){
     if(!mission()){status("Start the recorded mission before playback");return 0;}
     gp_demo_tools_refresh();if(index>=listed){status("No recording selected");return 0;}
     char p[4096];if(!path(p,sizeof p,names[index]))return 0;
-    FILE *f=fopen(p,"rb");uint8_t h[HEADER];unsigned v;uint64_t n;
+    FILE *f=open_path(p,"rb");uint8_t h[HEADER];unsigned v;uint64_t n;
     if(!f||!file_header(f,h,&v,&n)){if(f)fclose(f);status("Invalid or incomplete recording");return 0;}
     if(read32(h+12)!=MEM8(0x509e88)||read32(h+16)!=MEM8(0x504fdd)||read32(h+20)!=MEM32(0x531938)||read32(h+24)!=MEM32(0x53193c)){
         fclose(f);status("Use the recorded mission, difficulty and display size first");return 0;

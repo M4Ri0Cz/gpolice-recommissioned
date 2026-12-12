@@ -1,0 +1,103 @@
+--- a/runtime/win32hle/guest_mem.c
++++ b/runtime/win32hle/guest_mem.c
+@@ -405,0 +406,3 @@
++    if (getenv("GP_VM_TRACE"))
++        fprintf(stderr, "[vm-trace] commit va=%08x size=%08x protect=%08x owned=%d host=%p\n",
++                va, size, protection, owned, address);
+@@ -406,0 +410,3 @@
++    if (getenv("GP_VM_TRACE"))
++        fprintf(stderr, "[vm-trace] commit result=%d error=%lu\n", ok,
++                (unsigned long)GetLastError());
+--- a/runtime/win32hle/kernel32_vm.c
++++ b/runtime/win32hle/kernel32_vm.c
+@@ -5,0 +6,2 @@
++#include <stdio.h>
++#include <stdlib.h>
+@@ -28,0 +31 @@
++static int vm_trace_enabled(void) { return getenv("GP_VM_TRACE") != NULL; }
+@@ -68,0 +72,3 @@
++    if (vm_trace_enabled())
++        fprintf(stderr, "[vm-trace] VirtualAlloc address=%08x size=%08x type=%08x protect=%08x\n",
++                address, size, type, protect);
+@@ -94,0 +101,22 @@
++    } else if (!address && type == MEM_COMMIT) {
++        /* Windows permits a NULL lpAddress with MEM_COMMIT and chooses an
++         * address. Keep that behavior inside the guest's based 4 GiB range:
++         * reserve a guest VA, commit it with the requested protection, and
++         * track it so VirtualFree can release the same allocation. */
++        int slot = allocation_slot();
++        if (slot >= 0) {
++            result = hle_vm_reserve_only(0, size);
++            if (result && round_pages(result, size, &page, &span) &&
++                hle_vm_commit(page, span, protect)) {
++                hle_vm_region_info q;
++                if (hle_vm_query(result, &q)) {
++                    g_allocations[slot] = (vm_allocation){result, q.allocation_size, protect};
++                } else {
++                    hle_vm_release(result, 0);
++                    result = 0;
++                }
++            } else if (result) {
++                hle_vm_release(result, 0);
++                result = 0;
++            }
++        }
+@@ -102 +130,8 @@
+-    if (!result) hle_set_last_error(failure);
++    if (!result) {
++        hle_set_last_error(failure);
++        if (vm_trace_enabled())
++            fprintf(stderr, "[vm-trace] VirtualAlloc failed address=%08x size=%08x type=%08x error=%u\n",
++                    address, size, type, failure);
++    } else if (vm_trace_enabled()) {
++        fprintf(stderr, "[vm-trace] VirtualAlloc result=%08x\n", result);
++    }
+--- a/runtime/win32hle/kernel32_file_win32.c
++++ b/runtime/win32hle/kernel32_file_win32.c
+@@ -7,0 +8 @@
++#include <stdio.h>
+@@ -15,0 +17 @@
++typedef struct { DWORD length; uint32_t security_descriptor; int32_t inherit_handle; } hle_guest_security_attributes;
+@@ -90,0 +93,6 @@
++    hle_guest_security_attributes guest_security = {0};
++    if (win32hle_trace)
++        fprintf(stderr, "[file] CreateFileA request name=\"%s\" access=%08lx share=%08lx security=%08lx disposition=%lu flags=%08lx template=%08lx\n",
++                name ? name : "<null>", (unsigned long)access, (unsigned long)share,
++                (unsigned long)security_attributes, (unsigned long)disposition,
++                (unsigned long)flags, (unsigned long)template_handle);
+@@ -95 +103,17 @@
+-    if (security_attributes || template_handle ||
++    int security_read = !security_attributes ||
++        (guest_range(security_attributes, sizeof guest_security, 0) &&
++         hle_vm_read(security_attributes, &guest_security, sizeof guest_security));
++    if (win32hle_trace && security_attributes)
++        fprintf(stderr, "[file] security attributes read=%d length=%lu descriptor=%08x inherit=%ld\n",
++                security_read, (unsigned long)guest_security.length,
++                guest_security.security_descriptor, (long)guest_security.inherit_handle);
++    if (!security_read) {
++        free(name); hle_set_last_error(ERROR_NOACCESS); RET(HLE_INVALID_HANDLE, 7);
++    }
++    if (security_attributes && guest_security.length != sizeof guest_security) {
++        free(name); hle_set_last_error(ERROR_INVALID_PARAMETER); RET(HLE_INVALID_HANDLE, 7);
++    }
++    /* A null security descriptor uses the host process default. Inheritance
++     * is applied to the opened native handle below, as SECURITY_ATTRIBUTES
++     * requires. Arbitrary guest ACLs are not translated to host descriptors. */
++    if ((security_attributes && guest_security.security_descriptor) || template_handle ||
+@@ -102 +126,5 @@
+-        DWORD error = GetLastError(); free(name); hle_set_last_error(error ? error : ERROR_ACCESS_DENIED);
++        DWORD error = GetLastError();
++        if (win32hle_trace)
++            fprintf(stderr, "[file] root-open failed name=\"%s\" error=%lu\n",
++                    name, (unsigned long)error);
++        free(name); hle_set_last_error(error ? error : ERROR_ACCESS_DENIED);
+@@ -104,0 +133,9 @@
++    if (security_attributes && guest_security.inherit_handle &&
++        !SetHandleInformation((HANDLE)native, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
++        DWORD error = GetLastError(); CloseHandle((HANDLE)native);
++        if (win32hle_trace)
++            fprintf(stderr, "[file] CreateFileA inheritance failed error=%lu\n", (unsigned long)error);
++        free(name); hle_set_last_error(error); RET(HLE_INVALID_HANDLE, 7);
++    }
++    if (win32hle_trace)
++        fprintf(stderr, "[file] root-open succeeded name=\"%s\" existed=%d\n", name, existed);

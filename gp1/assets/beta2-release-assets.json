@@ -1,0 +1,49 @@
+{
+  "tag": "v0.2.0-beta.2",
+  "commit": "e2df359ff24b9c5072d92bbe4eb0f4bbf7c792da",
+  "release_zip_sha256": "f904c38d28d6373f7dded56f92548467926621bb933f117026e933c6ebdd71fc",
+  "deb_member": "gpolice-recommissioned_0.2.0-beta.2-1_all.deb",
+  "tar_prefix": "./usr/share/gpolice-recommissioned/source/",
+  "files": {
+    "gp1/assets/fonts/GPoliceMenuFonts.bin": {
+      "sha256": "7fdb746118c928ec65c5482e981924db0232a2b7fff52ce82ba06c00bcffe4db",
+      "bytes": 61344480
+    },
+    "gp1/assets/fonts/ui/GPInterfaceCondensed-Regular.ttf": {
+      "sha256": "3207429ba24e98ceb106129f215297e6a6141edb0cb7e5e3b3a00ab0d28fa525",
+      "bytes": 23268
+    },
+    "gp1/assets/fonts/ui/GPoliceMenuReconstruction-Regular.ttf": {
+      "sha256": "183e6568a461f6f50efbfce02e0d2085ecd70a52685d2cb0cf09952b59636945",
+      "bytes": 3400
+    },
+    "gp1/assets/fonts/ui/GraphicsInterface.bin": {
+      "sha256": "ed5fa6f5b3298710afa245910c1f65fc34a689bb64a368356c3824dcba3425c4",
+      "bytes": 7077992
+    },
+    "gp1/assets/hud/GPoliceHUD.bin": {
+      "sha256": "e4d173ebfe558ae5d310551eaf0ef96f07727912d76d738669393d4e295c203d",
+      "bytes": 190226364
+    },
+    "gp1/assets/menus/GPoliceMenus.bin": {
+      "sha256": "12e0789f05e0f05a03eeb84a77f3382de9ba6cd6e4608db9c21d5dccb658df81",
+      "bytes": 37743592
+    },
+    "gp1/assets/monitor/GPoliceMonitor.bin": {
+      "sha256": "50700bc7f8336fca402b72cb8c0a453ef80ef2b6143ceca5456a46717fb2f0e5",
+      "bytes": 9907949
+    },
+    "gp2/native/common/SettingsFont.bin": {
+      "sha256": "9ce885b0a1d9831008afb8a3e53e39433feaa8aa5e9232c010bd023546e2cf54",
+      "bytes": 442472
+    },
+    "gp2/native/common/SettingsTitles.bin": {
+      "sha256": "d87b2369642d7d69e2cc514b1d26282e5494d46fca577bfca975049a86ef945b",
+      "bytes": 786466
+    },
+    "gp1/assets/monitor/GPoliceMonitor.motion": {
+      "sha256": "f8e3c9307c6abc3db6c9cca04a83693710f15a6b884a8c260fb889dc44549aab",
+      "bytes": 29384816
+    }
+  }
+}

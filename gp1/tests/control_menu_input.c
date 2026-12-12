@@ -58,7 +58,7 @@ static void check_debug_heading(void){
 }
 static void open_page(void){left=0;assert(gp_control_menu_tick()==1);gp_control_menu_tick();}
 static void check_style(const char *style){
-    char path[]="/tmp/gp-native-control-menu-XXXXXX";int fd=mkstemp(path);assert(fd>=0);
+    char path[4096];const char *private_temp=getenv("TMPDIR");int temporary_n=snprintf(path,sizeof path,"%s/gp-native-control-menu-XXXXXX",private_temp?private_temp:".");assert(temporary_n>0&&(size_t)temporary_n<sizeof path);int fd=mkstemp(path);assert(fd>=0);
     FILE *f=fdopen(fd,"w");assert(f);
     fprintf(f,"[Native]\nConfigVersion=2\n[Frontend]\nStyle=%s\n",style);fclose(f);
     gp_control_menu_configure(path,apply);open_page();check_debug_heading();
@@ -110,3 +110,16 @@ int main(void){
     gp_test_arena_end(0x600000);
     puts("Both menu styles: mouse OK/Cancel, extra buttons, debug wheel, device selection and persistence passed.");
 }
+
+#ifdef _WIN32
+/* Rendering is outside this deterministic input/persistence fixture. */
+int gp_settings_panel(int w,int h){abort();}
+void gp_settings_title(const char *text,float y,unsigned c){abort();}
+void gp_settings_center(const char *text,float x,float y,float s,unsigned c){abort();}
+void gp_settings_text(const char *text,float x,float y,float s,unsigned c){abort();}
+void gp_settings_arrow(float x,float y,int right,unsigned c){abort();}
+void gp_settings_scrollbar(float top,float h,int count,int visible,int first){abort();}
+int gp_settings_cursor(float x,float y){abort();}
+int gp_pad_preview_instance(void){abort();}
+int gp_sdl_scancode(int original){abort();}
+#endif

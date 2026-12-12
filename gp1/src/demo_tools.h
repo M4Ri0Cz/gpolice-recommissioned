@@ -2,6 +2,7 @@
 #define GP_DEMO_TOOLS_H
 #include <stdint.h>
 #define GP_DEMO_VISIBILITY_SITES 54u
+void gp_demo_tools_history_enabled(int enabled);
 uint8_t gp_demo_tools_visibility(uint8_t current,unsigned site);
 /* Resolve animation-only shadow eligibility before recording the bit. Playback
  * consumes the recorded decision without evaluating the spectator's camera. */
@@ -9,6 +10,7 @@ uint8_t gp_demo_tools_animation_visibility(uint32_t flags,uint8_t current,unsign
 /* All game-facing calls run under the machine lock. Native recordings use a
  * separate versioned file format; no original resource or save is modified. */
 void gp_demo_tools_init(const char *save_directory);
+int gp_demo_tools_directory_ready(void);
 void gp_demo_tools_shutdown(void);
 void gp_demo_tools_refresh(void);
 unsigned gp_demo_tools_count(void);

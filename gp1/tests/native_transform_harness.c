@@ -19,7 +19,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
 #include <time.h>
 
 uint32_t g_eax, g_ecx, g_edx, g_esp, g_ebx, g_esi, g_edi, g_ebp, g_cur_func;
@@ -197,7 +202,13 @@ static int check(unsigned long cases, unsigned long long seed) {
     return bad || wrong_decline ? 1 : 0;
 }
 
-static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+static double now(void) {
+#ifdef _WIN32
+    LARGE_INTEGER t,f;QueryPerformanceCounter(&t);QueryPerformanceFrequency(&f);return (double)t.QuadPart/f.QuadPart;
+#else
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;
+#endif
+}
 /* A typical city call (format 2, 12 entries an axis, 80 vertices) and a
  * format 1 call of 48 vertices, with valid indexes and no hand-over. */
 static void time_one(int format, uint32_t count, uint32_t entries_per_axis) {
@@ -234,6 +245,15 @@ static void time_one(int format, uint32_t count, uint32_t entries_per_axis) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    /* Match the Linux harness: every guest address is zero-backed. Windows
+     * charges 4 GiB commit, but only touched test pages occupy physical RAM. */
+    void *m=VirtualAlloc(NULL,1ull<<32,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if(!m)return 2;
+    g_mem_base=(ptrdiff_t)(uintptr_t)m;
+    if(!VirtualAlloc((void *)((uintptr_t)m+ARENA),4u<<20,MEM_COMMIT,PAGE_READWRITE)||
+       !VirtualAlloc((void *)((uintptr_t)m+GPAGE),1u<<20,MEM_COMMIT,PAGE_READWRITE))return 2;
+#else
     if (UINTPTR_MAX > 0xFFFFFFFFu) {
         void *m = mmap(NULL, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (m == MAP_FAILED) { perror("mmap"); return 2; }
@@ -248,6 +268,7 @@ int main(int argc, char **argv) {
                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED) { perror("mmap"); return 2; }
         g_mem_base = 0;
     }
+#endif
     if (argc >= 2 && !strcmp(argv[1], "check"))
         return check(argc > 2 ? strtoul(argv[2], NULL, 10) : 10000, argc > 3 ? strtoull(argv[3], NULL, 10) : 1);
     if (argc >= 2 && !strcmp(argv[1], "time")) {

@@ -1,0 +1,140 @@
+--- a/runtime/win32hle/kernel32_file_win32.c
++++ b/runtime/win32hle/kernel32_file_win32.c
+@@ -153,0 +154,30 @@
++static void k_SetFilePointer(void) {
++    hle_win_file *file = win_file(A32(0));
++    LONG high_in = (LONG)A32(2);
++    uint32_t high_va = A32(2), origin = A32(3);
++    if (!file) { hle_set_last_error(ERROR_INVALID_HANDLE); RET(HLE_INVALID_HANDLE, 4); }
++    if (origin > FILE_END || (high_va && !guest_range(high_va, sizeof(uint32_t), 1))) {
++        hle_set_last_error(high_va && origin <= FILE_END ? ERROR_NOACCESS : ERROR_INVALID_PARAMETER);
++        RET(HLE_INVALID_HANDLE, 4);
++    }
++    if (high_va && !hle_vm_read(high_va, &high_in, sizeof high_in)) {
++        hle_set_last_error(ERROR_NOACCESS); RET(HLE_INVALID_HANDLE, 4);
++    }
++    LARGE_INTEGER distance, position;
++    distance.LowPart = A32(1); distance.HighPart = high_va ? high_in : ((LONG)A32(1) < 0 ? -1 : 0);
++    DWORD method = origin == FILE_BEGIN ? FILE_BEGIN : origin == FILE_CURRENT ? FILE_CURRENT : FILE_END;
++    if (!SetFilePointerEx(file->native, distance, &position, method)) {
++        hle_set_last_error(GetLastError()); RET(HLE_INVALID_HANDLE, 4);
++    }
++    if (high_va && !hle_vm_write(high_va, &position.HighPart, sizeof(uint32_t))) {
++        hle_set_last_error(ERROR_NOACCESS); RET(HLE_INVALID_HANDLE, 4);
++    }
++    hle_set_last_error(ERROR_SUCCESS); RET(position.LowPart, 4);
++}
++static void k_FlushFileBuffers(void) {
++    hle_win_file *file = win_file(A32(0));
++    if (!file) { hle_set_last_error(ERROR_INVALID_HANDLE); RET(0, 1); }
++    BOOL ok = FlushFileBuffers(file->native);
++    if (!ok) hle_set_last_error(GetLastError()); else hle_set_last_error(ERROR_SUCCESS);
++    RET(ok ? 1u : 0u, 1);
++}
+@@ -159,0 +190,2 @@
++    { "SetFilePointer", k_SetFilePointer },
++    { "FlushFileBuffers", k_FlushFileBuffers },
+--- a/runtime/win32hle/hle_path_win32.inc
++++ b/runtime/win32hle/hle_path_win32.inc
+@@ -281,0 +282,11 @@
++          if (roots[i] == &g_overlay) {
++              const WCHAR *part = rel;
++              while (*part) {
++                  const WCHAR *end = part;
++                  while (*end && !is_sep(*end)) ++end;
++                  if ((size_t)(end - part) >= 12 && !_wcsnicmp(part, L".hle-copyup-", 12)) {
++                      free(rel); return 1;
++                  }
++                  part = *end ? end + 1 : end;
++              }
++          }
+--- a/runtime/win32hle/hle_file_open_win32.inc
++++ b/runtime/win32hle/hle_file_open_win32.inc
+@@ -4,0 +5,2 @@
++typedef NTSTATUS (NTAPI *hle_nt_set_information_file_fn)(HANDLE, PIO_STATUS_BLOCK,
++    PVOID, ULONG, FILE_INFORMATION_CLASS);
+@@ -16,0 +19,4 @@
++}
++static hle_nt_set_information_file_fn nt_set_information_file_proc(void) {
++    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
++    return ntdll ? (hle_nt_set_information_file_fn)(uintptr_t)GetProcAddress(ntdll, "NtSetInformationFile") : NULL;
+@@ -169 +175,2 @@
+-    WCHAR leaf[256]; BYTE *buffer = NULL; int ok = 0;
++    WCHAR leaf[256], temp_leaf[96]; BYTE *buffer = NULL; int ok = 0;
++    uint64_t copied = 0; LARGE_INTEGER source_size;
+@@ -173,0 +181 @@
++    source_size.HighPart = (LONG)source_info.nFileSizeHigh; source_size.LowPart = source_info.nFileSizeLow;
+@@ -178,6 +186,14 @@
+-    /* The final name is created with FILE_CREATE relative to the opened
+-     * parent. The HLE path lock keeps guest readers from observing this
+-     * in-progress copy; failures remove it through its owned file handle. */
+-    if (!nt_open_one(parent, leaf, FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE,
+-            FILE_SHARE_READ, FILE_CREATE, FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
+-            FILE_ATTRIBUTE_NORMAL, &temp, NULL)) goto done;
++    /* A reserved same-directory temporary name keeps incomplete bytes out of
++     * the guest namespace, including after a process crash. Publication below
++     * uses a handle-relative, no-replace rename. */
++    for (int attempt = 0; attempt < 32; ++attempt) {
++        LONG sequence = InterlockedIncrement(&g_copy_sequence);
++        swprintf(temp_leaf, 96, L".hle-copyup-%08lX-%08lX", GetCurrentProcessId(), (DWORD)sequence);
++        if (nt_open_one(parent, temp_leaf, FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE,
++                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_CREATE,
++                FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT, FILE_ATTRIBUTE_NORMAL, &temp, NULL)) break;
++        DWORD e = GetLastError();
++        if (e != ERROR_FILE_EXISTS && e != ERROR_ALREADY_EXISTS) goto done;
++        SetLastError(ERROR_SUCCESS);
++    }
++    if (temp == INVALID_HANDLE_VALUE) { path_fail(ERROR_FILE_EXISTS); goto done; }
+@@ -197,2 +213,8 @@
+-        }
+-    }
++            copied += wrote;
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++            extern int hle_test_file_copy_should_fail(uint64_t copied_bytes);
++            if (hle_test_file_copy_should_fail(copied)) { path_fail(ERROR_DISK_FULL); goto fail_temp; }
++#endif
++        }
++    }
++    if (copied != (uint64_t)source_size.QuadPart) { path_fail(ERROR_READ_FAULT); goto fail_temp; }
+@@ -201,0 +224,41 @@
++    size_t leaf_chars = wcslen(leaf);
++    /* Use sizeof plus the variable name bytes: SDK struct tails contain one
++     * WCHAR, and the extra zeroed WCHAR satisfies implementations that read
++     * the structure's nominal tail while still length-delimiting the name. */
++    size_t rename_bytes = sizeof(FILE_RENAME_INFO) + leaf_chars * sizeof(WCHAR);
++    FILE_RENAME_INFO *rename_info = (FILE_RENAME_INFO *)calloc(1, rename_bytes);
++    if (!rename_info) { path_fail(ERROR_NOT_ENOUGH_MEMORY); goto fail_temp; }
++    rename_info->ReplaceIfExists = FALSE;
++    rename_info->RootDirectory = parent;
++    rename_info->FileNameLength = (DWORD)(leaf_chars * sizeof(WCHAR));
++    memcpy(rename_info->FileName, leaf, leaf_chars * sizeof(WCHAR));
++    BOOL published = TRUE;
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++    extern int hle_test_file_publish_should_fail(void);
++    if (hle_test_file_publish_should_fail()) { SetLastError(ERROR_ACCESS_DENIED); published = FALSE; }
++    else
++#endif
++        {
++            hle_nt_set_information_file_fn set_info = nt_set_information_file_proc();
++            IO_STATUS_BLOCK status_block; memset(&status_block, 0, sizeof status_block);
++            NTSTATUS status = set_info ? set_info(temp, &status_block, rename_info,
++                (ULONG)rename_bytes, FileRenameInformation) : (NTSTATUS)0xC00000BBu;
++            published = (LONG)status >= 0;
++            if (!published) SetLastError(nt_status_error(status));
++        }
++    DWORD publish_error = published ? ERROR_SUCCESS : GetLastError();
++    free(rename_info);
++    if (!published) {
++        /* A no-replace collision means another creator won. Discard this
++         * private temporary, then open the winner through the rooted path. */
++        nt_remove_handle(temp); CloseHandle(temp); temp = INVALID_HANDLE_VALUE;
++        if ((publish_error == ERROR_FILE_EXISTS || publish_error == ERROR_ALREADY_EXISTS) &&
++            nt_open_relative(&g_overlay, destination_relative,
++                (guest_access & (GENERIC_READ | GENERIC_WRITE | FILE_READ_DATA | FILE_WRITE_DATA | FILE_APPEND_DATA)) ?
++                    guest_access : FILE_READ_ATTRIBUTES,
++                nt_share_mode(guest_share), FILE_OPEN, FILE_NON_DIRECTORY_FILE,
++                FILE_ATTRIBUTE_NORMAL, result, NULL)) {
++            ok = 1; goto done;
++        }
++        path_fail(publish_error ? publish_error : ERROR_WRITE_FAULT); goto done;
++    }

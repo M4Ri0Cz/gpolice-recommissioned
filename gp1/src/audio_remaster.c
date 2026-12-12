@@ -1,4 +1,7 @@
 #include "audio_remaster.h"
+#ifdef _WIN32
+#include "windows_startup.h"
+#endif
 #include "common/readonly_file.h"
 #include "win32hle.h"
 #include "host.h"
@@ -55,7 +58,7 @@ static int open_bank(SoundBank *b,const char *folder,unsigned number) {
     char path[PATH_MAX];
     int n=snprintf(path,sizeof path,"%s/../assets/audio/GP1Audio%u.bin",folder,number);
     if(n<0 || (size_t)n>=sizeof path) return 0;
-    b->file=fopen(path,"rb");
+    b->file=gp_readonly_stream(path);
     unsigned char header[20];
     if(!b->file || fread(header,1,sizeof header,b->file)!=sizeof header ||
        memcmp(header,"GPSND003",8)) return 0;
@@ -90,9 +93,16 @@ static int open_bank(SoundBank *b,const char *folder,unsigned number) {
 
 void gp_audio_remaster_configure(const char *executable) {
     close_banks();
+#ifdef _WIN32
+    char *folder=gp_windows_resolve_existing_path(executable);
+#else
     char *folder=realpath(executable,NULL);
+#endif
     if(!folder) return;
     char *slash=strrchr(folder,'/');
+#ifdef _WIN32
+    char *back=strrchr(folder,'\\');if(back&&(!slash||back>slash))slash=back;
+#endif
     if(!slash) { free(folder); return; }
     *slash=0;
     for(unsigned i=0;i<256;i++) {

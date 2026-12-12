@@ -19,6 +19,7 @@
 {"Camera","DrawDistanceMode","atmosphere",'E',0,1,"original|percent|unlimited|atmosphere",1},
 {"Debug","FOVNumpad","true",'B',0,1,"",1},
 {"Demo","ShowControls","true",'B',0,1,"",1},
+{"Demo","RecordHistory","true",'B',0,1,"",1},
     {"Debug","LevelSelection","true",'B',0,1,"",1},
 {"Bloom","Enabled","true",'B',0,1,"",1},
 {"Bloom","Strength","35",'I',0,100,"",1},

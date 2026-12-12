@@ -1,10 +1,10 @@
-diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 --- a/runtime/win32hle/guest_mem.c
 +++ b/runtime/win32hle/guest_mem.c
-@@ -35,6 +35,76 @@
+@@ -44,6 +44,79 @@
  #define MAGIC 0x48454150u    /* 'HEAP' */
  #define GRAN  0x10000u       /* the reservation unit */
  
++#ifndef _WIN32
 +/* Owner reads (hle_vm_read_owned, 9 December 2026). Every release of a range
 + * bumps this generation, under the range lock, before the range leaves the
 + * table. A thread that holds the machine keeps a few ranges it has already
@@ -75,18 +75,20 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 +    s->gen = pinned ? 0u : atomic_load_explicit(&g_vm_release_gen, memory_order_relaxed);
 +}
 +
++#endif /* POSIX owner-read cache; Windows retains page-right checks. */
++
  #ifdef HLE_FLAT
  /* ================================================================ flat */
  
-@@ -81,6 +151,7 @@
-         pthread_mutex_unlock(&flat_lock);return;
+@@ -91,6 +164,7 @@
+         pthread_mutex_unlock(&flat_lock);return 0;
      }
      if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
 +        release_gen_bump();
-         if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0)flat_remove(at);}
-         else {flat_remove(at);free(p);}
+         if(vm){if(size==flat_ranges[at].size && munmap(p,size)==0){flat_remove(at);ok=1;}}
+         else {flat_remove(at);free(p);ok=1;}
      }
-@@ -89,6 +160,7 @@
+@@ -99,6 +173,7 @@
  static void *flat_resize(void *p,size_t size) {
      pthread_mutex_lock(&flat_lock);size_t at=flat_lower((uintptr_t)p);void *next=NULL;
      if(at<flat_count&&flat_ranges[at].start==(uintptr_t)p){
@@ -94,22 +96,29 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
          next=realloc(p,size);
          if(next){flat_remove(at);flat_insert(next,size);}
      }
-@@ -333,6 +405,7 @@
-             fprintf(stderr, "[win32hle] refusing to release pinned reservation 0x%08X\n", va);
-             return;
-         }
+@@ -634,6 +709,9 @@
+ #ifndef _WIN32
+         if(pinned_locked(va))return 0;
+ #endif
++#ifndef _WIN32
 +        release_gen_bump();
-         remap((uint32_t)g_rng[i].lo, g_rng[i].hi - g_rng[i].lo, PROT_NONE);
-         memmove(&g_rng[i], &g_rng[i + 1], sizeof g_rng[0] * (size_t)(g_nrng - i - 1));
-         g_nrng--;
-@@ -382,6 +455,36 @@
-     pthread_mutex_unlock(&g_mem_lock);
++#endif
+         int status = remap((uint32_t)g_rng[i].lo, g_rng[i].hi - g_rng[i].lo, PROT_NONE);
+ #ifdef _WIN32
+         if (status) return 0;
+@@ -744,6 +822,41 @@
+     }
+     mem_unlock();
      return found;
- }
++}
 +/* The same acceptance and bytes as hle_vm_read. On the thread that holds the
 + * machine, a read inside a range it validated since the last release copies
 + * without the lock; a miss validates under the lock and keeps the range. */
 +int hle_vm_read_owned(uint32_t va, void *out, size_t size) {
++#ifdef _WIN32
++    /* Ownership does not freeze VirtualProtect/decommit: retain Windows validation. */
++    return hle_vm_read(va, out, size);
++#else
 +    if (!size) return 1;
 +    if (!out || size > SPAN - (uint64_t)va) return 0;
 +    if (!machine_held()) return hle_vm_read(va, out, size);
@@ -117,29 +126,29 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
 +    if (owned_hit(va, end)) { memcpy(out, host(va), size); return 1; }
 +    hle_mem_init();
 +    int found = 0;
-+    pthread_mutex_lock(&g_mem_lock);
++    mem_lock();
 +    int lo = 0, hi = g_nrng;
 +    while (lo < hi) { int mid = lo + (hi - lo) / 2; if (g_rng[mid].lo <= va) lo = mid + 1; else hi = mid; }
 +    if (lo > 0 && end <= g_rng[lo - 1].hi) {
 +        memcpy(out, host(va), size); found = 1;
 +        owned_keep(g_rng[lo - 1].lo, g_rng[lo - 1].hi, pinned_locked(g_rng[lo - 1].lo));
 +    }
-+    pthread_mutex_unlock(&g_mem_lock);
++    mem_unlock();
 +    return found;
++#endif
 +}
 +size_t hle_vm_ranges(uint32_t *start, uint32_t *size, size_t max) {
 +    hle_mem_init();
-+    pthread_mutex_lock(&g_mem_lock);
++    mem_lock();
 +    size_t n = 0;
 +    for (int i = 0; i < g_nrng; i++, n++)
 +        if (n < max) start[n] = (uint32_t)g_rng[i].lo, size[n] = (uint32_t)(g_rng[i].hi - g_rng[i].lo);
-+    pthread_mutex_unlock(&g_mem_lock);
++    mem_unlock();
 +    return n;
-+}
+ }
  void hle_vm_pin(uint32_t va, uint32_t size) {
      hle_mem_init();
-     pthread_mutex_lock(&g_mem_lock);
-@@ -639,6 +742,41 @@
+@@ -1044,6 +1157,41 @@
      pthread_mutex_unlock(&flat_lock);return ok;
  #endif
  }
@@ -181,27 +190,20 @@ diff -ru a/runtime/win32hle/guest_mem.c b/runtime/win32hle/guest_mem.c
  void hle_vm_pin(uint32_t va, uint32_t size) {
  #ifdef __EMSCRIPTEN__
      (void)va;(void)size;
-diff -ru a/runtime/win32hle/host_lite.c b/runtime/win32hle/host_lite.c
 --- a/runtime/win32hle/host_lite.c
 +++ b/runtime/win32hle/host_lite.c
-@@ -172,6 +172,13 @@
+@@ -186,6 +186,8 @@
   * section). The registers go with it; nothing between begin and end may touch
   * the register file or guest-shared host state. */
- static __thread unsigned g_block_gen;
-+/* A thread with depth > 0 holds the machine everywhere except between
-+ * hle_block_begin and hle_block_end, where (above) it may touch no guest-shared
-+ * state, so nothing that asks can be running there. The block and yield bodies
-+ * are deliberately left as they were before 9 December 2026: owner reads and
-+ * the model oracle need nothing from them, so the hand-over code stays the code
-+ * every earlier verification used (GP1 docs/FRAMERATE-REWRITES.md). */
+ static HLE_THREAD_LOCAL unsigned g_block_gen;
++/* The machine owner is observable without changing block/yield semantics. */
 +int hle_machine_held(void) { return g_ms.depth > 0; }
  void hle_block_begin(void) {
      if (!g_ms.depth) return;
      regs_save(&g_ms.r);
-diff -ru a/runtime/win32hle/win32hle.h b/runtime/win32hle/win32hle.h
 --- a/runtime/win32hle/win32hle.h
 +++ b/runtime/win32hle/win32hle.h
-@@ -86,6 +86,18 @@
+@@ -106,6 +106,18 @@
   * of a pinned range is refused. Only reservations made by this runtime that it
   * never frees qualify (the fixed main image, based-host heap carve chunks). */
  void     hle_vm_pin(uint32_t va, uint32_t size);

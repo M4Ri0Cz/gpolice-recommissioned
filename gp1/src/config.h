@@ -18,6 +18,9 @@ void gp_config_set_legacy_fallback(int enabled);
 int gp_config_legacy_fallback(void);
 /* Transactional read: errors preserve the caller's entire configuration. */
 int gp_config_read(GPConfig *config,const char *path,char *error,size_t error_size);
+/* Parse an already-open stream without taking ownership; the checked store
+ * uses this to consume the same locked file identity it has already read. */
+int gp_config_read_stream(GPConfig *config,FILE *stream,const char *path,char *error,size_t error_size);
 /* Cross-field capabilities of the direct OpenGL backend, also used by the
  * diagnostic override when the saved renderer remains reference. */
 int gp_config_validate_opengl(const GPConfig *config,char *error,size_t error_size);

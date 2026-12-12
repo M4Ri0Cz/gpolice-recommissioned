@@ -1,6 +1,7 @@
 /* Independently compressed corrections to the still room. Only the frame
  * visible at presentation time is read, even after a long gameplay session. */
 #include <zlib.h>
+#include "../common/readonly_file.h"
 enum { HQ_WIDTH=1280, HQ_HEIGHT=550, HQ_RATE=24, HQ_FRAMES=384,
        HQ_BYTES=4+HQ_WIDTH*HQ_HEIGHT*3 };
 static struct {
@@ -27,11 +28,14 @@ static int hq_fallback(const char *reason){
 static int hq_open(double now){
     hq.attempted=1;
     const char *slash=strrchr(crt.asset,'/');
+#ifdef _WIN32
+    const char *back=strrchr(crt.asset,'\\');if(back&&(!slash||back>slash))slash=back;
+#endif
     size_t dir=slash?(size_t)(slash-crt.asset+1):0;
     char path[sizeof crt.asset];
     if(snprintf(path,sizeof path,"%.*sGPoliceMonitor.motion",(int)dir,crt.asset)>=(int)sizeof path)
         return hq_fallback("path is too long");
-    hq.file=fopen(path,"rb");
+    hq.file=gp_readonly_stream(path);
     if(!hq.file)return hq_fallback("is unavailable");
     uint8_t header[24],index[4*HQ_FRAMES];
     if(fread(header,1,sizeof header,hq.file)!=sizeof header || memcmp(header,"GPHQANI2",8) ||

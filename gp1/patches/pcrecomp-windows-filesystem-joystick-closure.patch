@@ -1,0 +1,273 @@
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -247,0 +248,6 @@
++#ifdef _WIN32
++int hle_path_drive_mapped(char letter);
++int hle_path_get_attributes(const char *guest, uint32_t *attributes);
++int hle_path_full_path(const char *guest, char *out, size_t capacity,
++                       size_t *file_part_offset);
++#endif
+--- a/runtime/win32hle/kernel32_file_win32.c
++++ b/runtime/win32hle/kernel32_file_win32.c
+@@ -199,0 +200,43 @@
++static void k_GetDriveTypeA(void) {
++    uint32_t va = A32(0); char *name = va ? guest_string(va) : NULL;
++    if (va && !name) RET(DRIVE_NO_ROOT_DIR, 1);
++    int mapped = !va ? hle_path_drive_mapped('C') :
++        name[0] && name[1] == ':' && hle_path_drive_mapped(name[0]);
++    free(name); RET(mapped ? DRIVE_FIXED : DRIVE_NO_ROOT_DIR, 1);
++}
++static void k_GetFileAttributesA(void) {
++    char *name = guest_string(A32(0)); uint32_t attributes = INVALID_FILE_ATTRIBUTES;
++    if (!name) RET(INVALID_FILE_ATTRIBUTES, 1);
++    int ok = hle_path_get_attributes(name, &attributes); free(name);
++    if (!ok) { DWORD e = GetLastError(); hle_set_last_error(e ? e : ERROR_FILE_NOT_FOUND); RET(INVALID_FILE_ATTRIBUTES, 1); }
++    hle_set_last_error(ERROR_SUCCESS); RET(attributes, 1);
++}
++static void k_DeleteFileA(void) {
++    char *name = guest_string(A32(0));
++    if (!name) RET(0, 1);
++    int ok = hle_path_delete(name, 0); DWORD e = GetLastError(); free(name);
++    if (!ok) hle_set_last_error(e ? e : ERROR_ACCESS_DENIED); else hle_set_last_error(ERROR_SUCCESS);
++    RET(ok ? 1u : 0u, 1);
++}
++static void k_GetFullPathNameA(void) {
++    char *name = guest_string(A32(0)); uint32_t capacity = A32(1), output_va = A32(2), file_part_va = A32(3);
++    if (!name) RET(0, 4);
++    if ((capacity && (!output_va || !guest_range(output_va, capacity, 1))) ||
++        (file_part_va && !guest_range(file_part_va, sizeof(uint32_t), 1))) {
++        free(name); hle_set_last_error(ERROR_NOACCESS); RET(0, 4);
++    }
++    char full[32768]; size_t file_part = 0;
++    if (!hle_path_full_path(name, full, sizeof full, &file_part)) {
++        DWORD e = GetLastError(); free(name); hle_set_last_error(e ? e : ERROR_INVALID_NAME); RET(0, 4);
++    }
++    free(name); size_t length = strlen(full);
++    if (length + 1 > capacity) { hle_set_last_error(ERROR_INSUFFICIENT_BUFFER); RET((uint32_t)(length + 1), 4); }
++    uint32_t file_va = file_part ? output_va + (uint32_t)file_part : 0;
++    if ((uint64_t)output_va + length + 1 > 0x100000000ull ||
++        (file_part && (uint64_t)output_va + file_part > UINT32_MAX) ||
++        !hle_vm_write(output_va, full, length + 1) ||
++        (file_part_va && !hle_vm_write(file_part_va, &file_va, sizeof file_va))) {
++        hle_set_last_error(ERROR_NOACCESS); RET(0, 4);
++    }
++    hle_set_last_error(ERROR_SUCCESS); RET((uint32_t)length, 4);
++}
+@@ -208,0 +252,4 @@
++    { "GetDriveTypeA", k_GetDriveTypeA },
++    { "GetFileAttributesA", k_GetFileAttributesA },
++    { "GetFullPathNameA", k_GetFullPathNameA },
++    { "DeleteFileA", k_DeleteFileA },
+--- a/runtime/win32hle/hle_path_win32.inc
++++ b/runtime/win32hle/hle_path_win32.inc
+@@ -26,0 +27,7 @@
++static int nt_open_one(HANDLE parent, const WCHAR *name, ACCESS_MASK access,
++                       ULONG share, ULONG disposition, ULONG options,
++                       ULONG attributes, HANDLE *out, ULONG_PTR *information);
++static int nt_open_directory_chain(const hle_root *root, const WCHAR *relative,
++                                   int create_missing, HANDLE *parent_out,
++                                   WCHAR *leaf, size_t leaf_capacity);
++static int nt_remove_handle(HANDLE handle);
+@@ -135 +142 @@
+-    if (allow_create) access |= FILE_ADD_FILE;
++    if (allow_create) access |= FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+@@ -468,6 +475 @@
+-static int ensure_marker_parent(const WCHAR *marker) {
+-    WCHAR parent[HLE_WPATH]; wcscpy(parent, marker);
+-    WCHAR *last = wcsrchr(parent, L'\\'); if (!last) return 0; *last = 0;
+-    return ensure_private_dirs(parent, 1);
+-}
+-static int make_whiteout(const WCHAR *base, WCHAR *marker, int *created) {
++static int make_whiteout(const WCHAR *base, WCHAR *marker, int *created, HANDLE *created_handle) {
+@@ -475,8 +477,14 @@
+-    if (!marker_path(base, marker) || !ensure_marker_parent(marker)) return 0;
+-    HANDLE h = CreateFileW(marker, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+-                           FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+-    if (h == INVALID_HANDLE_VALUE) {
+-        DWORD e = GetLastError();
+-        if (e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS) return open_checked(&g_overlay, marker, 1, NULL);
+-        path_fail(e); return 0;
+-    }
++    *created_handle = NULL;
++    if (!marker_path(base, marker) || !path_under(marker, g_overlay.path)) { path_fail(ERROR_ACCESS_DENIED); return 0; }
++    WCHAR relative[HLE_WPATH], leaf[256]; HANDLE parent = NULL, h = INVALID_HANDLE_VALUE;
++    if (relative_under(marker, g_overlay.path, relative, HLE_WPATH) <= 0 ||
++        !nt_open_directory_chain(&g_overlay, relative, 1, &parent, leaf, 256)) return 0;
++    int ok = nt_open_one(parent, leaf, GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE, 0, FILE_CREATE,
++        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
++        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, &h, NULL);
++    if (!ok && (GetLastError() == ERROR_FILE_EXISTS || GetLastError() == ERROR_ALREADY_EXISTS)) {
++        if (parent != g_overlay.handle) CloseHandle(parent);
++        return open_checked(&g_overlay, marker, 1, NULL);
++    }
++    if (parent != g_overlay.handle) CloseHandle(parent);
++    if (!ok) return 0;
+@@ -484,2 +492,31 @@
+-    if (!FlushFileBuffers(h)) { DWORD e = GetLastError(); CloseHandle(h); DeleteFileW(marker); path_fail(e); return 0; }
+-    CloseHandle(h); return 1;
++    BY_HANDLE_FILE_INFORMATION info; WCHAR final[HLE_WPATH];
++    if (!GetFileInformationByHandle(h, &info) || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
++        !final_path(h, final) || !path_under(final, g_overlay.path)) {
++        DWORD e = GetLastError(); nt_remove_handle(h); CloseHandle(h); path_fail(e ? e : ERROR_ACCESS_DENIED); return 0;
++    }
++    if (!FlushFileBuffers(h)) { DWORD e = GetLastError(); nt_remove_handle(h); CloseHandle(h); path_fail(e); return 0; }
++    *created_handle = h; return 1;
++}
++static int delete_overlay_object(const WCHAR *path, int directory) {
++    if (!path_under(path, g_overlay.path)) { path_fail(ERROR_ACCESS_DENIED); return 0; }
++    WCHAR relative[HLE_WPATH], leaf[256], final[HLE_WPATH]; HANDLE parent = NULL, object = INVALID_HANDLE_VALUE;
++    if (relative_under(path, g_overlay.path, relative, HLE_WPATH) <= 0 ||
++        !nt_open_directory_chain(&g_overlay, relative, 0, &parent, leaf, 256)) return 0;
++    ULONG options = FILE_OPEN_REPARSE_POINT | (directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE);
++    int ok = nt_open_one(parent, leaf, DELETE | FILE_READ_ATTRIBUTES,
++        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
++        options, FILE_ATTRIBUTE_NORMAL, &object, NULL);
++    if (parent != g_overlay.handle) CloseHandle(parent);
++    if (!ok) return 0;
++    BY_HANDLE_FILE_INFORMATION info;
++    if (!GetFileInformationByHandle(object, &info)) { DWORD e = GetLastError(); CloseHandle(object); path_fail(e); return 0; }
++    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
++        (!!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != !!directory) ||
++        (!directory && info.nNumberOfLinks > 1) || !final_path(object, final) || !path_under(final, g_overlay.path)) {
++        DWORD e = GetLastError(); CloseHandle(object);
++        path_fail(e ? e : (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? ERROR_CANT_ACCESS_FILE : ERROR_ACCESS_DENIED);
++        return 0;
++    }
++    if (!nt_remove_handle(object)) { DWORD e = GetLastError(); CloseHandle(object); path_fail(e); return 0; }
++    CloseHandle(object);
++    return 1;
+@@ -563,8 +600,15 @@
+-    int created = 0;
+-    if (!make_whiteout(base, marker, &created)) { free(base); free(visible); free(ov); free(marker); return 0; }
+-    DWORD ov_attrs;
+-    int ov_exists = open_checked(&g_overlay, ov, 1, &ov_attrs);
+-    if (ov_exists) {
+-        BOOL ok = directory ? RemoveDirectoryW(ov) : DeleteFileW(ov);
+-        if (!ok) { DWORD e = GetLastError(); if (created) DeleteFileW(marker); free(base); free(visible); free(ov); free(marker); path_fail(e); return 0; }
+-    } else SetLastError(ERROR_SUCCESS);
++#ifdef HLE_WINDOWS_FILE_TEST_HOOKS
++    extern void hle_test_file_delete_after_resolve(void);
++    hle_test_file_delete_after_resolve();
++#endif
++    int created = 0; HANDLE marker_handle = NULL;
++    if (!make_whiteout(base, marker, &created, &marker_handle)) { free(base); free(visible); free(ov); free(marker); return 0; }
++    int overlay_visible = vis && path_under(visible, g_overlay.path);
++    if (overlay_visible) {
++        if (!delete_overlay_object(visible, directory)) {
++            DWORD e = GetLastError();
++            if (marker_handle) { if (!nt_remove_handle(marker_handle)) e = GetLastError(); CloseHandle(marker_handle); }
++            free(base); free(visible); free(ov); free(marker); path_fail(e); return 0;
++        }
++    }
++    if (marker_handle) CloseHandle(marker_handle);
+@@ -621,0 +666,96 @@
++int hle_path_drive_mapped(char letter) {
++    int i = towlower((WCHAR)(unsigned char)letter) - L'a';
++    if (i < 0 || i >= 26) return 0;
++    AcquireSRWLockShared(&g_path_lock);
++    int mapped = g_drive[i].path != NULL && root_still_same(&g_drive[i]);
++    ReleaseSRWLockShared(&g_path_lock); return mapped;
++}
++int hle_path_get_attributes(const char *guest, uint32_t *attributes) {
++    if (!attributes) { path_fail(ERROR_NOACCESS); return 0; }
++    AcquireSRWLockExclusive(&g_path_lock);
++    WCHAR *g = guest_to_wide(guest), *resolved = alloc_wpath(), *parent = NULL, *parent_path = alloc_wpath(); DWORD attrs = 0;
++    int ok = g && resolved && host_path_w(g, resolved, 0, &attrs);
++    if (ok) *attributes = attrs;
++    else if (g && parent_path && GetLastError() == ERROR_PATH_NOT_FOUND) {
++        parent = _wcsdup(g);
++        if (parent) {
++            WCHAR *last = wcsrchr(parent, L'\\'); WCHAR *alt = wcsrchr(parent, L'/');
++            if (!last || (alt && alt > last)) last = alt;
++            if (last) {
++                *last = 0; DWORD parent_attrs = 0;
++                if (host_path_w(parent, parent_path, 0, &parent_attrs) &&
++                    (parent_attrs & FILE_ATTRIBUTE_DIRECTORY)) path_fail(ERROR_FILE_NOT_FOUND);
++            }
++        }
++    }
++    free(parent); free(g); free(resolved); free(parent_path); ReleaseSRWLockExclusive(&g_path_lock); return ok;
++}
++int hle_path_full_path(const char *guest, char *out, size_t capacity, size_t *file_part_offset) {
++    if (out && capacity) out[0] = 0;
++    if (!guest || !out || !capacity) { path_fail(ERROR_INSUFFICIENT_BUFFER); return 0; }
++    AcquireSRWLockShared(&g_path_lock);
++    WCHAR *input = guest_to_wide(guest), *input_storage = input, *cwd = alloc_wpath(), *cwd_full = alloc_wpath();
++    WCHAR normalized[HLE_WPATH]; size_t marks[HLE_WPATH / 2], depth = 0;
++    int drive = -1, ok = 0;
++    if (!input || !cwd || !cwd_full) goto done;
++    if (wcslen(input) >= HLE_WPATH || (is_sep(input[0]) && is_sep(input[1]))) { path_fail(ERROR_INVALID_NAME); goto done; }
++    if (input[0] && input[1] == L':') {
++        if (!iswalpha(input[0])) { path_fail(ERROR_INVALID_DRIVE); goto done; }
++        drive = towlower(input[0]) - L'a'; input += 2;
++        if (!g_drive[drive].path || !root_still_same(&g_drive[drive])) { path_fail(ERROR_INVALID_DRIVE); goto done; }
++    } else {
++        DWORD n = GetCurrentDirectoryW(HLE_WPATH, cwd);
++        if (!n || n >= HLE_WPATH || !make_extended(cwd, cwd_full)) { if (!GetLastError()) path_fail(ERROR_PATH_NOT_FOUND); goto done; }
++        size_t best = 0;
++        for (int i = 0; i < 26; ++i) if (g_drive[i].path && root_still_same(&g_drive[i]) &&
++            path_under(cwd_full, g_drive[i].path) && wcslen(g_drive[i].path) > best) {
++            drive = i; best = wcslen(g_drive[i].path);
++        }
++        if (drive < 0) { drive = 2; if (!g_drive[drive].path || !root_still_same(&g_drive[drive])) { path_fail(ERROR_INVALID_DRIVE); goto done; } }
++    }
++    if (drive < 0 || drive >= 26 || !g_drive[drive].path) { path_fail(ERROR_INVALID_DRIVE); goto done; }
++    WCHAR source[HLE_WPATH];
++    if (is_sep(input[0])) {
++        if (swprintf(source, HLE_WPATH, L"%c:\\%s", L'A' + drive, input + 1) < 0) { path_fail(ERROR_FILENAME_EXCED_RANGE); goto done; }
++    } else if (guest[1] == ':' && iswalpha((WCHAR)(unsigned char)guest[0])) {
++        if (swprintf(source, HLE_WPATH, L"%c:\\%s", L'A' + drive, input) < 0) { path_fail(ERROR_FILENAME_EXCED_RANGE); goto done; }
++    } else {
++        WCHAR cwd_guest[HLE_WPATH] = L"";
++        if (cwd_full[0] && path_under(cwd_full, g_drive[drive].path)) {
++            const WCHAR *rel = cwd_full + wcslen(g_drive[drive].path); while (is_sep(*rel)) rel++;
++            if (swprintf(cwd_guest, HLE_WPATH, L"%s", rel) < 0) { path_fail(ERROR_FILENAME_EXCED_RANGE); goto done; }
++        }
++        if (swprintf(source, HLE_WPATH, L"%c:\\%s%s%s", L'A' + drive, cwd_guest,
++            *cwd_guest ? L"\\" : L"", input) < 0) { path_fail(ERROR_FILENAME_EXCED_RANGE); goto done; }
++    }
++    if (wcslen(source) >= HLE_WPATH) { path_fail(ERROR_FILENAME_EXCED_RANGE); goto done; }
++    normalized[0] = source[0]; normalized[1] = L':'; normalized[2] = L'\\'; normalized[3] = 0;
++    WCHAR *part = source + 3;
++    while (*part) {
++        while (is_sep(*part)) part++;
++        if (!*part) break;
++        WCHAR *end = part; while (*end && !is_sep(*end)) end++;
++        size_t len = (size_t)(end - part);
++        if (len == 1 && part[0] == L'.') { part = end; continue; }
++        if (len == 2 && part[0] == L'.' && part[1] == L'.') {
++            if (depth) normalized[marks[--depth]] = 0;
++            part = end; continue;
++        }
++        size_t n = wcslen(normalized), start = n;
++        if (n > 3) normalized[n++] = L'\\';
++        if (n + len >= HLE_WPATH || depth >= HLE_WPATH / 2) { path_fail(ERROR_FILENAME_EXCED_RANGE); goto done; }
++        marks[depth++] = start;
++        wmemcpy(normalized + n, part, len); normalized[n + len] = 0;
++        part = end;
++    }
++    if (!wide_to_guest(normalized, out, capacity)) goto done;
++    if (file_part_offset) {
++        char *slash = strrchr(out, '\\');
++        *file_part_offset = slash && slash[1] ? (size_t)(slash + 1 - out) : 0;
++    }
++    ok = 1;
++done:
++    if (!ok && out && capacity) out[0] = 0;
++    free(input_storage);
++    free(cwd); free(cwd_full); ReleaseSRWLockShared(&g_path_lock); return ok;
++}
+--- a/runtime/win32hle/hle_file_open_win32.inc
++++ b/runtime/win32hle/hle_file_open_win32.inc
+@@ -44 +44 @@
+-static void nt_remove_handle(HANDLE handle);
++static int nt_remove_handle(HANDLE handle);
+@@ -143 +143 @@
+-                             (create_missing ? FILE_ADD_FILE : 0u);
++                             (create_missing ? FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY : 0u);
+@@ -167 +167 @@
+-static void nt_remove_handle(HANDLE handle) {
++static int nt_remove_handle(HANDLE handle) {
+@@ -169 +169 @@
+-    SetFileInformationByHandle(handle, FileDispositionInfo, &info, sizeof info);
++    return SetFileInformationByHandle(handle, FileDispositionInfo, &info, sizeof info) != 0;

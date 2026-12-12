@@ -6,7 +6,14 @@
 #include <SDL2/SDL.h>
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#endif
 
 #define BAD 0x80070057u
 #define UNSUPPORTED 0x80004001u
@@ -27,6 +34,15 @@ typedef struct {
 static device_t devices[MAX_DEVICES];
 static uint32_t vt_input, vt_device, sequence, event_clock_offset;
 static SDL_mutex *input_mutex;
+#ifdef _WIN32
+typedef struct {
+    SDL_Joystick *device;
+    uint32_t hwnd, joy_id, period, last_poll;
+    int changed_only, x, y, z;
+    uint32_t buttons;
+} joy_capture_t;
+static joy_capture_t joy_capture[2];
+#endif
 static uint8_t host_keys[256], host_buttons[256];
 static uint8_t controller_keys[256];
 static SDL_GameController *controller;
@@ -47,6 +63,14 @@ static struct {
     int64_t axis_remainder[2];
 } pad;
 static int host_foreground=1;
+static int movie_input_trace_enabled=-1;
+static int movie_input_trace(void) {
+    if(movie_input_trace_enabled<0) {
+        const char *value=getenv("GP_NATIVE_MOVIE_INPUT_TRACE");
+        movie_input_trace_enabled=value && !strcmp(value,"1");
+    }
+    return movie_input_trace_enabled;
+}
 static int capture_hidden_cursor=1;
 static int native_menu_pointer,menu_previous_cursor;
 /* SDL's event watch may run outside the frontend/render thread. */
@@ -75,8 +99,72 @@ void gp_input_controller_rumble(uint16_t strength,unsigned milliseconds) {
 }
 static void pad_refresh(void);
 static void pad_sync_keys(uint32_t ticks);
+#ifdef _WIN32
+static void joy_capture_poll(uint32_t now) {
+    for (unsigned id = 0; id < 2; ++id) {
+        joy_capture_t *capture = &joy_capture[id];
+        if (!capture->device) continue;
+        if (!hle_is_window(capture->hwnd) || !SDL_JoystickGetAttached(capture->device)) {
+            SDL_JoystickClose(capture->device); memset(capture, 0, sizeof *capture); continue;
+        }
+        if ((uint32_t)(now - capture->last_poll) < capture->period) continue;
+        capture->last_poll = now; SDL_JoystickUpdate();
+        int axes = SDL_JoystickNumAxes(capture->device);
+        int x = axes > 0 ? SDL_JoystickGetAxis(capture->device, 0) : 0;
+        int y = axes > 1 ? SDL_JoystickGetAxis(capture->device, 1) : 0;
+        int z = axes > 2 ? SDL_JoystickGetAxis(capture->device, 2) : 0;
+        uint32_t buttons = 0; int count = SDL_JoystickNumButtons(capture->device);
+        if (count > 32) count = 32;
+        for (int i = 0; i < count; ++i) if (SDL_JoystickGetButton(capture->device, i)) buttons |= UINT32_C(1) << i;
+        int moved = x != capture->x || y != capture->y || z != capture->z;
+        uint32_t changed = buttons ^ capture->buttons;
+        if (!capture->changed_only || moved || changed) {
+            LPARAM position = MAKELONG((SHORT)x, (SHORT)y);
+            UINT move = MM_JOY1MOVE + capture->joy_id;
+            UINT zmove = MM_JOY1ZMOVE + capture->joy_id;
+            hle_post_message(capture->hwnd, move, buttons & 0xffffu, (uint32_t)position);
+            hle_post_message(capture->hwnd, zmove, (uint32_t)(SHORT)z, 0);
+            for (unsigned bit = 0; bit < 3; ++bit) if (changed & (1u << bit)) {
+                UINT base = (buttons & (1u << bit)) ? MM_JOY1BUTTONDOWN : MM_JOY1BUTTONUP;
+                UINT message = base + capture->joy_id;
+                hle_post_message(capture->hwnd, message, buttons & 0xffffu, (uint32_t)position);
+            }
+        }
+        capture->x = x; capture->y = y; capture->z = z; capture->buttons = buttons;
+    }
+}
+static void joy_set_capture(void) {
+    uint32_t hwnd = A32(0), id = A32(1), period = A32(2), changed = A32(3);
+    if (id > 15 || !period || !hle_is_window(hwnd)) RET(MMSYSERR_INVALPARAM, 4);
+    if (id > 1) RET(JOYERR_NOCANDO, 4); /* WinMM exposes only the JOY1/JOY2 window-message channels. */
+    SDL_LockMutex(input_mutex);
+    if (joy_capture[id].device) { SDL_UnlockMutex(input_mutex); RET(JOYERR_NOCANDO, 4); }
+    if (!(SDL_WasInit(SDL_INIT_JOYSTICK) & SDL_INIT_JOYSTICK) && SDL_InitSubSystem(SDL_INIT_JOYSTICK)) {
+        SDL_UnlockMutex(input_mutex); RET(MMSYSERR_NODRIVER, 4);
+    }
+    SDL_JoystickUpdate(); int available = SDL_NumJoysticks();
+    if (available <= (int)id) { SDL_UnlockMutex(input_mutex); RET(JOYERR_UNPLUGGED, 4); }
+    SDL_Joystick *device = SDL_JoystickOpen((int)id);
+    if (!device) { SDL_UnlockMutex(input_mutex); RET(JOYERR_UNPLUGGED, 4); }
+    joy_capture_t *capture = &joy_capture[id]; memset(capture, 0, sizeof *capture); capture->device = device;
+    capture->hwnd = hwnd; capture->joy_id = id; capture->period = period; capture->changed_only = changed != 0;
+    capture->last_poll = SDL_GetTicks() - period;
+    SDL_UnlockMutex(input_mutex); RET(JOYERR_NOERROR, 4);
+}
+static void joy_release_capture(void) {
+    uint32_t id = A32(0); SDL_LockMutex(input_mutex);
+    if (id > 15) { SDL_UnlockMutex(input_mutex); RET(JOYERR_PARMS, 1); }
+    if (id < 2 && joy_capture[id].device) {
+        SDL_JoystickClose(joy_capture[id].device); memset(&joy_capture[id], 0, sizeof joy_capture[id]);
+    }
+    SDL_UnlockMutex(input_mutex); RET(JOYERR_NOERROR, 1);
+}
+#endif
 void gp_input_snapshot(uint8_t keys[256],unsigned *buttons,int *focused,unsigned *generation) {
     SDL_LockMutex(input_mutex);
+#ifdef _WIN32
+    joy_capture_poll(SDL_GetTicks());
+#endif
     if (native_menu_pointer && pad.enabled) {
         pad_refresh();
         pad_sync_keys(hle_ticks_ms());
@@ -102,6 +190,8 @@ void gp_input_last_mouse(struct gp_input_sample *sample) {
 }
 static void update_capture(void) {
     if(!(SDL_WasInit(SDL_INIT_VIDEO)&SDL_INIT_VIDEO))return;
+    SDL_Window *window=hle_screen_window();
+    if(window&&(SDL_GetWindowFlags(window)&SDL_WINDOW_HIDDEN))return;
     int relative_mouse=0;
     for(unsigned i=0;i<MAX_DEVICES;i++)
         if(devices[i].self && devices[i].kind==1 && devices[i].acquired &&
@@ -331,13 +421,43 @@ static uint32_t pad_buttons(void) {
 int gp_input_controller_movie_skip(int movie) {
     int skip=0;
     SDL_LockMutex(input_mutex);
+    static int trace_hook_reported;
+    static int trace_native_escape=-1;
+    if(movie && movie_input_trace() && !trace_hook_reported) {
+        fprintf(stderr,"[movie-input] pump hook reached movie=%d foreground=%d\n",movie,host_foreground);
+        trace_hook_reported=1;
+    }
+    if(movie && movie_input_trace()) {
+        int key_count=0;
+        const Uint8 *keyboard=SDL_GetKeyboardState(&key_count);
+        int native_escape=keyboard && key_count>SDL_SCANCODE_ESCAPE && keyboard[SDL_SCANCODE_ESCAPE];
+        if(native_escape!=trace_native_escape) {
+            unsigned host_escape=host_keys[1];
+            fprintf(stderr,"[movie-input] SDL keyboard snapshot escape=%d host_key_down=%u foreground=%d\n",
+                    native_escape,host_escape,host_foreground);
+            trace_native_escape=native_escape;
+        }
+    }
+    if(movie && !pad.movie_active && movie_input_trace()) {
+        unsigned key=(unsigned)debug_key[GP_SkipMovie];
+        unsigned down=key<sizeof host_keys?host_keys[key]:0;
+        fprintf(stderr,"[movie-input] active foreground=%d key=%u key_down=%u mouse=%u pad_enabled=%d profile=%d\n",
+                host_foreground,key,down,(unsigned)debug_mouse[GP_SkipMovie],pad.enabled,pad.profile);
+    }
     if(movie) {
         rumble_locked(0,0);
         pad_refresh();
         uint32_t buttons=controller && host_foreground ? pad_buttons() : 0;
         int pad_skip=pad.profile==PAD_MODERN?action_value(GP_SkipMovie)>0:pad.profile!=PAD_CUSTOM && (buttons & PAD_BIT(SDL_CONTROLLER_BUTTON_START));
-        int start=host_foreground && (mouse_or_key(GP_SkipMovie) || (pad.enabled && pad_skip));
+        int key_or_mouse=mouse_or_key(GP_SkipMovie);
+        int start=host_foreground && (key_or_mouse || (pad.enabled && pad_skip));
         skip=pad.movie_active && start && !pad.movie_start;
+        if(skip && movie_input_trace()) {
+            unsigned key=(unsigned)debug_key[GP_SkipMovie];
+            unsigned down=key<sizeof host_keys?host_keys[key]:0;
+            fprintf(stderr,"[movie-input] skip edge source=%s foreground=%d key=%u key_down=%u pad_enabled=%d pad_skip=%d\n",
+                    key_or_mouse?"keyboard-or-mouse":"controller",host_foreground,key,down,pad.enabled,pad_skip);
+        }
         if(skip)pad.blocked_buttons|=PAD_BIT(SDL_CONTROLLER_BUTTON_START);
         pad.movie_start=start;
     }
@@ -439,6 +559,9 @@ static uint32_t positional_actions(int flight,int skip) {
 }
 uint32_t gp_input_controller_actions(int flight,int skip) {
     SDL_LockMutex(input_mutex);
+#ifdef _WIN32
+    joy_capture_poll(SDL_GetTicks());
+#endif
     int mode=flight ? 1 : skip ? 2 : 0;
     pad.look[0]=pad.look[1]=0;
     if(mode!=pad.flight_mode && pad.profile!=PAD_CUSTOM) {
@@ -586,6 +709,11 @@ static int wheel_units(device_t *d,const SDL_MouseWheelEvent *wheel,int horizont
     d->wheel_fraction[horizontal]=amount-units;
     return units;
 }
+static int native_input_trace(void) {
+    static int enabled = -1;
+    if (enabled < 0) enabled = getenv("GP_NATIVE_INPUT_TRACE") != NULL;
+    return enabled;
+}
 static int watch(void *unused,SDL_Event *e) {
     (void)unused;
     SDL_LockMutex(input_mutex);
@@ -624,10 +752,20 @@ static int watch(void *unused,SDL_Event *e) {
         ++capture_generation;
     if(e->type==SDL_KEYDOWN || e->type==SDL_KEYUP) {
         unsigned sc=scan(e->key.keysym.scancode);
+        static unsigned key_trace_count;
+        if(native_input_trace() && key_trace_count++ < 128)
+            fprintf(stderr,"[input-diag] key=%s sdl_scan=%u guest_scan=%u foreground=%d repeat=%u\n",
+                    e->type==SDL_KEYDOWN?"down":"up",(unsigned)e->key.keysym.scancode,sc,host_foreground,(unsigned)e->key.repeat);
+        if(sc==1 && movie_input_trace())
+            fprintf(stderr,"[movie-input] SDL Escape %s foreground=%d repeat=%d\n",
+                    e->type==SDL_KEYDOWN?"down":"up",host_foreground,e->key.repeat);
         if(sc && host_foreground && capture_kind && e->type==SDL_KEYDOWN && !e->key.repeat && !capture_key)capture_key=sc;
         if(sc)host_keys[sc]=e->type==SDL_KEYDOWN?0x80:0;
     } else if(e->type==SDL_MOUSEBUTTONDOWN || e->type==SDL_MOUSEBUTTONUP) {
         unsigned b=e->button.button;
+        static unsigned mouse_trace_count;
+        if(native_input_trace() && mouse_trace_count++ < 128)
+            fprintf(stderr,"[input-diag] button=%u state=%s foreground=%d\n",b,e->type==SDL_MOUSEBUTTONDOWN?"down":"up",host_foreground);
         if(b && host_foreground && capture_kind && e->type==SDL_MOUSEBUTTONDOWN && !capture_mouse)capture_mouse=gp_mouse_code(b);
         if(b>=SDL_BUTTON_LEFT)
             host_buttons[b==SDL_BUTTON_LEFT?0:b==SDL_BUTTON_RIGHT?1:b==SDL_BUTTON_MIDDLE?2:b-1]=e->type==SDL_MOUSEBUTTONDOWN?0x80:0;
@@ -844,7 +982,12 @@ void gp_register_input(void) {
         {"gp.DID.SetCooperativeLevel",locked_cooperative},{"gp.DID.GetObjectInfo",object_info},
         {"gp.DID.GetDeviceInfo",device_info},{"gp.DID.RunControlPanel",panel},
         {"gp.DID.Initialize",device_initialize},{NULL,NULL}};
-    static const win32hle_shim api[]={{"DirectInputCreateA",create},{NULL,NULL}};
+    static const win32hle_shim api[]={
+        {"DirectInputCreateA",create},
+#ifdef _WIN32
+        {"joySetCapture",joy_set_capture},{"joyReleaseCapture",joy_release_capture},
+#endif
+        {NULL,NULL}};
     vt_input=hle_com_vtable(input);vt_device=hle_com_vtable(dev);win32hle_register(api);
     if(SDL_InitSubSystem(SDL_INIT_EVENTS))hle_fatal("Unable to initialize native input: %s",SDL_GetError());
     input_mutex=SDL_CreateMutex();if(!input_mutex)hle_fatal("Unable to allocate native input mutex");

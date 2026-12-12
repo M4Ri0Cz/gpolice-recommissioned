@@ -1,0 +1,37 @@
+--- a/runtime/win32hle/host_lite.c
++++ b/runtime/win32hle/host_lite.c
+@@ -20,0 +21,8 @@
++#ifdef _WIN32
++#include <windows.h>
++#define HLE_THREAD_LOCAL _Thread_local
++static SRWLOCK g_mach = SRWLOCK_INIT;
++#define mach_lock()   AcquireSRWLockExclusive(&g_mach)
++#define mach_unlock() ReleaseSRWLockExclusive(&g_mach)
++#define HLE_SPIN()    ((void)SwitchToThread())
++#else
+@@ -22,0 +31,5 @@
++#define HLE_THREAD_LOCAL __thread
++static pthread_mutex_t g_mach = PTHREAD_MUTEX_INITIALIZER;
++#define mach_lock()   pthread_mutex_lock(&g_mach)
++#define mach_unlock() pthread_mutex_unlock(&g_mach)
++#endif
+@@ -73,0 +87,2 @@
++#elif defined(_WIN32)
++#define HLE_SPINS   1000
+@@ -78 +92,0 @@
+-static pthread_mutex_t g_mach = PTHREAD_MUTEX_INITIALIZER;
+@@ -88 +102 @@
+-    pthread_mutex_lock(&g_mach);
++    mach_lock();
+@@ -147 +161 @@
+-static __thread mstate g_ms;
++static HLE_THREAD_LOCAL mstate g_ms;
+@@ -167 +181 @@
+-        pthread_mutex_unlock(&g_mach);
++        mach_unlock();
+@@ -174 +188 @@
+-static __thread unsigned g_block_gen;
++static HLE_THREAD_LOCAL unsigned g_block_gen;
+@@ -179 +193 @@
+-    pthread_mutex_unlock(&g_mach);
++    mach_unlock();

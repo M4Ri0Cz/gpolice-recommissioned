@@ -1,0 +1,13 @@
+{
+  "name": "gpolice-recommissioned",
+  "version-string": "0.0.0",
+  "builtin-baseline": "ec48c11eae9448c8c6e7739d93e06fa2433aa95f",
+  "dependencies": [
+    "sdl2",
+    "sdl2-ttf"
+  ],
+  "overrides": [
+    { "name": "sdl2", "version": "2.32.10", "port-version": 1 },
+    { "name": "sdl2-ttf", "version": "2.24.0", "port-version": 0 }
+  ]
+}

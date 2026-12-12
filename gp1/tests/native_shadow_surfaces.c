@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#ifdef _WIN32
+#define setenv(name,value,overwrite) ((void)(overwrite), _putenv_s(name,value))
+#define unsetenv(name) _putenv_s(name, "")
+#endif
 static gp_render_vertex vertex(const gp_native_shadow_camera *c,double x,double y,double z){
     double world[3]={x-c->position[0],y-c->position[1],z-c->position[2]},q[3]={0};
     for(unsigned i=0;i<3;i++)for(unsigned j=0;j<3;j++)q[i]+=world[j]*c->matrix[j*3+i]/16384.;

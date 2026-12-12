@@ -1,0 +1,33 @@
+--- a/runtime/win32hle/guest_mem.c
++++ b/runtime/win32hle/guest_mem.c
+@@ -250,0 +251,8 @@
++/* Guest mappings are private to this owner. All native permission/mapping
++ * changes below invalidate this bounded cache while holding g_mem_lock.
++ * Cached readable suffixes never bypass the reservation check in hle_vm_read. */
++static struct { uintptr_t lo, hi; } g_readable[8];
++static unsigned g_readable_next;
++static void win_invalidate_readable(void) {
++    memset(g_readable, 0, sizeof g_readable); g_readable_next = 0;
++}
+@@ -255,0 +264,8 @@
++        int hit = 0;
++        for (unsigned i = 0; i < 8; ++i) {
++            if (at >= g_readable[i].lo && at < g_readable[i].hi) {
++                at = g_readable[i].hi < end ? g_readable[i].hi : end;
++                hit = 1; break;
++            }
++        }
++        if (hit) continue;
+@@ -264,0 +281,2 @@
++        unsigned slot = g_readable_next++ & 7u;
++        g_readable[slot].lo = at; g_readable[slot].hi = next;
+@@ -271,0 +290 @@
++    win_invalidate_readable();
+@@ -283,0 +303 @@
++    win_invalidate_readable();
+@@ -408,0 +429 @@
++    win_invalidate_readable();
+@@ -424,0 +446 @@
++    win_invalidate_readable();
+@@ -508,0 +531 @@
++    win_invalidate_readable();

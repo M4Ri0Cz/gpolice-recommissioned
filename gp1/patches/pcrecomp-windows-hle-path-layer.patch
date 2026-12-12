@@ -1,0 +1,807 @@
+diff --git a/runtime/win32hle/hle_path.c b/runtime/win32hle/hle_path.c
+--- a/runtime/win32hle/hle_path.c
++++ b/runtime/win32hle/hle_path.c
+@@ -0,0 +1,3 @@
++#ifdef _WIN32
++#include "hle_path_win32.inc"
++#else
+@@ -552,0 +556 @@
++#endif
+diff --git a/runtime/win32hle/win32hle.h b/runtime/win32hle/win32hle.h
+--- a/runtime/win32hle/win32hle.h
++++ b/runtime/win32hle/win32hle.h
+@@ -248,0 +249,7 @@
++#ifdef _WIN32
++/* Merged, case-insensitive directory listing for Windows path-layer clients.
++ * Returned names use the guest's CP1252 encoding and are freed with the
++ * matching function. */
++int hle_path_list(const char *guest_dir, char ***names, size_t *count);
++void hle_path_list_free(char **names, size_t count);
++#endif
+diff --git a/runtime/win32hle/hle_path_win32.inc b/runtime/win32hle/hle_path_win32.inc
+new file mode 100644
+--- /dev/null
++++ b/runtime/win32hle/hle_path_win32.inc
+@@ -0,0 +1,782 @@
++/* Windows implementation of the existing hle_path.c guest path contract.
++ * Host roots/outputs are UTF-8; guest A-path arguments use the HLE's fixed
++ * Windows-1252 code page. All filesystem access below uses Unicode APIs. */
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <errno.h>
++#include <ctype.h>
++#include <wchar.h>
++#include <wctype.h>
++#include <limits.h>
++#include "win32hle.h"
++
++#define HLE_WPATH 32768
++#define HLE_NOINLINE __attribute__((noinline))
++#define HLE_OVERLAY_META L".hle-overlay"
++typedef struct { WCHAR *path; HANDLE handle; } hle_root;
++typedef struct { WCHAR **items; size_t count, capacity; } hle_names;
++static hle_root g_drive[26], g_overlay_base, g_overlay;
++static SRWLOCK g_path_lock = SRWLOCK_INIT;
++static volatile LONG g_path_gen = 1;
++static volatile LONG g_copy_sequence = 0;
++
++static void set_errno_win(DWORD e) {
++    switch (e) {
++    case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: case ERROR_INVALID_DRIVE: errno = ENOENT; break;
++    case ERROR_ACCESS_DENIED: case ERROR_PRIVILEGE_NOT_HELD: case ERROR_SHARING_VIOLATION: errno = EACCES; break;
++    case ERROR_ALREADY_EXISTS: case ERROR_FILE_EXISTS: errno = EEXIST; break;
++    case ERROR_DIRECTORY: errno = ENOTDIR; break;
++    case ERROR_DIR_NOT_EMPTY: errno = ENOTEMPTY; break;
++    case ERROR_FILENAME_EXCED_RANGE: case ERROR_BUFFER_OVERFLOW: errno = ENAMETOOLONG; break;
++    case ERROR_TOO_MANY_LINKS: case ERROR_REPARSE_TAG_INVALID: case ERROR_CANT_ACCESS_FILE: errno = ELOOP; break;
++    case ERROR_DISK_FULL: case ERROR_HANDLE_DISK_FULL: errno = ENOSPC; break;
++    case ERROR_NOT_ENOUGH_MEMORY: case ERROR_OUTOFMEMORY: errno = ENOMEM; break;
++    case ERROR_INVALID_PARAMETER: case ERROR_INVALID_NAME: errno = EINVAL; break;
++    case ERROR_NO_UNICODE_TRANSLATION: errno = EILSEQ; break;
++    case ERROR_INSUFFICIENT_BUFFER: errno = ERANGE; break;
++    default: errno = EIO; break;
++    }
++}
++static void path_fail(DWORD e) { SetLastError(e); set_errno_win(e); }
++static WCHAR *alloc_wpath(void) { return (WCHAR *)calloc(HLE_WPATH, sizeof(WCHAR)); }
++static WCHAR *utf8_to_wide(const char *s) {
++    if (!s) { path_fail(ERROR_INVALID_PARAMETER); return NULL; }
++    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
++    if (n <= 0) { path_fail(GetLastError()); return NULL; }
++    WCHAR *out = (WCHAR *)malloc((size_t)n * sizeof(WCHAR));
++    if (!out) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
++    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, out, n)) {
++        path_fail(GetLastError()); free(out); return NULL;
++    }
++    return out;
++}
++static WCHAR *guest_to_wide(const char *s) {
++    if (!s) { path_fail(ERROR_INVALID_PARAMETER); return NULL; }
++    int n = MultiByteToWideChar(1252, 0, s, -1, NULL, 0);
++    if (n <= 0) { path_fail(GetLastError()); return NULL; }
++    WCHAR *out = (WCHAR *)malloc((size_t)n * sizeof(WCHAR));
++    if (!out) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
++    if (!MultiByteToWideChar(1252, 0, s, -1, out, n)) {
++        path_fail(GetLastError()); free(out); return NULL;
++    }
++    return out;
++}
++static int wide_to_utf8(const WCHAR *s, char *out, size_t n) {
++    if (!s || !out || !n || n > INT_MAX) { if (out && n) out[0] = 0; path_fail(ERROR_INSUFFICIENT_BUFFER); return 0; }
++    int need = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s, -1, NULL, 0, NULL, NULL);
++    if (need <= 0 || (size_t)need > n) { out[0] = 0; path_fail(need ? ERROR_INSUFFICIENT_BUFFER : GetLastError()); return 0; }
++    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s, -1, out, need, NULL, NULL)) {
++        out[0] = 0; path_fail(GetLastError()); return 0;
++    }
++    return 1;
++}
++static int wide_to_guest(const WCHAR *s, char *out, size_t n) {
++    BOOL used = FALSE;
++    if (!s || !out || !n || n > INT_MAX) { if (out && n) out[0] = 0; path_fail(ERROR_INSUFFICIENT_BUFFER); return 0; }
++    int need = WideCharToMultiByte(1252, WC_NO_BEST_FIT_CHARS, s, -1, NULL, 0, NULL, &used);
++    if (need <= 0 || used || (size_t)need > n) { out[0] = 0; path_fail(need ? ERROR_NO_UNICODE_TRANSLATION : GetLastError()); return 0; }
++    used = FALSE;
++    if (!WideCharToMultiByte(1252, WC_NO_BEST_FIT_CHARS, s, -1, out, need, NULL, &used) || used) {
++        out[0] = 0; path_fail(ERROR_NO_UNICODE_TRANSLATION); return 0;
++    }
++    return 1;
++}
++static int is_sep(WCHAR c) { return c == L'\\' || c == L'/'; }
++static int root_equal(const WCHAR *a, const WCHAR *b) { return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL; }
++static int path_under(const WCHAR *path, const WCHAR *root) {
++    size_t n = wcslen(root);
++    if (CompareStringOrdinal(path, (int)n, root, (int)n, TRUE) != CSTR_EQUAL) return 0;
++    return !path[n] || is_sep(root[n ? n - 1 : 0]) || is_sep(path[n]);
++}
++static void trim_slash(WCHAR *p) {
++    size_t n = wcslen(p);
++    while (n > 4 && is_sep(p[n - 1])) p[--n] = 0;
++}
++static int make_extended(const WCHAR *input, WCHAR *out) {
++    if (!input || !*input) { path_fail(ERROR_INVALID_NAME); return 0; }
++    if (!wcsncmp(input, L"\\\\.\\", 4) || !wcsncmp(input, L"\\\\?\\GLOBALROOT", 14)) {
++        path_fail(ERROR_ACCESS_DENIED); return 0;
++    }
++    if (!wcsncmp(input, L"\\\\?\\", 4)) {
++        if (wcslen(input) >= HLE_WPATH) { path_fail(ERROR_FILENAME_EXCED_RANGE); return 0; }
++        wcscpy(out, input); return 1;
++    }
++    WCHAR *full = alloc_wpath();
++    if (!full) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    DWORD got = GetFullPathNameW(input, HLE_WPATH, full, NULL);
++    if (!got || got >= HLE_WPATH) { path_fail(got ? ERROR_FILENAME_EXCED_RANGE : GetLastError()); free(full); return 0; }
++    if (full[0] == L'\\' && full[1] == L'\\') {
++        if (swprintf(out, HLE_WPATH, L"\\\\?\\UNC\\%s", full + 2) < 0) { path_fail(ERROR_FILENAME_EXCED_RANGE); free(full); return 0; }
++    } else {
++        if (swprintf(out, HLE_WPATH, L"\\\\?\\%s", full) < 0) { path_fail(ERROR_FILENAME_EXCED_RANGE); free(full); return 0; }
++    }
++    free(full);
++    return 1;
++}
++static int final_path(HANDLE h, WCHAR *out) {
++    DWORD n = GetFinalPathNameByHandleW(h, out, HLE_WPATH, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
++    if (!n || n >= HLE_WPATH) { path_fail(n ? ERROR_FILENAME_EXCED_RANGE : GetLastError()); return 0; }
++    trim_slash(out);
++    return 1;
++}
++static void root_clear(hle_root *r) {
++    if (r->handle && r->handle != INVALID_HANDLE_VALUE) CloseHandle(r->handle);
++    free(r->path); r->path = NULL; r->handle = NULL;
++}
++static HLE_NOINLINE int root_open(const WCHAR *path, hle_root *out) {
++    WCHAR full[HLE_WPATH], canonical[HLE_WPATH];
++    if (!make_extended(path, full)) return 0;
++    HANDLE h = CreateFileW(full, FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
++        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
++        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++    if (h == INVALID_HANDLE_VALUE) { path_fail(GetLastError()); return 0; }
++    BY_HANDLE_FILE_INFORMATION info;
++    if (!GetFileInformationByHandle(h, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
++        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !final_path(h, canonical)) {
++        DWORD e = GetLastError(); CloseHandle(h); path_fail(e ? e : ERROR_REPARSE_TAG_INVALID); return 0;
++    }
++    out->path = _wcsdup(canonical); out->handle = h;
++    if (!out->path) { CloseHandle(h); out->handle = NULL; path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    return 1;
++}
++static int root_still_same(const hle_root *r) {
++    WCHAR now[HLE_WPATH];
++    return r && r->handle && r->path && final_path(r->handle, now) && root_equal(now, r->path);
++}
++static HLE_NOINLINE int open_checked(const hle_root *root, const WCHAR *path, int private_file, DWORD *attrs) {
++    if (!root_still_same(root) || !path_under(path, root->path)) { path_fail(ERROR_ACCESS_DENIED); return 0; }
++    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
++        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
++        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++    if (h == INVALID_HANDLE_VALUE) { path_fail(GetLastError()); return 0; }
++    BY_HANDLE_FILE_INFORMATION info;
++    WCHAR *resolved = alloc_wpath();
++    if (!resolved) { CloseHandle(h); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    int ok = 0; DWORD e = ERROR_ACCESS_DENIED;
++    if (!GetFileInformationByHandle(h, &info)) e = GetLastError();
++    else if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) e = ERROR_REPARSE_TAG_INVALID;
++    else if (private_file && !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && info.nNumberOfLinks > 1) e = ERROR_TOO_MANY_LINKS;
++    else if (!final_path(h, resolved)) e = GetLastError();
++    else if (!path_under(resolved, root->path)) e = ERROR_ACCESS_DENIED;
++    else ok = 1;
++    if (ok && attrs) *attrs = info.dwFileAttributes;
++    free(resolved); CloseHandle(h);
++    if (!ok) path_fail(e ? e : ERROR_ACCESS_DENIED);
++    return ok;
++}
++static int valid_component(const WCHAR *p, size_t n) {
++    if (!n || n > 255 || p[n - 1] == L'.' || p[n - 1] == L' ') return 0;
++    for (size_t i = 0; i < n; ++i)
++        if (p[i] < 32 || p[i] == L'<' || p[i] == L'>' || p[i] == L':' || p[i] == L'"' ||
++            p[i] == L'|' || p[i] == L'?' || p[i] == L'*') return 0;
++    size_t stem = 0; while (stem < n && p[stem] != L'.') stem++;
++    WCHAR name[9]; if (stem > 8) return 1;
++    for (size_t i = 0; i < stem; ++i) name[i] = (WCHAR)towupper(p[i]); name[stem] = 0;
++    if (!wcscmp(name, L"CON") || !wcscmp(name, L"PRN") || !wcscmp(name, L"AUX") || !wcscmp(name, L"NUL")) return 0;
++    return !(stem == 4 && (!wcsncmp(name, L"COM", 3) || !wcsncmp(name, L"LPT", 3)) && name[3] >= L'1' && name[3] <= L'9');
++}
++static HLE_NOINLINE int find_component(const WCHAR *parent, const WCHAR *want, WCHAR *found, size_t cap) {
++    WCHAR *pattern = alloc_wpath(); WIN32_FIND_DATAW data;
++    if (!pattern) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return -1; }
++    if (swprintf(pattern, HLE_WPATH, L"%s\\*", parent) < 0) { free(pattern); path_fail(ERROR_FILENAME_EXCED_RANGE); return -1; }
++    HANDLE h = FindFirstFileW(pattern, &data);
++    if (h == INVALID_HANDLE_VALUE) {
++        DWORD e = GetLastError(); free(pattern); if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return 0;
++        path_fail(e); return -1;
++    }
++    int matches = 0;
++    do {
++        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
++        if (CompareStringOrdinal(data.cFileName, -1, want, -1, TRUE) == CSTR_EQUAL) {
++            if (++matches == 1) wcsncpy(found, data.cFileName, cap - 1), found[cap - 1] = 0;
++        }
++    } while (FindNextFileW(h, &data));
++    DWORD e = GetLastError(); FindClose(h); free(pattern);
++    if (e != ERROR_NO_MORE_FILES) { path_fail(e); return -1; }
++    if (matches > 1) { path_fail(ERROR_DUP_NAME); return -1; }
++    return matches != 0;
++}
++static int append_component(WCHAR *path, const WCHAR *component) {
++    size_t n = wcslen(path), m = wcslen(component);
++    if (n + m + 2 >= HLE_WPATH) { path_fail(ERROR_FILENAME_EXCED_RANGE); return 0; }
++    if (n && !is_sep(path[n - 1])) path[n++] = L'\\';
++    memcpy(path + n, component, (m + 1) * sizeof(WCHAR)); return 1;
++}
++/* Resolve a guest path beneath one mapped root. Existing components are
++ * enumerated case-insensitively and opened without following reparse points. */
++static HLE_NOINLINE int resolve_root(const hle_root *root, const WCHAR *guest, WCHAR *out, int allow_missing,
++                        int private_file, DWORD *attrs) {
++    if (!root || !root->path || !guest || !root_still_same(root)) { path_fail(ERROR_INVALID_NAME); return 0; }
++    WCHAR *copy = _wcsdup(guest); WCHAR **parts = NULL; size_t count = 0, cap = 0;
++    if (!copy) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    WCHAR *p = copy;
++    while (*p) {
++        while (is_sep(*p)) p++;
++        if (!*p) break;
++        WCHAR *start = p; while (*p && !is_sep(*p)) p++;
++        WCHAR saved = *p; *p = 0;
++        if (!wcscmp(start, L".")) { }
++        else if (!wcscmp(start, L"..")) { if (count) count--; }
++        else {
++            size_t n = wcslen(start);
++            if (!valid_component(start, n)) { free(parts); free(copy); path_fail(ERROR_INVALID_NAME); return 0; }
++            if (count == cap) { size_t nc = cap ? cap * 2 : 16; WCHAR **np = (WCHAR **)realloc(parts, nc * sizeof *parts); if (!np) { free(parts); free(copy); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; } parts = np; cap = nc; }
++            parts[count++] = start;
++        }
++        if (!saved) break;
++        ++p;
++    }
++    wcscpy(out, root->path);
++    int missing = 0, exists = 1;
++    DWORD last_attrs = FILE_ATTRIBUTE_DIRECTORY;
++    for (size_t i = 0; i < count; ++i) {
++        WCHAR actual[256]; int found = 0;
++        if (!missing) {
++            found = find_component(out, parts[i], actual, 256);
++            if (found < 0) { free(parts); free(copy); return 0; }
++        }
++        if (found) {
++            if (!append_component(out, actual) || !open_checked(root, out, private_file, &last_attrs)) { free(parts); free(copy); return 0; }
++            if (i + 1 < count && !(last_attrs & FILE_ATTRIBUTE_DIRECTORY)) { free(parts); free(copy); path_fail(ERROR_DIRECTORY); return 0; }
++        } else {
++            if (!allow_missing) { exists = 0; }
++            missing = 1; exists = 0;
++            if (!append_component(out, parts[i])) { free(parts); free(copy); return 0; }
++            last_attrs = 0;
++        }
++    }
++    if (!count) { last_attrs = FILE_ATTRIBUTE_DIRECTORY; exists = 1; }
++    free(parts); free(copy);
++    if (attrs) *attrs = last_attrs;
++    return exists;
++}
++static int host_to_wide_checked(const char *host, WCHAR *out) {
++    WCHAR *input = utf8_to_wide(host);
++    if (!input) return 0;
++    int ok = make_extended(input, out); free(input); return ok;
++}
++static int relative_under(const WCHAR *path, const WCHAR *root, WCHAR *out, size_t cap) {
++    if (!path_under(path, root)) return 0;
++    const WCHAR *p = path + wcslen(root); while (is_sep(*p)) p++;
++    if (wcslen(p) >= cap) { path_fail(ERROR_FILENAME_EXCED_RANGE); return -1; }
++    wcscpy(out, p); return 1;
++}
++static int path_from_relative(const hle_root *root, const WCHAR *relative, WCHAR *out, int allow_missing,
++                              int private_file, DWORD *attrs) {
++    return resolve_root(root, relative, out, allow_missing, private_file, attrs);
++}
++static HLE_NOINLINE int is_reserved_w(const WCHAR *path) {
++    WCHAR *rel = alloc_wpath();
++    if (!rel) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 1; }
++    hle_root *roots[2] = { &g_overlay, &g_overlay_base };
++    for (int i = 0; i < 2; ++i) if (roots[i]->path && relative_under(path, roots[i]->path, rel, HLE_WPATH) > 0) {
++        if (!wcsncmp(rel, HLE_OVERLAY_META, wcslen(HLE_OVERLAY_META)) &&
++            (!rel[wcslen(HLE_OVERLAY_META)] || is_sep(rel[wcslen(HLE_OVERLAY_META)]))) { free(rel); return 1; }
++    }
++    free(rel); return 0;
++}
++static int lower_utf8_relative(const WCHAR *relative, WCHAR *out) {
++    int n = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, relative, -1, out, HLE_WPATH, NULL, NULL, 0);
++    if (!n) { path_fail(GetLastError()); return 0; }
++    return 1;
++}
++static HLE_NOINLINE int marker_path(const WCHAR *base_path, WCHAR *out) {
++    WCHAR *rel = alloc_wpath(), *lower = alloc_wpath();
++    if (!rel || !lower) { free(rel); free(lower); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    int r = relative_under(base_path, g_overlay_base.path, rel, HLE_WPATH);
++    if (r <= 0 || !*rel) { free(rel); free(lower); path_fail(ERROR_ACCESS_DENIED); return 0; }
++    if (!lower_utf8_relative(rel, lower)) { free(rel); free(lower); return 0; }
++    if (swprintf(out, HLE_WPATH, L"%s\\%s\\deleted\\%s\\.deleted", g_overlay.path, HLE_OVERLAY_META, lower) < 0) { free(rel); free(lower); path_fail(ERROR_FILENAME_EXCED_RANGE); return 0; }
++    free(rel); free(lower); return 1;
++}
++static HLE_NOINLINE int marker_exists(const WCHAR *base_path) {
++    WCHAR *prefix = alloc_wpath(), *marker = alloc_wpath();
++    if (!prefix || !marker) { free(prefix); free(marker); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    if (!marker_path(base_path, marker)) { free(prefix); free(marker); return 0; }
++    size_t root_len = wcslen(g_overlay.path) + 1 + wcslen(HLE_OVERLAY_META) + 1 + 8 + 1;
++    if (root_len >= wcslen(marker)) { free(prefix); free(marker); return 0; }
++    wcscpy(prefix, marker);
++    WCHAR *p = prefix + root_len;
++    for (; *p; ++p) if (is_sep(*p)) {
++        WCHAR saved = *p; *p = 0;
++        if (open_checked(&g_overlay, prefix, 1, NULL)) { *p = saved; free(prefix); free(marker); return 1; }
++        SetLastError(ERROR_SUCCESS); *p = saved;
++    }
++    int result = open_checked(&g_overlay, marker, 1, NULL);
++    free(prefix); free(marker); return result;
++}
++static HLE_NOINLINE int ensure_private_dirs(const WCHAR *path, int include_final) {
++    WCHAR copy[HLE_WPATH];
++    if (wcslen(path) >= HLE_WPATH) { path_fail(ERROR_FILENAME_EXCED_RANGE); return 0; }
++    wcscpy(copy, path);
++    size_t root_len = wcslen(g_overlay.path);
++    if (!path_under(copy, g_overlay.path)) { path_fail(ERROR_ACCESS_DENIED); return 0; }
++    WCHAR *p = copy + root_len;
++    if (*p && is_sep(*p)) p++;
++    for (;;) {
++        WCHAR *slash = wcschr(p, L'\\');
++        if (!slash && !include_final) break;
++        WCHAR *end = slash ? slash : copy + wcslen(copy);
++        WCHAR saved = *end; *end = 0;
++        DWORD attrs;
++        if (!open_checked(&g_overlay, copy, 1, &attrs)) {
++            DWORD e = GetLastError();
++            if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) { *end = saved; path_fail(e); return 0; }
++            if (!CreateDirectoryW(copy, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) { e = GetLastError(); *end = saved; path_fail(e); return 0; }
++            if (!open_checked(&g_overlay, copy, 1, &attrs) || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) { *end = saved; path_fail(ERROR_ACCESS_DENIED); return 0; }
++        } else if (!(attrs & FILE_ATTRIBUTE_DIRECTORY)) { *end = saved; path_fail(ERROR_DIRECTORY); return 0; }
++        *end = saved;
++        if (!slash) break;
++        p = slash + 1;
++    }
++    return 1;
++}
++static HLE_NOINLINE int map_base_to_overlay(const WCHAR *base, WCHAR *out, int allow_missing, int private_file) {
++    WCHAR *rel = alloc_wpath();
++    if (!rel) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    int r = relative_under(base, g_overlay_base.path, rel, HLE_WPATH);
++    if (r <= 0) { free(rel); path_fail(ERROR_ACCESS_DENIED); return 0; }
++    int ok = path_from_relative(&g_overlay, rel, out, allow_missing, private_file, NULL) || allow_missing;
++    free(rel); return ok;
++}
++static int append_name(hle_names *list, const WCHAR *name) {
++    for (size_t i = 0; i < list->count; ++i)
++        if (CompareStringOrdinal(list->items[i], -1, name, -1, TRUE) == CSTR_EQUAL) return 1;
++    if (list->count == list->capacity) {
++        size_t nc = list->capacity ? list->capacity * 2 : 32;
++        WCHAR **p = (WCHAR **)realloc(list->items, nc * sizeof *p);
++        if (!p) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++        list->items = p; list->capacity = nc;
++    }
++    list->items[list->count] = _wcsdup(name);
++    if (!list->items[list->count]) { path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    list->count++; return 1;
++}
++static HLE_NOINLINE int enumerate_one(const hle_root *root, const WCHAR *dir, int base_layer, hle_names *list) {
++    WCHAR pattern[HLE_WPATH]; WIN32_FIND_DATAW data;
++    if (swprintf(pattern, HLE_WPATH, L"%s\\*", dir) < 0) { path_fail(ERROR_FILENAME_EXCED_RANGE); return 0; }
++    HANDLE h = FindFirstFileW(pattern, &data);
++    if (h == INVALID_HANDLE_VALUE) {
++        DWORD e = GetLastError(); if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return 1;
++        path_fail(e); return 0;
++    }
++    int ok = 1;
++    do {
++        if (!wcscmp(data.cFileName, L".") || !wcscmp(data.cFileName, L"..")) continue;
++        WCHAR full[HLE_WPATH]; wcscpy(full, dir);
++        if (!append_component(full, data.cFileName)) { ok = 0; break; }
++        if (!open_checked(root, full, !base_layer, NULL)) {
++            DWORD e = GetLastError();
++            if (e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION || e == ERROR_TOO_MANY_LINKS ||
++                e == ERROR_REPARSE_TAG_INVALID || e == ERROR_CANT_ACCESS_FILE) { SetLastError(ERROR_SUCCESS); continue; }
++            ok = 0; break;
++        }
++        if ((root == &g_overlay || root == &g_overlay_base) && is_reserved_w(full)) continue;
++        if (base_layer && marker_exists(full)) continue;
++        if (!append_name(list, data.cFileName)) { ok = 0; break; }
++    } while (FindNextFileW(h, &data));
++    DWORD e = GetLastError(); FindClose(h);
++    if (ok && e != ERROR_NO_MORE_FILES) { path_fail(e); ok = 0; }
++    return ok;
++}
++static HLE_NOINLINE int list_wide(const char *guest, hle_names *list) {
++    WCHAR *w = guest_to_wide(guest), *base = alloc_wpath(), *ov = alloc_wpath(); DWORD attrs;
++    if (!w || !base || !ov) { free(w); free(base); free(ov); return 0; }
++    hle_root *root = g_drive[2].path ? &g_drive[2] : NULL;
++    const WCHAR *p = w;
++    if (wcslen(p) >= 2 && p[1] == L':') { int i = towlower(p[0]) - L'a'; root = i >= 0 && i < 26 ? &g_drive[i] : NULL; p += 2; }
++    while (is_sep(*p)) p++;
++    if (!root || !root->path) { free(w); free(base); free(ov); path_fail(ERROR_INVALID_DRIVE); return 0; }
++    int exists = resolve_root(root, p, base, 0, 0, &attrs);
++    if (!exists || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) { free(w); free(base); free(ov); path_fail(ERROR_PATH_NOT_FOUND); return 0; }
++    int used_overlay = 0;
++    if (root == &g_drive[2] && g_overlay.path && path_under(base, g_overlay_base.path)) {
++        if (map_base_to_overlay(base, ov, 0, 1) && open_checked(&g_overlay, ov, 1, &attrs) && (attrs & FILE_ATTRIBUTE_DIRECTORY)) used_overlay = 1;
++        SetLastError(ERROR_SUCCESS);
++    }
++    int ok = 1;
++    if (used_overlay) ok = enumerate_one(&g_overlay, ov, 0, list);
++    if (ok && root == &g_drive[2] && g_overlay.path && path_under(base, g_overlay_base.path) && !marker_exists(base))
++        ok = enumerate_one(&g_overlay_base, base, 1, list);
++    else if (ok && !used_overlay) ok = enumerate_one(root, base, 0, list);
++    free(w); free(base); free(ov); return ok;
++}
++static int cmp_wname(const void *a, const void *b) { return CompareStringOrdinal(*(WCHAR *const *)a, -1, *(WCHAR *const *)b, -1, TRUE) - CSTR_EQUAL; }
++static void names_free(hle_names *n) { for (size_t i = 0; i < n->count; ++i) free(n->items[i]); free(n->items); memset(n, 0, sizeof *n); }
++static int host_path_plain(const WCHAR *guest, WCHAR *out, int allow_missing, DWORD *attrs) {
++    const WCHAR *p = guest; hle_root *root = NULL;
++    if (!p || !*p) { path_fail(ERROR_INVALID_NAME); return 0; }
++    if (is_sep(p[0]) && is_sep(p[1])) { path_fail(ERROR_INVALID_NAME); return 0; }
++    int drive_prefix = wcslen(p) >= 2 && p[1] == L':';
++    if (drive_prefix) { int i = towlower(p[0]) - L'a'; if (i >= 0 && i < 26) root = &g_drive[i]; p += 2; }
++    else root = &g_drive[2];
++    while (is_sep(*p)) p++;
++    if (!*p && !drive_prefix) { path_fail(ERROR_INVALID_NAME); return 0; }
++    if (!root || !root->path) { path_fail(ERROR_INVALID_DRIVE); return 0; }
++    return resolve_root(root, p, out, allow_missing, 0, attrs);
++}
++static HLE_NOINLINE int base_host_path_w(const WCHAR *guest, WCHAR *out, int allow_missing, DWORD *attrs) {
++    int exists = host_path_plain(guest, out, allow_missing, attrs);
++    if (g_overlay.path && path_under(out, g_overlay.path)) {
++        WCHAR *rel = alloc_wpath(), *mapped = alloc_wpath();
++        if (!rel || !mapped) { free(rel); free(mapped); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++        if (relative_under(out, g_overlay.path, rel, HLE_WPATH) <= 0) { free(rel); free(mapped); return 0; }
++        int mapped_exists = resolve_root(&g_overlay_base, rel, mapped, allow_missing, 0, attrs);
++        if (mapped[0]) wcscpy(out, mapped);
++        exists = mapped_exists; free(rel); free(mapped);
++    }
++    return exists;
++}
++static HLE_NOINLINE int host_path_w(const WCHAR *guest, WCHAR *out, int allow_missing, DWORD *attrs) {
++    int exists = base_host_path_w(guest, out, allow_missing, attrs);
++    if (!out[0]) return 0;
++    if (is_reserved_w(out)) { path_fail(ERROR_FILE_NOT_FOUND); return 0; }
++    if (!g_overlay.path || !path_under(out, g_overlay_base.path)) return exists;
++    WCHAR *base = alloc_wpath(), *ov = alloc_wpath();
++    if (!base || !ov) { free(base); free(ov); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    wcscpy(base, out);
++    if (!map_base_to_overlay(base, ov, 1, 1)) { free(base); free(ov); return 0; }
++    int ov_exists = open_checked(&g_overlay, ov, 1, attrs);
++    if (ov_exists) { wcscpy(out, ov); free(base); free(ov); return 1; }
++    DWORD overlay_error = GetLastError();
++    if (overlay_error != ERROR_FILE_NOT_FOUND && overlay_error != ERROR_PATH_NOT_FOUND) {
++        free(base); free(ov); path_fail(overlay_error); return 0;
++    }
++    SetLastError(ERROR_SUCCESS);
++    if (marker_exists(base)) { free(base); free(ov); path_fail(ERROR_FILE_NOT_FOUND); return 0; }
++    free(base); free(ov);
++    return exists;
++}
++static int ensure_marker_parent(const WCHAR *marker) {
++    WCHAR parent[HLE_WPATH]; wcscpy(parent, marker);
++    WCHAR *last = wcsrchr(parent, L'\\'); if (!last) return 0; *last = 0;
++    return ensure_private_dirs(parent, 1);
++}
++static int make_whiteout(const WCHAR *base, WCHAR *marker, int *created) {
++    *created = 0;
++    if (!marker_path(base, marker) || !ensure_marker_parent(marker)) return 0;
++    HANDLE h = CreateFileW(marker, GENERIC_WRITE, 0, NULL, CREATE_NEW,
++                           FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++    if (h == INVALID_HANDLE_VALUE) {
++        DWORD e = GetLastError();
++        if (e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS) return open_checked(&g_overlay, marker, 1, NULL);
++        path_fail(e); return 0;
++    }
++    *created = 1;
++    if (!FlushFileBuffers(h)) { DWORD e = GetLastError(); CloseHandle(h); DeleteFileW(marker); path_fail(e); return 0; }
++    CloseHandle(h); return 1;
++}
++static HLE_NOINLINE int copy_new(const WCHAR *source, const WCHAR *dest) {
++    HANDLE in = INVALID_HANDLE_VALUE, out = INVALID_HANDLE_VALUE;
++    WCHAR temp[HLE_WPATH], source_final[HLE_WPATH]; BY_HANDLE_FILE_INFORMATION info;
++    const hle_root *src_root = path_under(source, g_overlay.path) ? &g_overlay : &g_overlay_base;
++    if (!open_checked(src_root, source, 1, NULL)) return 0;
++    if (!open_checked(&g_overlay, dest, 1, NULL) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return 0;
++    in = CreateFileW(source, GENERIC_READ, FILE_SHARE_READ,
++                     NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++    if (in == INVALID_HANDLE_VALUE) { path_fail(GetLastError()); return 0; }
++    DWORD source_error = 0;
++    if (!GetFileInformationByHandle(in, &info)) source_error = GetLastError();
++    else if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) source_error = ERROR_REPARSE_TAG_INVALID;
++    else if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) source_error = ERROR_ACCESS_DENIED;
++    else if (src_root == &g_overlay && info.nNumberOfLinks > 1) source_error = ERROR_TOO_MANY_LINKS;
++    else if (!final_path(in, source_final)) source_error = GetLastError();
++    else if (!path_under(source_final, src_root->path)) source_error = ERROR_ACCESS_DENIED;
++    if (source_error) { CloseHandle(in); path_fail(source_error); return 0; }
++    WCHAR id[64]; DWORD err = ERROR_FILE_EXISTS;
++    for (int attempt = 0; attempt < 32; ++attempt) {
++        LONG sequence = InterlockedIncrement(&g_copy_sequence);
++        swprintf(id, 64, L".hle-copy-%08lX-%08lX", GetCurrentProcessId(), (DWORD)sequence);
++        if (swprintf(temp, HLE_WPATH, L"%s%s", dest, id) < 0) {
++            CloseHandle(in); path_fail(ERROR_FILENAME_EXCED_RANGE); return 0;
++        }
++        out = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
++                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++        if (out != INVALID_HANDLE_VALUE) break;
++        err = GetLastError();
++        if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS) break;
++    }
++    if (out == INVALID_HANDLE_VALUE) { DWORD e = GetLastError(); CloseHandle(in); path_fail(e); return 0; }
++    char buffer[65536]; int ok = 1;
++    for (;;) {
++        DWORD got = 0;
++        if (!ReadFile(in, buffer, sizeof buffer, &got, NULL)) { ok = 0; break; }
++        if (!got) break;
++        DWORD at = 0;
++        while (at < got) { DWORD wrote = 0; if (!WriteFile(out, buffer + at, got - at, &wrote, NULL) || !wrote) { ok = 0; break; } at += wrote; }
++        if (!ok) break;
++    }
++    if (ok && !FlushFileBuffers(out)) ok = 0;
++    err = GetLastError();
++    CloseHandle(in); CloseHandle(out);
++    if (ok && !MoveFileExW(temp, dest, MOVEFILE_WRITE_THROUGH)) { ok = 0; err = GetLastError(); }
++    if (!ok) { DeleteFileW(temp); path_fail(err ? err : ERROR_WRITE_FAULT); return 0; }
++    /* Keep the logical file's modification time and readonly bit in the copy. */
++    HANDLE copied = CreateFileW(dest, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                                NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++    if (copied != INVALID_HANDLE_VALUE) {
++        FILETIME times[3] = { info.ftCreationTime, info.ftLastAccessTime, info.ftLastWriteTime };
++        SetFileTime(copied, &times[0], &times[1], &times[2]); CloseHandle(copied);
++        if (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(dest, info.dwFileAttributes & ~FILE_ATTRIBUTE_DIRECTORY);
++    }
++    hle_path_changed(); return 1;
++}
++static HLE_NOINLINE int path_empty_union(const WCHAR *base, const WCHAR *ov) {
++    hle_names names = {0};
++    if (open_checked(&g_overlay, ov, 1, NULL)) enumerate_one(&g_overlay, ov, 0, &names);
++    SetLastError(ERROR_SUCCESS);
++    if (!marker_exists(base)) enumerate_one(&g_overlay_base, base, 1, &names);
++    int empty = names.count == 0; names_free(&names);
++    if (!empty) path_fail(ERROR_DIR_NOT_EMPTY); return empty;
++}
++static HLE_NOINLINE int delete_path_w(const WCHAR *guest, int directory, int allow_readonly) {
++    WCHAR *base = alloc_wpath(), *visible = alloc_wpath(), *ov = alloc_wpath(), *marker = alloc_wpath(); DWORD attrs;
++    if (!base || !visible || !ov || !marker) { free(base); free(visible); free(ov); free(marker); path_fail(ERROR_NOT_ENOUGH_MEMORY); return 0; }
++    int exists = base_host_path_w(guest, base, 0, NULL);
++    int vis = host_path_w(guest, visible, 0, &attrs);
++    if (!exists && !vis) { free(base); free(visible); free(ov); free(marker); path_fail(ERROR_FILE_NOT_FOUND); return 0; }
++    if (!vis && marker_exists(base)) { free(base); free(visible); free(ov); free(marker); path_fail(ERROR_FILE_NOT_FOUND); return 0; }
++    if (!!(attrs & FILE_ATTRIBUTE_DIRECTORY) != !!directory) { free(base); free(visible); free(ov); free(marker); path_fail(directory ? ERROR_DIRECTORY : ERROR_ACCESS_DENIED); return 0; }
++    if (!directory && !allow_readonly && (attrs & FILE_ATTRIBUTE_READONLY)) { free(base); free(visible); free(ov); free(marker); path_fail(ERROR_ACCESS_DENIED); return 0; }
++    if (!g_overlay.path || !path_under(base, g_overlay_base.path) || !map_base_to_overlay(base, ov, 1, 1)) {
++        free(base); free(visible); free(ov); free(marker); path_fail(ERROR_ACCESS_DENIED); return 0;
++    }
++    if (directory && !path_empty_union(base, ov)) { free(base); free(visible); free(ov); free(marker); return 0; }
++    int created = 0;
++    if (!make_whiteout(base, marker, &created)) { free(base); free(visible); free(ov); free(marker); return 0; }
++    DWORD ov_attrs;
++    int ov_exists = open_checked(&g_overlay, ov, 1, &ov_attrs);
++    if (ov_exists) {
++        BOOL ok = directory ? RemoveDirectoryW(ov) : DeleteFileW(ov);
++        if (!ok) { DWORD e = GetLastError(); if (created) DeleteFileW(marker); free(base); free(visible); free(ov); free(marker); path_fail(e); return 0; }
++    } else SetLastError(ERROR_SUCCESS);
++    hle_path_changed(); free(base); free(visible); free(ov); free(marker); return 1;
++}
++static int logical_parent_exists_w(const WCHAR *base, const WCHAR *ov) {
++    WCHAR parent[HLE_WPATH]; DWORD attrs = 0;
++    wcscpy(parent, ov);
++    WCHAR *last = wcsrchr(parent, L'\\');
++    if (last && (size_t)(last - parent) >= wcslen(g_overlay.path)) *last = 0;
++    else wcscpy(parent, g_overlay.path);
++    if (open_checked(&g_overlay, parent, 1, &attrs) && (attrs & FILE_ATTRIBUTE_DIRECTORY)) return 1;
++    SetLastError(ERROR_SUCCESS);
++    wcscpy(parent, base);
++    last = wcsrchr(parent, L'\\');
++    if (last && (size_t)(last - parent) >= wcslen(g_overlay_base.path)) *last = 0;
++    else wcscpy(parent, g_overlay_base.path);
++    return open_checked(&g_overlay_base, parent, 0, &attrs) && (attrs & FILE_ATTRIBUTE_DIRECTORY);
++}
++
++void hle_set_drive(char letter, const char *host_root) {
++    int i = tolower((unsigned char)letter) - 'a'; if (i < 0 || i >= 26) return;
++    AcquireSRWLockExclusive(&g_path_lock); root_clear(&g_drive[i]);
++    if (host_root) {
++        WCHAR *wide = utf8_to_wide(host_root); hle_root candidate = {0};
++        if (wide && root_open(wide, &candidate)) g_drive[i] = candidate;
++        else SetLastError(ERROR_SUCCESS);
++        free(wide);
++    }
++    ReleaseSRWLockExclusive(&g_path_lock);
++}
++static int ensure_z_drive(void) {
++    if (g_drive[25].path) return 1;
++    WCHAR win[HLE_WPATH], volume[MAX_PATH];
++    UINT n = GetWindowsDirectoryW(win, HLE_WPATH);
++    if (!n || n >= HLE_WPATH || !GetVolumePathNameW(win, volume, MAX_PATH)) { path_fail(GetLastError()); return 0; }
++    hle_root root = {0}; if (!root_open(volume, &root)) return 0;
++    g_drive[25] = root; return 1;
++}
++void hle_set_overlay(const char *base, const char *overlay) {
++    AcquireSRWLockExclusive(&g_path_lock); root_clear(&g_overlay_base); root_clear(&g_overlay);
++    if (base && overlay) {
++        WCHAR *b = utf8_to_wide(base), *o = utf8_to_wide(overlay); hle_root rb = {0}, ro = {0};
++        if (b && o && root_open(b, &rb) && root_open(o, &ro) &&
++            !path_under(rb.path, ro.path) && !path_under(ro.path, rb.path)) {
++            g_overlay_base = rb; g_overlay = ro; memset(&rb, 0, sizeof rb); memset(&ro, 0, sizeof ro);
++        } else SetLastError(ERROR_SUCCESS);
++        root_clear(&rb); root_clear(&ro); free(b); free(o);
++    }
++    InterlockedIncrement(&g_path_gen); ReleaseSRWLockExclusive(&g_path_lock);
++}
++void hle_path_changed(void) { InterlockedIncrement(&g_path_gen); }
++int hle_host_path_base(const char *guest, char *out, size_t n) {
++    if (out && n) out[0] = 0;
++    if (!out || !n) { path_fail(ERROR_INSUFFICIENT_BUFFER); return 0; }
++    AcquireSRWLockExclusive(&g_path_lock); if (!ensure_z_drive()) { ReleaseSRWLockExclusive(&g_path_lock); return 0; }
++    WCHAR *g = guest_to_wide(guest), *w = alloc_wpath(); DWORD attrs = 0;
++    int exists = g && w && base_host_path_w(g, w, 1, &attrs);
++    int ok = w && w[0] && wide_to_utf8(w, out, n);
++    free(g); free(w); ReleaseSRWLockExclusive(&g_path_lock); return ok && exists;
++}
++int hle_host_path(const char *guest, char *out, size_t n) {
++    if (out && n) out[0] = 0;
++    if (!out || !n) { path_fail(ERROR_INSUFFICIENT_BUFFER); return 0; }
++    AcquireSRWLockExclusive(&g_path_lock); if (!ensure_z_drive()) { ReleaseSRWLockExclusive(&g_path_lock); return 0; }
++    WCHAR *g = guest_to_wide(guest), *w = alloc_wpath(); DWORD attrs = 0;
++    int exists = g && w && host_path_w(g, w, 0, &attrs);
++    int ok = w && w[0] && wide_to_utf8(w, out, n);
++    free(g); free(w); ReleaseSRWLockExclusive(&g_path_lock); return ok && exists;
++}
++int hle_overlay_of(const char *host, char *out, size_t n) {
++    if (out && n) out[0] = 0;
++    if (!out || !n) { path_fail(ERROR_INSUFFICIENT_BUFFER); return -1; }
++    AcquireSRWLockExclusive(&g_path_lock);
++    WCHAR *h = utf8_to_wide(host), *full = alloc_wpath(), *mapped = alloc_wpath();
++    int result = -1;
++    if (h && full && mapped && host_to_wide_checked(host, full) && g_overlay.path && path_under(full, g_overlay_base.path)) {
++        result = map_base_to_overlay(full, mapped, 1, 1) && open_checked(&g_overlay, mapped, 1, NULL);
++        if (!result) SetLastError(ERROR_SUCCESS);
++        if (mapped[0]) wide_to_utf8(mapped, out, n);
++    }
++    free(h); free(full); free(mapped); ReleaseSRWLockExclusive(&g_path_lock); return result;
++}
++int hle_host_path_for_write(const char *guest, char *out, size_t n, int keep) {
++    if (out && n) out[0] = 0;
++    if (!out || !n) { path_fail(ERROR_INSUFFICIENT_BUFFER); return -1; }
++    AcquireSRWLockExclusive(&g_path_lock); if (!ensure_z_drive()) { ReleaseSRWLockExclusive(&g_path_lock); return -1; }
++    WCHAR *g = guest_to_wide(guest), *base = alloc_wpath(), *visible = alloc_wpath(), *ov = alloc_wpath(); DWORD attrs;
++    int base_exists = g && base && base_host_path_w(g, base, 1, NULL);
++    int exists = g && visible && host_path_w(g, visible, 1, &attrs);
++    int ok = 0;
++    if (!g_overlay.path || !base[0] || !path_under(base, g_overlay_base.path) ||
++        !map_base_to_overlay(base, ov, 1, 1) || is_reserved_w(ov)) { path_fail(ERROR_ACCESS_DENIED); goto done; }
++    if (!logical_parent_exists_w(base, ov)) { if (!GetLastError()) path_fail(ERROR_PATH_NOT_FOUND); goto done; }
++    if (keep && exists && !path_under(visible, g_overlay.path)) {
++        if (!copy_new(visible, ov)) goto done;
++    } else if (open_checked(&g_overlay, ov, 1, NULL)) {
++        /* Existing private content is retained. */
++    } else {
++        DWORD e = GetLastError();
++        if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) { path_fail(e); goto done; }
++        SetLastError(ERROR_SUCCESS);
++    }
++    if (!ensure_private_dirs(ov, 0) || !wide_to_utf8(ov, out, n)) goto done;
++    hle_path_changed(); ok = 1;
++done:
++    free(g); free(base); free(visible); free(ov); ReleaseSRWLockExclusive(&g_path_lock);
++    (void)base_exists; return ok ? exists : -1;
++}
++int hle_path_hidden(const char *host) {
++    AcquireSRWLockExclusive(&g_path_lock); WCHAR *w = alloc_wpath(); int hidden = 0;
++    if (w && host_to_wide_checked(host, w)) hidden = is_reserved_w(w) || marker_exists(w);
++    free(w); ReleaseSRWLockExclusive(&g_path_lock); return hidden;
++}
++int hle_path_delete(const char *guest, int directory) {
++    WCHAR *g = guest_to_wide(guest); if (!g) return 0;
++    AcquireSRWLockExclusive(&g_path_lock); int ok = delete_path_w(g, directory, 0); ReleaseSRWLockExclusive(&g_path_lock); free(g); return ok;
++}
++/* Locked internal counterpart to hle_host_path_for_write. Keeping this helper
++ * wide avoids both a UTF-8 round-trip and recursive acquisition of g_path_lock. */
++static HLE_NOINLINE int path_for_write_w(const WCHAR *guest, WCHAR *out, int keep) {
++    WCHAR *base = alloc_wpath(), *visible = alloc_wpath(), *ov = alloc_wpath(); DWORD attrs = 0;
++    int ok = 0;
++    if (!base || !visible || !ov) { path_fail(ERROR_NOT_ENOUGH_MEMORY); goto done; }
++    int base_exists = base_host_path_w(guest, base, 1, NULL);
++    int exists = host_path_w(guest, visible, 1, &attrs);
++    if (!g_overlay.path || !base[0] || !path_under(base, g_overlay_base.path) ||
++        !map_base_to_overlay(base, ov, 1, 1) || is_reserved_w(ov)) {
++        path_fail(ERROR_ACCESS_DENIED); goto done;
++    }
++    if (keep && exists && !path_under(visible, g_overlay.path)) {
++        if (!copy_new(visible, ov)) goto done;
++    } else if (!open_checked(&g_overlay, ov, 1, NULL)) {
++        DWORD e = GetLastError();
++        if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) { path_fail(e); goto done; }
++        SetLastError(ERROR_SUCCESS);
++    }
++    if (!logical_parent_exists_w(base, ov)) { if (!GetLastError()) path_fail(ERROR_PATH_NOT_FOUND); goto done; }
++    if (!ensure_private_dirs(ov, 0)) goto done;
++    wcscpy(out, ov);
++    (void)base_exists; (void)exists; (void)attrs; ok = 1;
++done:
++    free(base); free(visible); free(ov); return ok;
++}
++int hle_path_move(const char *from, const char *to) {
++    WCHAR *f = guest_to_wide(from), *t = guest_to_wide(to), *src = alloc_wpath(), *dst = alloc_wpath(), *base = alloc_wpath(); DWORD attrs;
++    if (!f || !t || !src || !dst || !base) { free(f); free(t); free(src); free(dst); free(base); return 0; }
++    AcquireSRWLockExclusive(&g_path_lock);
++    int exists = host_path_w(f, src, 0, &attrs);
++    int dest_exists = host_path_w(t, dst, 0, NULL);
++    if (dest_exists) { path_fail(ERROR_ALREADY_EXISTS); exists = 0; goto done; }
++    SetLastError(ERROR_SUCCESS);
++    if (!exists || !g_overlay.path || !base_host_path_w(f, base, 1, NULL) || !path_under(base, g_overlay_base.path)) { path_fail(ERROR_ACCESS_DENIED); exists = 0; goto done; }
++    int had_source_marker = marker_exists(base);
++    if (attrs & FILE_ATTRIBUTE_DIRECTORY) {
++        WCHAR *ovsrc = alloc_wpath();
++        if (!ovsrc || !map_base_to_overlay(base, ovsrc, 1, 1) || !path_empty_union(base, ovsrc)) { free(ovsrc); exists = 0; goto done; }
++        free(ovsrc);
++        if (!path_for_write_w(t, dst, 0)) { exists = 0; goto done; }
++        if (!CreateDirectoryW(dst, NULL)) { path_fail(GetLastError()); exists = 0; goto done; }
++        if (!delete_path_w(f, 1, 1)) { DWORD e = GetLastError(); RemoveDirectoryW(dst); path_fail(e); exists = 0; goto done; }
++        hle_path_changed(); goto done;
++    }
++    if (!valid_component(wcsrchr(dst, L'\\') ? wcsrchr(dst, L'\\') + 1 : dst,
++                         wcslen(wcsrchr(dst, L'\\') ? wcsrchr(dst, L'\\') + 1 : dst))) { path_fail(ERROR_INVALID_NAME); exists = 0; goto done; }
++    if (!path_for_write_w(t, dst, 0)) { exists = 0; goto done; }
++    if (path_under(src, g_overlay.path)) {
++        if (!MoveFileExW(src, dst, MOVEFILE_WRITE_THROUGH)) { path_fail(GetLastError()); exists = 0; goto done; }
++    } else if (!copy_new(src, dst)) { exists = 0; goto done; }
++    if (!had_source_marker && !delete_path_w(f, 0, 1)) { DWORD e = GetLastError(); DeleteFileW(dst); path_fail(e); exists = 0; goto done; }
++    hle_path_changed();
++done:
++    ReleaseSRWLockExclusive(&g_path_lock); free(f); free(t); free(src); free(dst); free(base); return exists;
++}
++int hle_path_set_readonly(const char *guest, int readonly) {
++    WCHAR *g = guest_to_wide(guest), *visible = alloc_wpath(); DWORD attrs;
++    if (!g || !visible) { free(g); free(visible); return 0; }
++    AcquireSRWLockExclusive(&g_path_lock);
++    int exists = host_path_w(g, visible, 0, &attrs), ok = 0;
++    if (!exists) goto done;
++    if (attrs & FILE_ATTRIBUTE_DIRECTORY) { ok = 1; goto done; }
++    WCHAR *dest = alloc_wpath();
++    if (!dest) { path_fail(ERROR_NOT_ENOUGH_MEMORY); goto done; }
++    if (!path_for_write_w(g, dest, 1)) { free(dest); goto done; }
++    DWORD next = attrs;
++    if (readonly) next |= FILE_ATTRIBUTE_READONLY; else next &= ~FILE_ATTRIBUTE_READONLY;
++    if (!SetFileAttributesW(dest, next)) path_fail(GetLastError());
++    else { hle_path_changed(); ok = 1; }
++    free(dest);
++done:
++    ReleaseSRWLockExclusive(&g_path_lock); free(g); free(visible); return ok;
++}
++int hle_path_list(const char *guest, char ***names, size_t *count) {
++    if (!names || !count) { path_fail(ERROR_INVALID_PARAMETER); return 0; }
++    *names = NULL; *count = 0; hle_names list = {0};
++    AcquireSRWLockExclusive(&g_path_lock); int ok = ensure_z_drive() && list_wide(guest, &list); ReleaseSRWLockExclusive(&g_path_lock);
++    if (ok) {
++        qsort(list.items, list.count, sizeof *list.items, cmp_wname);
++        char **out = (char **)calloc(list.count ? list.count : 1, sizeof *out);
++        if (!out) { path_fail(ERROR_NOT_ENOUGH_MEMORY); ok = 0; }
++        for (size_t i = 0; ok && i < list.count; ++i) {
++            int bytes = WideCharToMultiByte(1252, WC_NO_BEST_FIT_CHARS, list.items[i], -1, NULL, 0, NULL, NULL);
++            if (bytes <= 0) { path_fail(ERROR_NO_UNICODE_TRANSLATION); ok = 0; break; }
++            out[i] = (char *)malloc((size_t)bytes);
++            if (!out[i] || !wide_to_guest(list.items[i], out[i], (size_t)bytes)) { ok = 0; break; }
++        }
++        if (ok) { *names = out; *count = list.count; }
++        else { for (size_t i = 0; i < list.count; ++i) free(out[i]); free(out); }
++    }
++    names_free(&list); return ok;
++}
++void hle_path_list_free(char **names, size_t count) { for (size_t i = 0; i < count; ++i) free(names[i]); free(names); }
++void hle_guest_path(const char *host, char *out, size_t n) {
++    if (out && n) out[0] = 0;
++    if (!out || !n) { path_fail(ERROR_INSUFFICIENT_BUFFER); return; }
++    AcquireSRWLockExclusive(&g_path_lock); WCHAR *full = alloc_wpath(); WCHAR *w = utf8_to_wide(host); int found = 0;
++    if (w && full && make_extended(w, full)) {
++        int best = -1; size_t best_len = 0;
++        for (int i = 0; i < 26; ++i) if (g_drive[i].path && path_under(full, g_drive[i].path) && wcslen(g_drive[i].path) >= best_len) { best = i; best_len = wcslen(g_drive[i].path); }
++        if (best >= 0) {
++            WCHAR guest[HLE_WPATH]; const WCHAR *rest = full + best_len;
++            while (is_sep(*rest)) rest++;
++            swprintf(guest, HLE_WPATH, L"%c:\\%s", L'A' + best, rest);
++            found = wide_to_guest(guest, out, n);
++        }
++    }
++    if (!found && out && n) out[0] = 0;
++    free(w); free(full); ReleaseSRWLockExclusive(&g_path_lock);
++}

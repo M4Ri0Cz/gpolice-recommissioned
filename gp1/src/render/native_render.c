@@ -964,7 +964,12 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
         const gp_hud_glyph *g=gp_hud_find_glyph(vertices,im->hud_w,im->hud_h,im->hud_glyphs,im->hud_glyph_count);
         /* Audited atlas draws must select a known isolated cell. Unknown draws
          * cannot sample the repacked atlas as if it still had OEM UVs. */
-        if(im->hud_glyph_count&&!g)return fail("Unknown HUD font cell");
+        if(im->hud_glyph_count&&!g)return fail("Unknown HUD font cell: texture=%u source=%ux%u cells=%u uvpx=[%.6g,%.6g;%.6g,%.6g;%.6g,%.6g;%.6g,%.6g]",
+            texture,im->hud_w,im->hud_h,im->hud_glyph_count,
+            vertices[0].u*im->hud_w,vertices[0].v*im->hud_h,
+            vertices[1].u*im->hud_w,vertices[1].v*im->hud_h,
+            vertices[2].u*im->hud_w,vertices[2].v*im->hud_h,
+            vertices[3].u*im->hud_w,vertices[3].v*im->hud_h);
         if(g?gp_hud_glyph_quad(hud_vertices,vertices,im->hud_w,im->hud_h,im->width,im->height,g,0):
              gp_hud_texture_quad(hud_vertices,vertices,im->hud_w,im->hud_h,im->hud_pad,im->hud_atlas)){
             hud_material=*material;hud_material.blend=gp_hud_blend(material->blend);hud_material.cutout=0;
@@ -1258,6 +1263,11 @@ int gp_render_texture_release(uint32_t handle){
     gl_DeleteTextures(1,&object);free(r.textures[handle&65535].hud_glyphs);r.textures[handle&65535].hud_glyphs=NULL;r.textures[handle&65535].hud_glyph_count=0;r.textures[handle&65535].object=0;return check_gl("texture release");
 }
 static int read_rgb_now(uint8_t *pixels,size_t bytes){
+    if(getenv("GP_BENCH_COMPLETION_LOG")&&gl_Finish){
+        gl_Finish();
+        static int logged;
+        if(!logged){fprintf(stderr,"[bench-surface] drawable=%dx%d swap_interval=%d\n",r.info.drawable_width,r.info.drawable_height,SDL_GL_GetSwapInterval());logged=1;}
+    }
     if(!owner())return 0;
     if(!flush_draws())return 0;
     size_t row=(size_t)r.info.drawable_width*3,total=row*(size_t)r.info.drawable_height;

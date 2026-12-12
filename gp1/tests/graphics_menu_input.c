@@ -73,7 +73,7 @@ int main(void){
  init_page();assert(mouse(466,208,0)==1);click(466,208);assert(s.first==LAST_FIRST);mouse(466,208,0);assert(s.first==LAST_FIRST);
  init_page();assert(mouse(411,228,0)==1&&highlighted(OK_ROW));assert(mouse(77,228,0)==1&&highlighted(CANCEL_ROW));
  assert(mouse(77,228,1)==2&&!s.active);assert(!applied);
- init_page();char path[]="/tmp/gp-graphics-menu-input-XXXXXX",error[512];int fd=mkstemp(path);assert(fd>=0);close(fd);unlink(path);
+ init_page();char path[4096];const char *private_temp=getenv("TMPDIR");int temporary_n=snprintf(path,sizeof path,"%s/gp-graphics-menu-input-XXXXXX",private_temp?private_temp:".");assert(temporary_n>0&&(size_t)temporary_n<sizeof path);char error[512];int fd=mkstemp(path);assert(fd>=0);close(fd);unlink(path);
  assert(gp_graphics_first_run(path,&s.opened,error,sizeof error));s.accepted=s.candidate=s.opened;snprintf(s.path,sizeof s.path,"%s",path);
  click(442,y_of(GP_GRAPHICS_BLUR));
  click(442,y_of(GP_GRAPHICS_VSYNC));assert(gp_config_int(&s.candidate,"Graphics","VSync"));
@@ -86,3 +86,14 @@ int main(void){
  init_page();s.confirmation=1;s.deadline=SDL_GetTicks()+15000;focused=0;gp_graphics_menu_tick();assert(s.request==3);
  gp_test_arena_end(0x600000);puts("graphics menu: hover, arrow-only changes, bounds, scroll, one-click save/cancel, release gate and display confirmation passed");return 0;
 }
+
+#ifdef _WIN32
+/* COFF retains these public draw paths; this CPU input test must never render. */
+int gp_render_draw(gp_render_class c,uint32_t tex,const gp_render_vertex *v,size_t n,const uint32_t *ix,size_t ni){abort();}
+uint32_t gp_render_texture_rgba(int w,int h,const uint8_t *p,size_t n,int sample){abort();}
+int gp_render_texture_release(uint32_t t){abort();}
+int gp_native_engine_sprite_draw(uint32_t handle,const gp_engine_sprite *sprite){abort();}
+uint32_t gp_frontend_settings_backdrop(void){abort();}
+int gp_gameplay_enabled(void){return 0;}
+int gp_gameplay_failed(void){return 0;}
+#endif

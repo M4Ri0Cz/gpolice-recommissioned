@@ -1,5 +1,7 @@
 # Install G-Police: Recommissioned on Linux
 
+**Windows fork:** see [Windows installation/running status](../INSTALL.md). The installers and platform instructions below are for Linux.
+
 These steps cover **Ubuntu and Linux Mint on x86-64 Intel or AMD PCs**. The port previously ran on Ubuntu 26.04.1 LTS. The current beta has been tested on Linux Mint 22.2, and a fresh Ubuntu playtest of this revision is welcome.
 
 You need Python 3.11 or later, a graphics driver with OpenGL 3.3 core support, access to system packages if dependencies are missing, and your own **G-Police PC OEM v1.19.2** disc or supported disc image. Allow several GB of free disk space and time for a one-time compilation. The PlayStation discs, *Weapons of Justice*, and other PC executable revisions are outside its supported inputs.

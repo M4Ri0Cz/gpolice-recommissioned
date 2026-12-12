@@ -1,0 +1,50 @@
+name: Installation & Compatibility Issue
+description: Report Windows source preparation, build, startup or driver compatibility failures.
+title: "[Windows compatibility] "
+body:
+  - type: markdown
+    attributes:
+      value: "There is no public Windows installer at this checkpoint. Do not upload original media, generated game code or saves. Redact personal paths."
+  - type: input
+    id: build
+    attributes:
+      label: Source commit / build version
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: Windows version, CPU, GPU, RAM and driver
+    validations:
+      required: true
+  - type: textarea
+    id: tools
+    attributes:
+      label: Tool versions and preparation method
+      description: Python, CMake, Clang target/version, vcpkg baseline, importer/isoinfo environment; supported media edition only, no uploads.
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Graphics settings / mission if startup reached the game
+      description: State not applicable for build-only failures. Include resolution, AA, VSync and renderer when relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Exact commands / reproduction steps
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected result and actual error
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized output / screenshot / short video
+      description: Include the first meaningful error, not only the final nonzero status. Remove usernames and personal absolute paths.

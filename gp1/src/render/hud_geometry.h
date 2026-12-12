@@ -52,18 +52,37 @@ static int gp_hud_glyph_valid(const gp_hud_glyph *g,unsigned sw,unsigned sh,unsi
     for(unsigned k=0;k<4;k++)if(!isfinite(g->ink[k])||g->ink[k]<0||g->ink[k]>(k&1?g->sh:g->sw))return 0;
     return g->ink[0]<=g->ink[2]&&g->ink[1]<=g->ink[3];
 }
-/* Match in source texels, with the same rounding allowance as a full cell. */
 #define GP_HUD_TEXEL_EPSILON .01f
-static const gp_hud_glyph *gp_hud_find_glyph(const gp_render_vertex v[4],unsigned w,unsigned h,const gp_hud_glyph *g,unsigned n){
-    float x0=v[0].u*w,x1=x0,y0=v[0].v*h,y1=y0;
-    for(unsigned i=1;i<4;i++){x0=fminf(x0,v[i].u*w);x1=fmaxf(x1,v[i].u*w);y0=fminf(y0,v[i].v*h);y1=fmaxf(y1,v[i].v*h);}
-    if(x0>=x1 || y0>=y1)return NULL;
-    for(unsigned i=0;i<n;i++){
-        if(x0>g[i].sx-GP_HUD_TEXEL_EPSILON && y0>g[i].sy-GP_HUD_TEXEL_EPSILON &&
-           x1<g[i].sx+g[i].sw+GP_HUD_TEXEL_EPSILON && y1<g[i].sy+g[i].sh+GP_HUD_TEXEL_EPSILON)
-            return &g[i];
+static int gp_hud_uv_bounds(const gp_render_vertex v[4],unsigned w,unsigned h,float b[4]){
+    if(!w||!h)return 0;
+    for(unsigned i=0;i<4;i++){
+        float x=v[i].u*w,y=v[i].v*h;if(!isfinite(x)||!isfinite(y))return 0;
+        if(!i){b[0]=b[2]=x;b[1]=b[3]=y;}
+        else{b[0]=fminf(b[0],x);b[2]=fmaxf(b[2],x);b[1]=fminf(b[1],y);b[3]=fmaxf(b[3],y);}
     }
-    return NULL;
+    return b[2]>b[0]&&b[3]>b[1];
+}
+static const gp_hud_glyph *gp_hud_find_glyph(const gp_render_vertex v[4],unsigned w,unsigned h,const gp_hud_glyph *g,unsigned n){
+    float b[4];if(!gp_hud_uv_bounds(v,w,h,b))return NULL;
+    float x0=b[0],y0=b[1],x1=b[2],y1=b[3];
+    for(unsigned i=0;i<n;i++)if(fabsf(x0-g[i].sx)<.01f&&fabsf(y0-g[i].sy)<.01f&&
+        fabsf(x1-g[i].sx-g[i].sw)<.01f&&fabsf(y1-g[i].sy-g[i].sh)<.01f)return &g[i];
+    /* OEM scan text also submits a crop of one cell. Accept only four UV
+     * rectangle corners wholly inside one unique audited source cell. */
+    unsigned corners=0;
+    for(unsigned i=0;i<4;i++){
+        float x=v[i].u*w,y=v[i].v*h;
+        int right=fabsf(x-x1)<.01f,bottom=fabsf(y-y1)<.01f;
+        if((!right&&fabsf(x-x0)>=.01f)||(!bottom&&fabsf(y-y0)>=.01f))return NULL;
+        corners|=1u<<(right+2*bottom);
+    }
+    if(corners!=15)return NULL;
+    const gp_hud_glyph *match=NULL;
+    for(unsigned i=0;i<n;i++)if(x0>=g[i].sx-.01f&&y0>=g[i].sy-.01f&&
+        x1<=g[i].sx+g[i].sw+.01f&&y1<=g[i].sy+g[i].sh+.01f){
+        if(match)return NULL;match=&g[i];
+    }
+    return match;
 }
 /* Positions are source texels within one isolated tile. Keep internal crop
  * edges fixed. Only an actual cell boundary can acquire the authored halo. */
@@ -77,6 +96,10 @@ static float gp_hud_glyph_edge(float position,unsigned extent,float ink_min,floa
  * measurement, including reflected/transposed quads. Original advances stay put. */
 static int gp_hud_glyph_quad(gp_render_vertex out[4],const gp_render_vertex in[4],unsigned sw,unsigned sh,
                              unsigned tw,unsigned th,const gp_hud_glyph *g,int ink){
+    float bounds[4];
+    if(!g||!g->sw||!g->sh||!tw||!th||!gp_hud_uv_bounds(in,sw,sh,bounds))return 0;
+    float x0=bounds[0]-g->sx,y0=bounds[1]-g->sy,x1=bounds[2]-g->sx,y1=bounds[3]-g->sy;
+    if(x0<-.01f||y0<-.01f||x1>g->sw+.01f||y1>g->sh+.01f)return 0;
     gp_render_vertex local[4];memcpy(local,in,sizeof local);
     for(unsigned i=0;i<4;i++){
         local[i].u=in[i].u*sw-g->sx;local[i].v=in[i].v*sh-g->sy;

@@ -5,9 +5,13 @@
 #include "world_options.h"
 #include "projection.h"
 #include "render/native_render.h"
+#ifdef _WIN32
+#include "windows_startup.h"
+#else
+#include <unistd.h>
+#endif
 #include <stdio.h>
 #include <time.h>
-#include <unistd.h>
 static int enabled,started,unavailable;
 static struct timespec last;
 void gp_diagnostics_configure(int memory_log) {enabled=!!memory_log;started=unavailable=0;}
@@ -38,6 +42,15 @@ void gp_diagnostics_poll(void) {
             (unsigned long long)renderer.draw_calls,(unsigned long long)renderer.triangles,
             (unsigned long long)renderer.frontend_reused_frames,
             (unsigned long long)renderer.frontend_skipped_presentations);
+#ifdef _WIN32
+    SIZE_T working_set,private_commit;DWORD page_size;
+    if(gp_windows_process_memory(GetCurrentProcess(),&working_set,&private_commit,&page_size)) {
+        fprintf(stderr,"[memory] Windows process memory counters unavailable\n");unavailable=1;return;
+    }
+    fprintf(stderr,"[memory] monotonic=%lld.%03ld working_set_bytes=%llu private_commit_bytes=%llu page_bytes=%lu\n",
+        (long long)now.tv_sec,now.tv_nsec/1000000,(unsigned long long)working_set,
+        (unsigned long long)private_commit,(unsigned long)page_size);
+#else
     unsigned long long virtual_pages,resident_pages;
     long page_size=sysconf(_SC_PAGESIZE);FILE *f=fopen("/proc/self/statm","r");
     int ok=f&&fscanf(f,"%llu %llu",&virtual_pages,&resident_pages)==2&&page_size>0;
@@ -45,4 +58,5 @@ void gp_diagnostics_poll(void) {
     if(!ok) {fprintf(stderr,"[memory] Linux process memory counters unavailable\n");unavailable=1;return;}
     fprintf(stderr,"[memory] monotonic=%lld.%03ld resident_bytes=%llu virtual_bytes=%llu\n",
         (long long)now.tv_sec,now.tv_nsec/1000000,resident_pages*(unsigned long long)page_size,virtual_pages*(unsigned long long)page_size);
+#endif
 }

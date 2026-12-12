@@ -1,5 +1,9 @@
 # G-Police: Recommissioned documentation index
 
+## Windows fork
+
+[Current Windows development](WINDOWS.md), [Windows build](../../BUILDING.md) and [installation/running status](../../INSTALL.md). Existing Linux feature guides below remain available; their installer and GP2/GPed support claims do not apply to Windows.
+
 **13 December 2026.** [Implemented features on by default](DEVELOPMENT.md#defaults-on-20261213): every optimisation already was; [Remastered flight blur (reference)](HISTORICAL-REFERENCES.md#ref-352266561480) now is too, and the [GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) stays on.
 
 **12 December 2026, late.** [Resident runs](GPU-RESIDENT-GEOMETRY.md#resident-runs), [shadow receivers on a worker thread](GPU-RESIDENT-GEOMETRY.md#receiver-thread), the [GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) that removes the 4K test flights' freezes, and the [stage A3 preparation](GPU-RESIDENT-GEOMETRY.md#stage-a3-preparation).

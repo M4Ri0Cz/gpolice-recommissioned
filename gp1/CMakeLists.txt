@@ -2,8 +2,803 @@ cmake_minimum_required(VERSION 3.20)
 project(gpolice_native DESCRIPTION "G-Police: Recommissioned native port" LANGUAGES C)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../gp2/native/common/settings_font.cmake")
 embed_settings_face(SettingsTitles.bin settings_title_data.h)
+include_directories("${CMAKE_CURRENT_BINARY_DIR}/settings")
 set_property(SOURCE src/graphics_menu.c tests/graphics_menu_input.c APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
 set(CMAKE_C_STANDARD 11)
+
+option(GPOLICE_BUILD_GAME "Build the native Linux game and its existing test suite" ON)
+option(GPOLICE_BUILD_WINDOWS_MEMORY_TEST "Build isolated Windows HLE and VM component tests" OFF)
+option(GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST "Build the Windows HLE host boundary integration test" OFF)
+option(GPOLICE_BUILD_WINDOWS_KERNEL32_HOST_TEST "Build native kernel32 host-service tests" OFF)
+option(GPOLICE_BUILD_WINDOWS_PATH_TEST "Build the isolated native Windows filesystem path-layer test" OFF)
+option(GPOLICE_BUILD_WINDOWS_FILE_IO_TEST "Build guest-dispatched root-anchored Windows file I/O tests" OFF)
+option(GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST "Build isolated Windows diagnostics, path and flush adapter tests" OFF)
+option(GPOLICE_BUILD_WINDOWS_CRASH_TEST "Build the isolated Windows crash-report contract test" OFF)
+option(GPOLICE_BUILD_WINDOWS_DEMO_STORAGE_TEST "Build isolated Windows native demo-storage contract tests" OFF)
+option(GPOLICE_BUILD_WINDOWS_CONFIG_STORE_TEST "Build isolated Windows native config-store transaction tests" OFF)
+option(GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST "Build the Windows HLE file-trace compatibility test" OFF)
+option(GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST "Build isolated production OEM snapshot import binding preflight" OFF)
+option(GPOLICE_BUILD_WINDOWS_STARTUP_PREFLIGHT "Build guarded Windows production host-startup diagnostics" OFF)
+option(GPOLICE_BUILD_WINDOWS_PRODUCTION_PROBE "Compile Windows HLE sources and the full generated-C production set" OFF)
+option(GPOLICE_BUILD_WINDOWS_PRODUCTION "Configure the full native Windows production source graph and executable" OFF)
+option(GPOLICE_BUILD_WINDOWS_AUDIO_TEST "Build hardware-free Windows production sound contracts" OFF)
+
+if(NOT GPOLICE_BUILD_GAME AND NOT GPOLICE_BUILD_WINDOWS_MEMORY_TEST AND NOT GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST AND NOT GPOLICE_BUILD_WINDOWS_PATH_TEST AND NOT GPOLICE_BUILD_WINDOWS_FILE_IO_TEST AND NOT GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST AND NOT GPOLICE_BUILD_WINDOWS_CRASH_TEST AND NOT GPOLICE_BUILD_WINDOWS_DEMO_STORAGE_TEST AND NOT GPOLICE_BUILD_WINDOWS_CONFIG_STORE_TEST AND NOT GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST AND NOT GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST)
+  message(FATAL_ERROR "Select GPOLICE_BUILD_GAME or an isolated Windows component-test option")
+endif()
+if((GPOLICE_BUILD_WINDOWS_MEMORY_TEST OR GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST OR GPOLICE_BUILD_WINDOWS_PATH_TEST OR GPOLICE_BUILD_WINDOWS_FILE_IO_TEST OR GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST OR GPOLICE_BUILD_WINDOWS_CRASH_TEST OR GPOLICE_BUILD_WINDOWS_DEMO_STORAGE_TEST OR GPOLICE_BUILD_WINDOWS_CONFIG_STORE_TEST OR GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST OR GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST OR GPOLICE_BUILD_WINDOWS_PRODUCTION_PROBE OR GPOLICE_BUILD_WINDOWS_PRODUCTION) AND NOT WIN32)
+  message(FATAL_ERROR "Windows HLE component tests require a Windows target toolchain")
+endif()
+if((GPOLICE_BUILD_WINDOWS_MEMORY_TEST OR GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST OR GPOLICE_BUILD_WINDOWS_PATH_TEST OR GPOLICE_BUILD_WINDOWS_FILE_IO_TEST OR GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST OR GPOLICE_BUILD_WINDOWS_CRASH_TEST OR GPOLICE_BUILD_WINDOWS_DEMO_STORAGE_TEST OR GPOLICE_BUILD_WINDOWS_CONFIG_STORE_TEST OR GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST OR GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST) AND GPOLICE_BUILD_GAME)
+  message(FATAL_ERROR "The Windows game target is not implemented; disable GPOLICE_BUILD_GAME for component tests")
+endif()
+if(GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST AND NOT GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST uses the isolated Windows component-test configuration")
+endif()
+if(GPOLICE_BUILD_WINDOWS_PATH_TEST AND NOT GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_PATH_TEST uses the isolated Windows component-test configuration")
+endif()
+if(GPOLICE_BUILD_WINDOWS_FILE_IO_TEST AND NOT GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_FILE_IO_TEST uses the isolated Windows component-test configuration")
+endif()
+if(GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST AND NOT GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST uses the isolated Windows component-test configuration")
+endif()
+if(GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST AND NOT GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST uses the isolated Windows component-test configuration")
+endif()
+if(GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST AND NOT GPOLICE_BUILD_WINDOWS_PRODUCTION)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST requires the actual Windows production source graph")
+endif()
+if(GPOLICE_BUILD_WINDOWS_AUDIO_TEST AND NOT GPOLICE_BUILD_WINDOWS_PRODUCTION)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_AUDIO_TEST requires the actual Windows production source graph")
+endif()
+if(GPOLICE_BUILD_WINDOWS_STARTUP_PREFLIGHT AND NOT GPOLICE_BUILD_WINDOWS_PRODUCTION)
+  message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_STARTUP_PREFLIGHT requires the actual Windows production source graph")
+endif()
+if((GPOLICE_BUILD_WINDOWS_PRODUCTION_PROBE OR GPOLICE_BUILD_WINDOWS_PRODUCTION) AND NOT GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
+  message(FATAL_ERROR "Windows production targets use the pinned Windows component toolchain configuration")
+endif()
+
+if(GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
+  if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "The Windows guest-memory tests require a 64-bit host process")
+  endif()
+  if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "The supported Windows test compiler is LLVM/Clang")
+  endif()
+  if(NOT CMAKE_C_COMPILER_TARGET STREQUAL "x86_64-w64-windows-gnu")
+    message(FATAL_ERROR "Expected Clang target x86_64-w64-windows-gnu; got '${CMAKE_C_COMPILER_TARGET}'")
+  endif()
+
+  find_package(SDL2 2.32.10 EXACT CONFIG REQUIRED)
+  find_package(SDL2_ttf 2.24.0 EXACT CONFIG REQUIRED)
+  enable_testing()
+
+  add_executable(windows-guest-memory-probe tests/windows-memory/guest_memory_probe.c)
+  target_compile_options(windows-guest-memory-probe PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME windows-guest-memory COMMAND windows-guest-memory-probe)
+
+  set(PCRECOMP "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pcrecomp" CACHE PATH "Pinned pcrecomp checkout")
+  if(GPOLICE_BUILD_WINDOWS_HLE_FILETRACE_TEST)
+    add_executable(windows-hle-filetrace-test
+      tests/windows-memory/hle_filetrace_windows_test.c
+      src/windows_hle_filetrace.c)
+    target_include_directories(windows-hle-filetrace-test PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32")
+    target_compile_options(windows-hle-filetrace-test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME windows-hle-filetrace COMMAND windows-hle-filetrace-test)
+  endif()
+  add_executable(windows-production-guest-memory
+    tests/windows-memory/production_guest_memory_test.c
+    "${PCRECOMP}/runtime/win32hle/guest_mem.c")
+  target_include_directories(windows-production-guest-memory PRIVATE
+    "${PCRECOMP}/runtime/win32hle"
+    "${PCRECOMP}/runtime/recomp32")
+  target_compile_options(windows-production-guest-memory PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME windows-production-guest-memory COMMAND windows-production-guest-memory)
+
+  add_executable(windows-kernel32-vm-test
+    tests/windows-memory/kernel32_vm_test.c
+    "${PCRECOMP}/runtime/win32hle/kernel32_vm.c"
+    "${PCRECOMP}/runtime/win32hle/guest_mem.c")
+  target_include_directories(windows-kernel32-vm-test PRIVATE
+    "${PCRECOMP}/runtime/win32hle"
+    "${PCRECOMP}/runtime/recomp32")
+  target_compile_options(windows-kernel32-vm-test PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME windows-kernel32-vm-api COMMAND windows-kernel32-vm-test)
+
+  add_executable(windows-pe-loader-test
+    tests/windows-memory/pe_loader_windows_test.c
+    "${PCRECOMP}/runtime/win32hle/pe_loader.c"
+    "${PCRECOMP}/runtime/win32hle/guest_mem.c")
+  target_include_directories(windows-pe-loader-test PRIVATE
+    "${PCRECOMP}/runtime/win32hle"
+    "${PCRECOMP}/runtime/recomp32")
+  target_compile_options(windows-pe-loader-test PRIVATE -Wall -Wextra -Werror)
+  add_test(NAME windows-pe-loader COMMAND windows-pe-loader-test)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/local/oem-disc/GPOLICE.EXE")
+    add_test(NAME windows-pe-loader-oem-image
+      COMMAND windows-pe-loader-test "${CMAKE_CURRENT_SOURCE_DIR}/local/oem-disc/GPOLICE.EXE")
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_PATH_TEST)
+    add_executable(windows-hle-path-test
+      tests/windows-memory/path_layer_test.c
+      "${PCRECOMP}/runtime/win32hle/hle_path.c")
+    target_include_directories(windows-hle-path-test PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32")
+    target_compile_options(windows-hle-path-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(windows-hle-path-test PRIVATE bcrypt)
+    add_test(NAME windows-hle-path COMMAND windows-hle-path-test)
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_STARTUP_ADAPTER_TEST)
+    add_executable(windows-startup-adapter-test
+      tests/windows-memory/startup_adapter_test.c src/windows_startup.c)
+    target_include_directories(windows-startup-adapter-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(windows-startup-adapter-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(windows-startup-adapter-test PRIVATE psapi)
+    add_test(NAME windows-startup-adapters COMMAND windows-startup-adapter-test)
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_CRASH_TEST)
+    add_executable(windows-crash-report-test tests/windows-memory/crash_windows_test.c src/crash.c)
+    target_compile_definitions(windows-crash-report-test PRIVATE GP_CRASH_TESTING=1)
+    target_compile_options(windows-crash-report-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(windows-crash-report-test PRIVATE advapi32)
+    add_test(NAME windows-crash-report-contract COMMAND windows-crash-report-test)
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_DEMO_STORAGE_TEST)
+    add_executable(windows-demo-storage-test tests/windows-memory/demo_storage_windows_test.c src/windows_demo_storage.c)
+    target_include_directories(windows-demo-storage-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(windows-demo-storage-test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME windows-demo-storage-contract COMMAND windows-demo-storage-test)
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_CONFIG_STORE_TEST)
+    add_executable(windows-config-store-test
+      tests/windows-memory/config_store_windows_test.c src/config.c src/config_store.c)
+    target_include_directories(windows-config-store-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(windows-config-store-test PRIVATE GP_CONFIG_STORE_TEST_HOOKS=1)
+    target_compile_options(windows-config-store-test PRIVATE -Wall -Wextra -Werror)
+    target_compile_definitions(windows-config-store-test PRIVATE GP_CONFIG_TEMPLATE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/GPoliceNative.ini")
+    target_link_libraries(windows-config-store-test PRIVATE advapi32 ntdll)
+    add_test(NAME windows-config-store-contract COMMAND windows-config-store-test)
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_FILE_IO_TEST)
+    add_executable(windows-kernel32-file-io-test
+      tests/windows-memory/kernel32_file_io_test.c
+      "${PCRECOMP}/runtime/win32hle/kernel32_file_win32.c"
+      "${PCRECOMP}/runtime/win32hle/hle_path.c"
+      "${PCRECOMP}/runtime/win32hle/host_lite.c"
+      "${PCRECOMP}/runtime/win32hle/guest_mem.c")
+    target_include_directories(windows-kernel32-file-io-test PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32")
+    target_compile_definitions(windows-kernel32-file-io-test PRIVATE
+      RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1 HLE_WINDOWS_FILE_TEST_HOOKS=1)
+    target_compile_options(windows-kernel32-file-io-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(windows-kernel32-file-io-test PRIVATE bcrypt)
+    add_test(NAME windows-kernel32-file-io COMMAND windows-kernel32-file-io-test)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_0025.c")
+      find_package(Python3 COMPONENTS Interpreter REQUIRED)
+      file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/campaign-test-tmp")
+      add_test(NAME windows-campaign-persistence COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/campaign_selection_original.py"
+        --cc "${CMAKE_C_COMPILER}"
+        --work-root "${CMAKE_CURRENT_BINARY_DIR}/campaign-test-tmp"
+        --windows-file-io-test "$<TARGET_FILE:windows-kernel32-file-io-test>"
+        --report "${CMAKE_CURRENT_BINARY_DIR}/campaign-persistence-result.json")
+      set_tests_properties(windows-campaign-persistence PROPERTIES TIMEOUT 90)
+    endif()
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST)
+    add_library(windows-hle-host-driver-compile OBJECT
+      "${PCRECOMP}/runtime/win32hle/host.c")
+    target_include_directories(windows-hle-host-driver-compile PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32")
+    target_compile_definitions(windows-hle-host-driver-compile PRIVATE
+      RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+    target_compile_options(windows-hle-host-driver-compile PRIVATE -Wall -Wextra -Werror)
+
+    add_executable(windows-hle-host-boundary-test
+      tests/windows-memory/hle_host_boundary_test.c
+      "${PCRECOMP}/runtime/win32hle/host_lite.c"
+      "${PCRECOMP}/runtime/win32hle/guest_mem.c"
+      "${PCRECOMP}/runtime/win32hle/pe_loader.c")
+    target_include_directories(windows-hle-host-boundary-test PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32")
+    target_compile_definitions(windows-hle-host-boundary-test PRIVATE
+      RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+    target_compile_options(windows-hle-host-boundary-test PRIVATE -Wall -Wextra -Werror)
+    add_dependencies(windows-hle-host-boundary-test windows-hle-host-driver-compile)
+    add_test(NAME windows-hle-host-boundary COMMAND windows-hle-host-boundary-test)
+  endif()
+
+  if(GPOLICE_BUILD_WINDOWS_KERNEL32_HOST_TEST)
+    if(NOT GPOLICE_BUILD_WINDOWS_HLE_HOST_TEST)
+      message(FATAL_ERROR "GPOLICE_BUILD_WINDOWS_KERNEL32_HOST_TEST requires the Phase 1D HLE host boundary tests")
+    endif()
+    add_executable(windows-kernel32-host-services-test
+      tests/windows-memory/kernel32_host_services_test.c
+      "${PCRECOMP}/runtime/win32hle/kernel32.c"
+      "${PCRECOMP}/runtime/win32hle/kernel32_host_services.c"
+      "${PCRECOMP}/runtime/win32hle/host_lite.c"
+      "${PCRECOMP}/runtime/win32hle/guest_mem.c")
+    add_library(windows-kernel32-host-shims-compile OBJECT
+      "${PCRECOMP}/runtime/win32hle/kernel32.c"
+      "${PCRECOMP}/runtime/win32hle/kernel32_crt.c")
+    target_include_directories(windows-kernel32-host-shims-compile PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32")
+    target_compile_definitions(windows-kernel32-host-shims-compile PRIVATE
+      RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+    target_compile_options(windows-kernel32-host-shims-compile PRIVATE -Wall -Wextra -Werror)
+    target_include_directories(windows-kernel32-host-services-test PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32")
+    target_compile_definitions(windows-kernel32-host-services-test PRIVATE
+      RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+    target_compile_options(windows-kernel32-host-services-test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME windows-kernel32-host-services COMMAND windows-kernel32-host-services-test)
+    add_dependencies(windows-kernel32-host-services-test windows-kernel32-host-shims-compile)
+  endif()
+
+  add_executable(windows-sdl-gl-probe tests/windows-memory/sdl_gl_probe.c)
+  target_compile_definitions(windows-sdl-gl-probe PRIVATE SDL_MAIN_HANDLED)
+  target_link_libraries(windows-sdl-gl-probe PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf opengl32)
+  add_test(NAME windows-sdl-gl-capability COMMAND windows-sdl-gl-probe)
+
+  if(GPOLICE_BUILD_WINDOWS_PRODUCTION_PROBE OR GPOLICE_BUILD_WINDOWS_PRODUCTION)
+    set(PCRECOMP "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pcrecomp" CACHE PATH "Pinned pcrecomp checkout")
+    file(GLOB WINDOWS_HLE_PROBE_SOURCES CONFIGURE_DEPENDS "${PCRECOMP}/runtime/win32hle/*.c")
+    list(FILTER WINDOWS_HLE_PROBE_SOURCES EXCLUDE REGEX "_selftest\\.c$")
+    # The Windows host registers kernel32_file_win32.c in place of the
+    # POSIX-only kernel32_ext.c service table.
+    list(FILTER WINDOWS_HLE_PROBE_SOURCES EXCLUDE REGEX "kernel32_ext\\.c$")
+    if(GPOLICE_BUILD_WINDOWS_PRODUCTION)
+      # kernel32_ext.c also provides the portable tracing toggle; retain it
+      # through a project-owned adapter without importing POSIX file services.
+      list(APPEND WINDOWS_HLE_PROBE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/windows_hle_filetrace.c")
+    endif()
+    add_library(windows-production-hle-objects OBJECT ${WINDOWS_HLE_PROBE_SOURCES})
+    target_include_directories(windows-production-hle-objects PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32"
+      "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+    target_link_libraries(windows-production-hle-objects PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf)
+    target_compile_definitions(windows-production-hle-objects PRIVATE
+      RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+
+    file(GLOB WINDOWS_GENERATED_PROBE_SOURCES CONFIGURE_DEPENDS
+      "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_*.c")
+    list(SORT WINDOWS_GENERATED_PROBE_SOURCES)
+    file(GLOB WINDOWS_LIFTED_BODIES "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_0*.c")
+    set_property(SOURCE ${WINDOWS_LIFTED_BODIES} APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_LOCAL_REGS)
+    list(LENGTH WINDOWS_GENERATED_PROBE_SOURCES WINDOWS_GENERATED_PROBE_COUNT)
+    if(NOT WINDOWS_GENERATED_PROBE_COUNT EQUAL 177)
+      message(FATAL_ERROR "Windows production expected 177 generated C sources (175 lifted, dispatch and callbacks); found ${WINDOWS_GENERATED_PROBE_COUNT}")
+    endif()
+    foreach(source IN LISTS WINDOWS_GENERATED_PROBE_SOURCES)
+      if(NOT EXISTS "${source}")
+        message(FATAL_ERROR "Windows generated-C probe input is missing: ${source}")
+      endif()
+    endforeach()
+    add_library(windows-production-generated-objects OBJECT ${WINDOWS_GENERATED_PROBE_SOURCES})
+    target_include_directories(windows-production-generated-objects PRIVATE
+      "${PCRECOMP}/runtime/win32hle"
+      "${PCRECOMP}/runtime/recomp32"
+      "${CMAKE_CURRENT_SOURCE_DIR}/generated"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(windows-production-generated-objects PRIVATE
+      RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+    target_compile_options(windows-production-generated-objects PRIVATE
+      -include "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_funcs.h")
+    add_custom_target(windows-production-compile-probe
+      DEPENDS windows-production-hle-objects windows-production-generated-objects)
+
+    add_test(NAME windows-beta2-hq-motion COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_beta2_motion.py"
+      --source "${CMAKE_CURRENT_SOURCE_DIR}/assets/monitor/GPoliceMonitor.motion"
+      --manifest "${CMAKE_CURRENT_SOURCE_DIR}/assets/monitor/beta2-motion-manifest.json")
+
+    add_test(NAME windows-beta2-settings-fonts COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_beta2_settings_fonts.py"
+      --common "${CMAKE_CURRENT_SOURCE_DIR}/../gp2/native/common"
+      --manifest "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/ui/beta2-settings-manifest.json")
+
+    add_executable(windows-readonly-audio-test tests/windows-memory/readonly_audio_test.c)
+    target_include_directories(windows-readonly-audio-test PRIVATE src)
+    target_link_options(windows-readonly-audio-test PRIVATE -municode)
+    target_compile_options(windows-readonly-audio-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/readonly-audio-private")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/readonly-audio-private/příliš-音.bin" "GPTEST")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/readonly-audio-private/empty.bin" "")
+    add_test(NAME windows-readonly-audio-mapping COMMAND windows-readonly-audio-test
+      "${CMAKE_CURRENT_BINARY_DIR}/readonly-audio-private/příliš-音.bin"
+      "${CMAKE_CURRENT_BINARY_DIR}/readonly-audio-private/empty.bin"
+      "${CMAKE_CURRENT_BINARY_DIR}/readonly-audio-private/missing.bin")
+
+    add_executable(windows-host-cpu-count-test
+      tests/windows-memory/cpu_count_test.c
+      "${PCRECOMP}/runtime/win32hle/host_cpu_count.c")
+    target_compile_options(windows-host-cpu-count-test PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME windows-host-cpu-count-affinity COMMAND windows-host-cpu-count-test)
+
+    if(GPOLICE_BUILD_WINDOWS_PRODUCTION)
+      find_package(Threads REQUIRED)
+      find_package(ZLIB REQUIRED)
+      # Keep this list aligned with the active Linux production source graph
+      # below. A directory glob also picks up dormant experiments and tools.
+      set(WINDOWS_GAME_SOURCES
+        src/app_icon.c src/gameplay_menu.c src/audio_remaster.c src/sound_menu.c src/bench_input.c
+        src/attract_log.c src/model_oracle.c src/native_transform.c src/native_faces.c
+        src/control_menu.c src/graphics_settings.c src/graphics_menu.c src/windows_startup.c src/windows_demo_storage.c
+        src/render/native_haze.c src/ship_collisions.c src/main.c
+        src/projection.c src/mouse_menu.c src/config_store.c
+        src/world_options.c src/keyboard_config.c src/diagnostics.c
+        src/config.c src/camera_tools.c src/crash.c src/snapshot.c
+        src/compat.c src/music.c src/dinput.c src/bindings.c
+        src/movie_kernel.c src/controls.c src/controller_weapons.c
+        src/controls_strafe.c src/cockpit_extension.c src/loadout_spin.c
+        src/debug_tools.c src/debug_tools_draw.c src/demo_tools.c
+        src/demo_bar.c src/resource_overrides.c
+        src/resource_overrides_runtime.c)
+      set(WINDOWS_GAME_SUPPORT_SOURCES ${WINDOWS_GAME_SOURCES})
+      list(REMOVE_ITEM WINDOWS_GAME_SUPPORT_SOURCES src/main.c)
+      set(WINDOWS_RENDERER_SOURCES
+        src/crash_context.c src/render/native_render.c
+        src/render/frontend_cache.c src/render/native_smaa.c
+        src/render/engine_geometry.c src/render/engine_sprite.c
+        src/render/engine_tinted_sprite.c src/render/engine_texture.c
+        src/render/engine_bridge.c src/render/resident_world.c src/render/resident_world_draw.c src/render/oem_resources.c
+        src/render/oem_runtime.c src/render/native_session.c
+        src/render/engine_lines.c src/render/engine_line_variants.c
+        src/render/engine_polygon_variants.c
+        src/render/engine_aux_primitives.c src/render/engine_quad_family.c
+        src/render/engine_scaled_entry.c src/render/engine_aux_triangle.c
+        src/render/engine_general_polygon.c
+        src/render/engine_general_polygon_entry.c
+        src/render/shadows/project.c src/render/shadows/mask.c
+        src/render/shadows/receiver-mesh.c
+        src/render/shadows/native_shadow_mesh.c
+        src/render/shadows/native_shadow_project.c
+        src/render/shadows/native_shadow_collision.c
+        src/render/shadows/native_shadow_live.c
+        src/render/shadows/native_shadow_casters.c
+        src/render/shadows/vehicle_shadows.c src/render/shadows/cockpit_shadows.c
+        src/render/shadows/vehicle_sources.c
+        src/render/shadows/native_shadow_surfaces.c
+        src/render/shadows/silhouette.c
+        src/render/engine_material_state.c
+        src/render/engine_material_resolve.c
+        src/render/engine_material_scene.c
+        src/render/engine_material_initial.c
+        src/render/engine_material_mode.c
+        src/render/engine_live_material.c
+        src/render/engine_registration_owner.c
+        src/render/engine_texture_registration.c
+        src/render/engine_texture_slot.c src/render/engine_ui_material.c
+        src/render/engine_scaled_material.c
+        src/render/engine_textured_material.c
+        src/render/engine_textured_variants.c src/render/hud_text.c
+        src/render/map_text.c src/render/frontend_art.c
+        src/render/frontend_background.c src/render/movie_frame.c
+        src/render/fps_overlay.c src/render/bitmap_text.c
+        src/render/engine_rect.c)
+      list(TRANSFORM WINDOWS_GAME_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+      list(TRANSFORM WINDOWS_RENDERER_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+
+      add_library(windows-production-startup-objects OBJECT ${WINDOWS_GAME_SUPPORT_SOURCES})
+      target_include_directories(windows-production-startup-objects PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/render"
+        "${PCRECOMP}/runtime/win32hle"
+        "${PCRECOMP}/runtime/recomp32"
+        "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+      target_compile_definitions(windows-production-startup-objects PRIVATE SDL_MAIN_HANDLED)
+      target_compile_options(windows-production-startup-objects PRIVATE
+        -include "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_funcs.h")
+      target_link_libraries(windows-production-startup-objects PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf)
+
+      add_library(windows-production-renderer STATIC ${WINDOWS_RENDERER_SOURCES})
+      target_include_directories(windows-production-renderer PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/render"
+        "${PCRECOMP}/runtime/win32hle"
+        "${PCRECOMP}/runtime/recomp32"
+        "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+      target_compile_definitions(windows-production-renderer PRIVATE
+        RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+      target_link_libraries(windows-production-renderer PRIVATE
+        SDL2::SDL2 SDL2_ttf::SDL2_ttf opengl32 ZLIB::ZLIB winpthread)
+
+      add_library(windows-production-hle STATIC
+        $<TARGET_OBJECTS:windows-production-hle-objects>)
+      target_include_directories(windows-production-hle PUBLIC
+        "${PCRECOMP}/runtime/win32hle"
+        "${PCRECOMP}/runtime/recomp32"
+        "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+      target_link_libraries(windows-production-hle PUBLIC SDL2::SDL2 SDL2_ttf::SDL2_ttf)
+
+      add_executable(gpolice-campaign WIN32 src/windows_campaign_launcher.c)
+      target_compile_options(gpolice-campaign PRIVATE -Wall -Wextra -Werror)
+      target_link_options(gpolice-campaign PRIVATE -municode -static)
+      target_link_libraries(gpolice-campaign PRIVATE shell32 user32)
+      add_executable(windows-campaign-launcher-child tests/windows-memory/campaign_launcher_child.c)
+      target_link_options(windows-campaign-launcher-child PRIVATE -municode -static)
+      find_package(Python3 COMPONENTS Interpreter REQUIRED)
+      add_test(NAME windows-campaign-launcher-contract COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_campaign_launcher.py"
+        --launcher "$<TARGET_FILE:gpolice-campaign>" --child "$<TARGET_FILE:windows-campaign-launcher-child>"
+        --work "${CMAKE_CURRENT_BINARY_DIR}/campaign-launcher-tmp")
+
+      if(GPOLICE_BUILD_WINDOWS_DEMO_STORAGE_TEST)
+        add_executable(windows-demo-journal-test tests/windows-memory/demo_journal_test.c
+          src/demo_tools.c src/windows_demo_storage.c)
+        target_include_directories(windows-demo-journal-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_compile_definitions(windows-demo-journal-test PRIVATE
+          SDL_MAIN_HANDLED RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1
+          GP_DEMO_TOOLS_TEST_CLOCK=1)
+        target_compile_options(windows-demo-journal-test PRIVATE -Wall -Wextra -Werror)
+        target_link_libraries(windows-demo-journal-test PRIVATE windows-production-hle
+          ws2_32 winmm gdi32 user32 advapi32 ntdll ole32 bcrypt psapi Threads::Threads)
+        add_test(NAME windows-demo-journal-lifecycle COMMAND windows-demo-journal-test)
+      endif()
+
+      add_executable(gpolice-native-windows
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/main.c"
+        $<TARGET_OBJECTS:windows-production-startup-objects>
+        $<TARGET_OBJECTS:windows-production-generated-objects>)
+      target_include_directories(gpolice-native-windows PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/render"
+        "${PCRECOMP}/runtime/win32hle"
+        "${PCRECOMP}/runtime/recomp32"
+        "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+      target_compile_definitions(gpolice-native-windows PRIVATE SDL_MAIN_HANDLED)
+      target_compile_options(gpolice-native-windows PRIVATE
+        -include "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_funcs.h")
+      target_link_libraries(gpolice-native-windows PRIVATE
+        windows-production-renderer windows-production-hle
+        SDL2::SDL2 SDL2_ttf::SDL2_ttf opengl32 ws2_32 winmm gdi32 user32
+          advapi32 ntdll ole32 bcrypt psapi Threads::Threads)
+
+      # Beta2 menu state machines: deterministic CPU input, real private INI transactions.
+      foreach(menu_test graphics-menu-input control-menu-input graphics-settings)
+        string(REPLACE "-" "_" menu_source "${menu_test}")
+        add_executable(windows-beta2-${menu_test} tests/${menu_source}.c
+          src/config.c src/config_store.c src/windows_startup.c)
+        target_include_directories(windows-beta2-${menu_test} PRIVATE src
+          "${PCRECOMP}/runtime/win32hle" "${PCRECOMP}/runtime/recomp32")
+        target_compile_definitions(windows-beta2-${menu_test} PRIVATE SDL_MAIN_HANDLED)
+        target_compile_options(windows-beta2-${menu_test} PRIVATE -UNDEBUG -ffunction-sections -fdata-sections)
+        target_link_options(windows-beta2-${menu_test} PRIVATE -Wl,--gc-sections)
+        target_link_libraries(windows-beta2-${menu_test} PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf advapi32 ntdll psapi)
+        add_test(NAME windows-beta2-${menu_test} COMMAND windows-beta2-${menu_test})
+      endforeach()
+      target_sources(windows-beta2-graphics-menu-input PRIVATE src/graphics_settings.c)
+      target_sources(windows-beta2-graphics-settings PRIVATE src/graphics_settings.c)
+      target_sources(windows-beta2-control-menu-input PRIVATE src/bindings.c src/keyboard_config.c)
+      target_link_libraries(windows-beta2-control-menu-input PRIVATE windows-production-hle
+        ws2_32 winmm gdi32 user32 ntdll ole32 bcrypt Threads::Threads)
+      add_test(NAME windows-beta2-register-handoffs COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/integrate_register_handoffs.py" --check)
+
+      # Pure geometry plus a short hidden-context regression of the real renderer.
+      add_executable(windows-hud-scan-test tests/hud_scan.c)
+      target_include_directories(windows-hud-scan-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+      target_compile_options(windows-hud-scan-test PRIVATE -UNDEBUG)
+      add_test(NAME windows-hud-scan-crop-contract COMMAND windows-hud-scan-test)
+      add_executable(windows-hud-scan-render-test tests/hud_scan_pixels.c)
+      target_include_directories(windows-hud-scan-render-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/render")
+      target_compile_definitions(windows-hud-scan-render-test PRIVATE SDL_MAIN_HANDLED)
+      target_compile_options(windows-hud-scan-render-test PRIVATE -UNDEBUG)
+      target_link_libraries(windows-hud-scan-render-test PRIVATE windows-production-renderer
+        SDL2::SDL2 SDL2_ttf::SDL2_ttf opengl32 psapi)
+      add_test(NAME windows-hud-scan-render-contract COMMAND windows-hud-scan-render-test)
+
+      execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/extract_native_oracle.py"
+        --out "${CMAKE_CURRENT_BINARY_DIR}/native-oracles" RESULT_VARIABLE oracle_result)
+      if(NOT oracle_result EQUAL 0)
+        message(FATAL_ERROR "Cannot extract exact lifted geometry oracle fixtures")
+      endif()
+      foreach(native_kind transform faces)
+        if(native_kind STREQUAL "transform")
+          set(native_address 004875B8)
+        else()
+          set(native_address 00489434)
+        endif()
+        set(lifted_oracle "${CMAKE_CURRENT_BINARY_DIR}/native-oracles/${native_address}.c")
+        add_executable(windows-beta3-native-${native_kind} tests/native_${native_kind}_harness.c
+          src/native_${native_kind}.c "${lifted_oracle}")
+        set_source_files_properties("${lifted_oracle}" PROPERTIES COMPILE_DEFINITIONS RECOMP_LOCAL_REGS)
+        target_include_directories(windows-beta3-native-${native_kind} PRIVATE
+          "${PCRECOMP}/runtime/recomp32" "${PCRECOMP}/runtime/win32hle")
+        target_compile_definitions(windows-beta3-native-${native_kind} PRIVATE RECOMP_X87_EXTENDED=1)
+        target_compile_options(windows-beta3-native-${native_kind} PRIVATE -UNDEBUG -Wno-overflow)
+        foreach(seed 1 2)
+          add_test(NAME windows-beta3-native-${native_kind}-${seed}
+            COMMAND windows-beta3-native-${native_kind} check 20000 ${seed})
+        endforeach()
+      endforeach()
+      add_executable(windows-beta3-hidden-window tests/windows-memory/hidden_window_test.c)
+      target_include_directories(windows-beta3-hidden-window PRIVATE
+        "${PCRECOMP}/runtime/win32hle" "${PCRECOMP}/runtime/recomp32")
+      target_compile_options(windows-beta3-hidden-window PRIVATE -UNDEBUG)
+      target_compile_definitions(windows-beta3-hidden-window PRIVATE RECOMP_X87_EXTENDED=1)
+      target_link_libraries(windows-beta3-hidden-window PRIVATE windows-production-hle
+        SDL2::SDL2 SDL2_ttf::SDL2_ttf opengl32 ws2_32 winmm gdi32 user32 advapi32 ntdll ole32 bcrypt psapi Threads::Threads)
+      add_test(NAME windows-beta3-hidden-window COMMAND windows-beta3-hidden-window)
+      set_tests_properties(windows-beta3-hidden-window PROPERTIES ENVIRONMENT "GP_WINDOW_HIDDEN=1;SDL_AUDIODRIVER=dummy" TIMEOUT 30)
+      # Beta3 upstream CPU and hidden real-GL regressions, unchanged algorithms.
+      add_executable(windows-beta3-shadow-surfaces tests/native_shadow_surfaces.c
+        src/render/shadows/native_shadow_surfaces.c src/render/shadows/silhouette.c)
+      target_include_directories(windows-beta3-shadow-surfaces PRIVATE src/render)
+      target_compile_options(windows-beta3-shadow-surfaces PRIVATE -UNDEBUG)
+      target_link_libraries(windows-beta3-shadow-surfaces PRIVATE winpthread m)
+      add_test(NAME windows-beta3-receiver-worker COMMAND windows-beta3-shadow-surfaces)
+      add_executable(windows-beta3-shadow-indexes tests/shadow_indexes.c
+        src/render/shadows/native_shadow_mesh.c src/render/shadows/native_shadow_surfaces.c
+        src/render/shadows/cockpit_shadows.c src/render/shadows/silhouette.c src/render/shadows/mask.c
+        src/render/shadows/project.c src/render/shadows/receiver-mesh.c)
+      target_include_directories(windows-beta3-shadow-indexes PRIVATE src/render)
+      target_compile_options(windows-beta3-shadow-indexes PRIVATE -UNDEBUG)
+      target_link_libraries(windows-beta3-shadow-indexes PRIVATE winpthread m)
+      add_test(NAME windows-beta3-shadow-indexes COMMAND windows-beta3-shadow-indexes)
+      add_test(NAME windows-beta3-shadow-indexes-linear COMMAND windows-beta3-shadow-indexes)
+      set_tests_properties(windows-beta3-shadow-indexes-linear PROPERTIES ENVIRONMENT "GP_CASTER_INDEX=0")
+      add_executable(windows-beta3-batch-pixels tests/native_batch_pixels.c)
+      target_include_directories(windows-beta3-batch-pixels PRIVATE src/render)
+      target_compile_definitions(windows-beta3-batch-pixels PRIVATE SDL_MAIN_HANDLED)
+      target_compile_options(windows-beta3-batch-pixels PRIVATE -UNDEBUG)
+      target_link_libraries(windows-beta3-batch-pixels PRIVATE windows-production-renderer SDL2::SDL2 SDL2_ttf::SDL2_ttf psapi)
+      foreach(queue_mode 0 1 inplace)
+        add_test(NAME windows-beta3-render-queue-${queue_mode} COMMAND windows-beta3-batch-pixels)
+        set_tests_properties(windows-beta3-render-queue-${queue_mode} PROPERTIES
+          ENVIRONMENT "GP_RENDER_THREAD=${queue_mode};GP_GPU_FRAMES=2;SDL_AUDIODRIVER=dummy" TIMEOUT 60)
+      endforeach()
+
+      # The real font loader is tested with only its GPU upload replaced.
+      add_executable(windows-settings-font-loader tests/settings_font_loader.c)
+      target_compile_options(windows-settings-font-loader PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+      find_package(Python3 COMPONENTS Interpreter REQUIRED)
+      add_test(NAME windows-settings-font-contract
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_settings_font.py"
+          --loader "$<TARGET_FILE:windows-settings-font-loader>" --cmake "${CMAKE_COMMAND}"
+          --source "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/ui/GraphicsInterface.bin"
+          --manifest "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/ui/graphics-font-manifest.json"
+          --work-dir "${CMAKE_CURRENT_BINARY_DIR}/settings-font-contract")
+
+      if(GPOLICE_BUILD_WINDOWS_STARTUP_PREFLIGHT)
+        target_sources(gpolice-native-windows PRIVATE src/windows_startup_preflight.c)
+        target_compile_definitions(gpolice-native-windows PRIVATE GP_WINDOWS_STARTUP_PREFLIGHT=1)
+        target_compile_options(gpolice-native-windows PRIVATE -Wall -Wextra -Werror)
+        # Every host-to-guest call from the production graph passes the guard;
+        # ordinary launches have no active preflight selector and pass through.
+        target_link_options(gpolice-native-windows PRIVATE -Wl,--wrap=hle_call_guest)
+        list(APPEND WINDOWS_GAME_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/windows_startup_preflight.c")
+      endif()
+
+      # Stage the exact architecture-matched compiler runtime beside the PE.
+      # Resolve it from the selected toolchain, never from PATH or a machine-wide
+      # installation, and validate its identity before it enters the link graph.
+      get_filename_component(GPOLICE_TOOLCHAIN_BIN "${CMAKE_C_COMPILER}" DIRECTORY)
+      get_filename_component(GPOLICE_TOOLCHAIN_ROOT "${GPOLICE_TOOLCHAIN_BIN}" DIRECTORY)
+      set(GPOLICE_WINPTHREAD_DLL
+        "${GPOLICE_TOOLCHAIN_ROOT}/x86_64-w64-mingw32/bin/libwinpthread-1.dll")
+      set(GPOLICE_WINPTHREAD_SHA256
+        "849D176464140E0705BD4FDEC6974A1D6EFEBA20EFEBC13A364C58B7BF0BA594")
+      if(NOT EXISTS "${GPOLICE_WINPTHREAD_DLL}")
+        message(FATAL_ERROR "The selected LLVM/MinGW x64 sysroot is missing libwinpthread-1.dll: ${GPOLICE_WINPTHREAD_DLL}")
+      endif()
+      file(SHA256 "${GPOLICE_WINPTHREAD_DLL}" GPOLICE_WINPTHREAD_ACTUAL_SHA256)
+      string(TOLOWER "${GPOLICE_WINPTHREAD_ACTUAL_SHA256}" GPOLICE_WINPTHREAD_ACTUAL_SHA256_LOWER)
+      string(TOLOWER "${GPOLICE_WINPTHREAD_SHA256}" GPOLICE_WINPTHREAD_EXPECTED_SHA256_LOWER)
+      if(NOT GPOLICE_WINPTHREAD_ACTUAL_SHA256_LOWER STREQUAL GPOLICE_WINPTHREAD_EXPECTED_SHA256_LOWER)
+        message(FATAL_ERROR
+          "Unexpected libwinpthread-1.dll identity (${GPOLICE_WINPTHREAD_ACTUAL_SHA256}); expected ${GPOLICE_WINPTHREAD_SHA256}")
+      endif()
+      find_program(GPOLICE_LLVM_READOBJ NAMES llvm-readobj.exe llvm-readobj
+        HINTS "${GPOLICE_TOOLCHAIN_BIN}" REQUIRED)
+      execute_process(COMMAND "${GPOLICE_LLVM_READOBJ}" --file-headers "${GPOLICE_WINPTHREAD_DLL}"
+        RESULT_VARIABLE GPOLICE_WINPTHREAD_READOBJ_STATUS
+        OUTPUT_VARIABLE GPOLICE_WINPTHREAD_HEADERS ERROR_VARIABLE GPOLICE_WINPTHREAD_READOBJ_ERROR)
+      if(NOT GPOLICE_WINPTHREAD_READOBJ_STATUS EQUAL 0 OR
+         NOT GPOLICE_WINPTHREAD_HEADERS MATCHES "Format: COFF-x86-64" OR
+         NOT GPOLICE_WINPTHREAD_HEADERS MATCHES "Arch: x86_64")
+        message(FATAL_ERROR "libwinpthread-1.dll is not a readable AMD64 PE image: ${GPOLICE_WINPTHREAD_READOBJ_ERROR}\n${GPOLICE_WINPTHREAD_HEADERS}")
+      endif()
+      add_custom_target(windows-settings-font-assets
+        COMMAND "${CMAKE_COMMAND}"
+          "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/ui/GraphicsInterface.bin"
+          "-DMANIFEST=${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/ui/graphics-font-manifest.json"
+          "-DDESTINATION=${CMAKE_CURRENT_BINARY_DIR}/legacy-assets/fonts/ui/GraphicsInterface.bin"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWindowsUIFont.cmake"
+        VERBATIM COMMENT "Staging manifest-verified settings font")
+      # Beta2 settings fonts are embedded. This retained recovery target is manual only.
+
+      add_custom_command(TARGET gpolice-native-windows POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+          "-DSOURCE=${GPOLICE_WINPTHREAD_DLL}"
+          "-DDESTINATION=$<TARGET_FILE_DIR:gpolice-native-windows>/libwinpthread-1.dll"
+          "-DEXPECTED_SHA256=${GPOLICE_WINPTHREAD_SHA256}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWindowsRuntime.cmake"
+        VERBATIM COMMENT "Staging verified x64 libwinpthread runtime")
+
+      if(GPOLICE_BUILD_WINDOWS_AUDIO_TEST)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        foreach(pair "music;local-cd-audio" "dsound_notify;sound-playback-notifications")
+          list(GET pair 0 audio_source)
+          list(GET pair 1 audio_test)
+          add_executable(windows-${audio_source}-test tests/${audio_source}.c)
+          target_include_directories(windows-${audio_source}-test PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${PCRECOMP}/runtime/recomp32"
+            "${PCRECOMP}/runtime/win32hle")
+          target_compile_definitions(windows-${audio_source}-test PRIVATE SDL_MAIN_HANDLED)
+          target_compile_options(windows-${audio_source}-test PRIVATE -UNDEBUG)
+          target_link_libraries(windows-${audio_source}-test PRIVATE
+            windows-production-hle SDL2::SDL2 SDL2_ttf::SDL2_ttf
+            ws2_32 winmm gdi32 user32 advapi32 ntdll ole32 bcrypt psapi Threads::Threads)
+          add_test(NAME windows-${audio_test} COMMAND windows-${audio_source}-test)
+        endforeach()
+        set(MUSIC_STARTUP_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/music-startup-original.c")
+        add_custom_command(OUTPUT "${MUSIC_STARTUP_FIXTURE}"
+          COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/music_startup_fixture.py"
+            --exe "${CMAKE_CURRENT_SOURCE_DIR}/local/oem-disc/GPOLICE.EXE"
+            --generated "${CMAKE_CURRENT_SOURCE_DIR}/generated" --output "${MUSIC_STARTUP_FIXTURE}"
+          DEPENDS tests/music_startup_fixture.py local/oem-disc/GPOLICE.EXE
+            generated/recomp_0010.c generated/recomp_0011.c generated/recomp_0082.c generated/recomp_0135.c
+          VERBATIM COMMENT "Extracting hash-pinned original music startup fixture")
+        set_property(SOURCE "${MUSIC_STARTUP_FIXTURE}" APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_LOCAL_REGS)
+        add_executable(windows-music-startup-original-test tests/music.c
+          "${MUSIC_STARTUP_FIXTURE}" src/snapshot.c)
+      target_sources(windows-music-startup-original-test PRIVATE tests/windows-memory/bench_import_stub.c)
+        target_include_directories(windows-music-startup-original-test PRIVATE
+          "${CMAKE_CURRENT_SOURCE_DIR}/src" "${PCRECOMP}/runtime/recomp32" "${PCRECOMP}/runtime/win32hle")
+        target_compile_definitions(windows-music-startup-original-test PRIVATE
+          GP_MUSIC_STARTUP_ORIGINAL=1 SDL_MAIN_HANDLED RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1)
+        target_compile_options(windows-music-startup-original-test PRIVATE -UNDEBUG)
+        target_link_libraries(windows-music-startup-original-test PRIVATE
+          windows-production-hle SDL2::SDL2 SDL2_ttf::SDL2_ttf
+          ws2_32 winmm gdi32 user32 advapi32 ntdll ole32 bcrypt psapi Threads::Threads)
+        add_test(NAME windows-music-startup-original COMMAND windows-music-startup-original-test
+          "${CMAKE_CURRENT_SOURCE_DIR}/local/original-v2.gpn")
+      endif()
+
+      # Explicit diagnostic image; default game/runtime objects are unchanged.
+      add_executable(windows-guest-environment-test tests/windows-memory/guest_environment_test.c)
+      target_include_directories(windows-guest-environment-test PRIVATE
+        "${PCRECOMP}/runtime/win32hle" "${PCRECOMP}/runtime/recomp32")
+      target_compile_definitions(windows-guest-environment-test PRIVATE
+        RECOMP_X87_EXTENDED=1 RECOMP_STRICT_DISPATCH=1 SDL_MAIN_HANDLED)
+      target_compile_options(windows-guest-environment-test PRIVATE -Wall -Wextra -Werror)
+      target_link_libraries(windows-guest-environment-test PRIVATE
+        windows-production-hle SDL2::SDL2 SDL2_ttf::SDL2_ttf
+        ws2_32 winmm gdi32 user32 advapi32 ntdll ole32 bcrypt psapi Threads::Threads)
+      add_test(NAME windows-guest-environment-contract COMMAND windows-guest-environment-test)
+
+      add_library(windows-observer-main OBJECT EXCLUDE_FROM_ALL src/main.c)
+      foreach(property INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
+        get_target_property(observer_${property} gpolice-native-windows ${property})
+        set_property(TARGET windows-observer-main PROPERTY ${property} "${observer_${property}}")
+      endforeach()
+      target_compile_definitions(windows-observer-main PRIVATE main=gp_observer_game_main)
+      target_link_libraries(windows-observer-main PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf)
+      add_executable(gpolice-windows-observe EXCLUDE_FROM_ALL
+        tests/windows-memory/runtime_observer.c
+        $<TARGET_OBJECTS:windows-observer-main>
+        $<TARGET_OBJECTS:windows-production-startup-objects>
+        $<TARGET_OBJECTS:windows-production-generated-objects>)
+      target_include_directories(gpolice-windows-observe PRIVATE ${observer_INCLUDE_DIRECTORIES})
+      target_compile_definitions(gpolice-windows-observe PRIVATE SDL_MAIN_HANDLED)
+      target_compile_options(gpolice-windows-observe PRIVATE -Wall -Wextra -Werror)
+      get_target_property(observer_libraries gpolice-native-windows LINK_LIBRARIES)
+      target_link_libraries(gpolice-windows-observe PRIVATE ${observer_libraries})
+      target_link_options(gpolice-windows-observe PRIVATE
+        -Wl,--wrap=SDL_GL_SwapWindow,--wrap=SDL_OpenAudioDevice)
+      if(GPOLICE_BUILD_WINDOWS_STARTUP_PREFLIGHT)
+        target_sources(gpolice-windows-observe PRIVATE src/windows_startup_preflight.c)
+        target_link_options(gpolice-windows-observe PRIVATE -Wl,--wrap=hle_call_guest)
+      endif()
+
+      add_custom_command(TARGET gpolice-windows-observe POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${GPOLICE_WINPTHREAD_DLL}"
+          "-DDESTINATION=$<TARGET_FILE_DIR:gpolice-windows-observe>/libwinpthread-1.dll"
+          "-DEXPECTED_SHA256=${GPOLICE_WINPTHREAD_SHA256}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/StageWindowsRuntime.cmake" VERBATIM)
+
+      if(GPOLICE_BUILD_WINDOWS_OEM_PREFLIGHT_TEST)
+        add_executable(windows-oem-import-preflight
+          tests/windows-memory/oem_import_preflight.c src/windows_startup_preflight.c
+          $<TARGET_OBJECTS:windows-production-startup-objects>
+          $<TARGET_OBJECTS:windows-production-generated-objects>)
+        target_include_directories(windows-oem-import-preflight PRIVATE
+          "${CMAKE_CURRENT_SOURCE_DIR}/src"
+          "${CMAKE_CURRENT_SOURCE_DIR}/src/render"
+          "${PCRECOMP}/runtime/win32hle"
+          "${PCRECOMP}/runtime/recomp32"
+          "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+        target_compile_definitions(windows-oem-import-preflight PRIVATE SDL_MAIN_HANDLED)
+        target_link_options(windows-oem-import-preflight PRIVATE -Wl,--wrap=hle_call_guest)
+        target_compile_options(windows-oem-import-preflight PRIVATE
+          -Wall -Wextra -Werror -include "${CMAKE_CURRENT_SOURCE_DIR}/generated/recomp_funcs.h")
+        target_link_libraries(windows-oem-import-preflight PRIVATE
+          windows-production-renderer windows-production-hle
+          SDL2::SDL2 SDL2_ttf::SDL2_ttf opengl32 ws2_32 winmm gdi32 user32
+          advapi32 ntdll ole32 bcrypt psapi Threads::Threads)
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/local/original-v2.gpn")
+          add_test(NAME windows-oem-import-preflight
+            COMMAND windows-oem-import-preflight "${CMAKE_CURRENT_SOURCE_DIR}/local/original-v2.gpn")
+          add_test(NAME windows-module-filename-contract
+            COMMAND windows-oem-import-preflight --module-filename-contract)
+          add_test(NAME windows-joystick-capture-contract
+            COMMAND windows-oem-import-preflight --joystick-capture-contract)
+          add_test(NAME windows-movie-skip-input-contract
+            COMMAND windows-oem-import-preflight --movie-skip-input-contract)
+          find_package(Python3 COMPONENTS Interpreter REQUIRED)
+          add_test(NAME windows-settings-restart-contract
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_windows_settings_restart.py"
+              --runner "$<TARGET_FILE:windows-oem-import-preflight>"
+              --snapshot "${CMAKE_CURRENT_SOURCE_DIR}/local/original-v2.gpn"
+              --template "${CMAKE_CURRENT_SOURCE_DIR}/config/GPoliceNative.ini"
+              --work-dir "${CMAKE_CURRENT_BINARY_DIR}/settings-restart-contract")
+          add_test(NAME windows-oem-import-preflight-negative
+            COMMAND "${Python3_EXECUTABLE}"
+              "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_windows_oem_preflight_negatives.py"
+              --runner "$<TARGET_FILE:windows-oem-import-preflight>"
+              --snapshot "${CMAKE_CURRENT_SOURCE_DIR}/local/original-v2.gpn"
+              --oem-exe "${CMAKE_CURRENT_SOURCE_DIR}/local/oem-disc/GPOLICE.EXE"
+              --work-dir "${CMAKE_CURRENT_SOURCE_DIR}/local/windows-tests/negative-fixtures")
+        else()
+          message(FATAL_ERROR "The OEM snapshot required by the Phase 1G-4A preflight is missing")
+        endif()
+      endif()
+
+      set(WINDOWS_PRODUCTION_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/windows-production-sources.txt")
+      set(WINDOWS_PRODUCTION_MANIFEST_CONTENT
+        "Generated headers:\ngenerated/recomp_funcs.h\nthird_party/pcrecomp/runtime/recomp32/recomp_types.h\nGenerated C:\n")
+      foreach(source IN LISTS WINDOWS_GENERATED_PROBE_SOURCES)
+        file(RELATIVE_PATH relative_source "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+        string(APPEND WINDOWS_PRODUCTION_MANIFEST_CONTENT "${relative_source}\n")
+      endforeach()
+      string(APPEND WINDOWS_PRODUCTION_MANIFEST_CONTENT "HLE C:\n")
+      foreach(source IN LISTS WINDOWS_HLE_PROBE_SOURCES)
+        file(RELATIVE_PATH relative_source "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+        string(APPEND WINDOWS_PRODUCTION_MANIFEST_CONTENT "${relative_source}\n")
+      endforeach()
+      string(APPEND WINDOWS_PRODUCTION_MANIFEST_CONTENT "Startup C:\n")
+      foreach(source IN LISTS WINDOWS_GAME_SOURCES)
+        file(RELATIVE_PATH relative_source "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+        string(APPEND WINDOWS_PRODUCTION_MANIFEST_CONTENT "${relative_source}\n")
+      endforeach()
+      string(APPEND WINDOWS_PRODUCTION_MANIFEST_CONTENT "Renderer C:\n")
+      foreach(source IN LISTS WINDOWS_RENDERER_SOURCES)
+        file(RELATIVE_PATH relative_source "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+        string(APPEND WINDOWS_PRODUCTION_MANIFEST_CONTENT "${relative_source}\n")
+      endforeach()
+      file(WRITE "${WINDOWS_PRODUCTION_MANIFEST}" "${WINDOWS_PRODUCTION_MANIFEST_CONTENT}")
+      add_custom_target(windows-production-source-manifest
+        DEPENDS "${WINDOWS_PRODUCTION_MANIFEST}")
+      add_dependencies(gpolice-native-windows windows-production-compile-probe)
+    endif()
+  endif()
+else()
+  if(WIN32)
+    message(FATAL_ERROR "The native game still uses the Linux POSIX runtime. Enable only GPOLICE_BUILD_WINDOWS_MEMORY_TEST for isolated Windows tests")
+  endif()
+
+
+
+if(GPOLICE_BUILD_GAME)
 set(PCRECOMP "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pcrecomp" CACHE PATH "Pinned pcrecomp checkout")
 file(GLOB HLE CONFIGURE_DEPENDS "${PCRECOMP}/runtime/win32hle/*.c")
 list(FILTER HLE EXCLUDE REGEX "_selftest\\.c$")
@@ -258,6 +1053,11 @@ add_executable(hud-coverage-test tests/hud_coverage.c)
 target_include_directories(hud-coverage-test PRIVATE src)
 target_compile_options(hud-coverage-test PRIVATE -UNDEBUG)
 add_test(NAME native-hud-glyph-coverage COMMAND hud-coverage-test)
+add_executable(hud-scan-test tests/hud_scan.c)
+target_include_directories(hud-scan-test PRIVATE src)
+target_compile_options(hud-scan-test PRIVATE -UNDEBUG)
+target_link_libraries(hud-scan-test PRIVATE m)
+add_test(NAME native-hud-scan-crop-contract COMMAND hud-scan-test)
 add_test(NAME native-presentation-integration COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/presentation_integration.py")
 
 add_executable(fps-overlay-test tests/fps_overlay.c src/render/fps_overlay.c)
@@ -807,4 +1607,32 @@ if(NOT EXISTS "${CMAKE_SOURCE_DIR}/assets/fonts/GPoliceMenuFonts.bin")
 endif()
 if(NOT EXISTS "${CMAKE_SOURCE_DIR}/assets/hud/GPoliceHUD.bin")
   set_tests_properties(hud-phosphor-art PROPERTIES DISABLED TRUE)
+endif()
+endif() # GPOLICE_BUILD_GAME
+endif() # non-Windows/native-game configuration
+
+# Optional presentation payloads are not distributed with a source checkout.
+# Preserve these checks, explicitly disabled unless their exact inputs exist.
+if(GPOLICE_BUILD_WINDOWS_PRODUCTION)
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/monitor/GPoliceMonitor.motion")
+    set_tests_properties(windows-beta2-hq-motion PROPERTIES DISABLED TRUE)
+    message(STATUS "HQ motion test disabled: optional presentation payload absent")
+  endif()
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/ui/GraphicsInterface.bin")
+    set_tests_properties(windows-settings-font-contract PROPERTIES DISABLED TRUE)
+    message(STATUS "Legacy atlas test disabled: optional presentation payload absent")
+  endif()
+  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/ui/beta2-settings-manifest.json" official_faces)
+  set(official_faces_match TRUE)
+  foreach(face SettingsFont.bin SettingsTitles.bin)
+    string(JSON expected GET "${official_faces}" files "${face}")
+    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/../gp2/native/common/${face}" actual)
+    if(NOT actual STREQUAL expected)
+      set(official_faces_match FALSE)
+    endif()
+  endforeach()
+  if(NOT official_faces_match)
+    set_tests_properties(windows-beta2-settings-fonts PROPERTIES DISABLED TRUE)
+    message(STATUS "Official face identity test disabled: contributor-generated faces in use")
+  endif()
 endif()

@@ -38,7 +38,15 @@ def main():
             if not insn.id:continue
             linear_count+=1
             if insn.address not in known and targets(insn):additional.append({'address':hex(insn.address),'instruction':insn.mnemonic+' '+insn.op_str})
-    report={'passed':writes==manifest['direct_code_stores'] and not additional,'catalog_instruction_count':len(addresses),'linear_instruction_count':linear_count,'direct_store_count':len(writes),'unique_store_targets':len({w['target'] for w in writes}),'manifest_matches':writes==manifest['direct_code_stores'],'additional_linear_candidates':additional,'scope':'Static direct absolute memory writes, decoded from known original instruction addresses and independently from a linear executable-section sweep. Does not prove absence of indirect writes or dynamically produced code.'}
+    # The maintained manifest intentionally stores only the immutable identity
+    # of each write instruction. Decode-only fields above are derived evidence,
+    # not part of the manifest schema.
+    decoded_identity=[{'store':w['store'],'bytes':w['bytes']} for w in writes]
+    manifest_identity=manifest['direct_code_stores']
+    identity_matches=(len({w['store'] for w in decoded_identity})==len(decoded_identity)
+                      and len({w['store'] for w in manifest_identity})==len(manifest_identity)
+                      and decoded_identity==manifest_identity)
+    report={'passed':identity_matches and not additional,'catalog_instruction_count':len(addresses),'linear_instruction_count':linear_count,'direct_store_count':len(writes),'unique_store_targets':len({w['target'] for w in writes}),'manifest_matches':identity_matches,'additional_linear_candidates':additional,'scope':'Static direct absolute memory writes, decoded from known original instruction addresses and independently from a linear executable-section sweep. Does not prove absence of indirect writes or dynamically produced code.'}
     (a.out/'results.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2));return not report['passed']
 
 

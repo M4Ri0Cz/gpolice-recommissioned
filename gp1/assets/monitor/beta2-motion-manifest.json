@@ -1,0 +1,11 @@
+{
+  "source_tag": "v0.2.0-beta.2",
+  "release_zip_sha256": "f904c38d28d6373f7dded56f92548467926621bb933f117026e933c6ebdd71fc",
+  "sha256": "f8e3c9307c6abc3db6c9cca04a83693710f15a6b884a8c260fb889dc44549aab",
+  "bytes": 29384816,
+  "format": "GPHQANI2",
+  "width": 1280,
+  "height": 550,
+  "rate": 24,
+  "frames": 384
+}

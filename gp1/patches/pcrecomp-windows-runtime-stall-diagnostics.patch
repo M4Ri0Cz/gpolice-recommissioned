@@ -1,0 +1,87 @@
+--- a/runtime/win32hle/host_lite.c
++++ b/runtime/win32hle/host_lite.c
+@@ -272,0 +273,46 @@
++static int g_detail_trace = -1;
++static unsigned g_detail_count[16];
++
++static int detail_trace_index(const char *name) {
++    static const char *const watched[] = {
++        "ReadFile", "SetFilePointer", "CreateFileA", "CloseHandle",
++        "GetFileSize", "PeekMessageA", "GetMessageA", "DispatchMessageA",
++        "TranslateMessage", "Sleep", "WaitForSingleObject",
++        "WaitForMultipleObjects", "mciSendCommandA",
++        "IDirectSoundBuffer::GetStatus", "IDirectSoundBuffer::GetCurrentPosition",
++        "IDirectSoundBuffer::Lock"
++    };
++    for (unsigned i = 0; i < sizeof watched / sizeof watched[0]; ++i)
++        if (!strcmp(name, watched[i])) return (int)i;
++    return -1;
++}
++
++static unsigned detail_trace_argc(const char *name) {
++    if (!strcmp(name, "ReadFile")) return 5;
++    if (!strcmp(name, "SetFilePointer")) return 4;
++    if (!strcmp(name, "CreateFileA")) return 7;
++    if (!strcmp(name, "CloseHandle") || !strcmp(name, "Sleep")) return 1;
++    if (!strcmp(name, "GetFileSize")) return 2;
++    if (!strcmp(name, "PeekMessageA")) return 5;
++    if (!strcmp(name, "GetMessageA")) return 4;
++    if (!strcmp(name, "DispatchMessageA") || !strcmp(name, "TranslateMessage")) return 1;
++    if (!strcmp(name, "WaitForSingleObject")) return 2;
++    if (!strcmp(name, "WaitForMultipleObjects")) return 5;
++    if (!strcmp(name, "mciSendCommandA")) return 4;
++    if (!strcmp(name, "IDirectSoundBuffer::GetStatus")) return 2;
++    if (!strcmp(name, "IDirectSoundBuffer::GetCurrentPosition")) return 3;
++    if (!strcmp(name, "IDirectSoundBuffer::Lock")) return 8;
++    return 0;
++}
++
++static int detail_trace_sample(int index, unsigned count) {
++    (void)index;
++    return count <= 8 || (count & 63u) == 0;
++}
++
++static uint32_t detail_read_guest_u32(uint32_t va) {
++    uint32_t value = 0xFFFFFFFFu;
++    if (va) hle_vm_read(va, &value, sizeof value);
++    return value;
++}
++
+@@ -277,0 +324,20 @@
++    if (g_detail_trace < 0) g_detail_trace = getenv("GP_HLE_DETAIL_TRACE") != NULL;
++    int detail_index = g_detail_trace ? detail_trace_index(g_cur_import) : -1;
++    unsigned detail_count = 0;
++    uint32_t detail_args[8] = {0};
++    unsigned detail_argc = 0;
++    int detail_sample = 0;
++    if (detail_index >= 0) {
++        detail_count = ++g_detail_count[detail_index];
++        detail_sample = detail_trace_sample((unsigned)detail_index, detail_count);
++        detail_argc = detail_trace_argc(g_cur_import);
++        for (unsigned arg = 0; arg < detail_argc; ++arg)
++            detail_args[arg] = MEM32(g_esp + 4u + 4u * arg);
++        if (detail_sample) {
++            fprintf(stderr, "[hle-detail] begin caller=%08x name=%s count=%u esp=%08x args=",
++                    g_cur_func, g_cur_import, detail_count, g_esp);
++            for (unsigned arg = 0; arg < detail_argc; ++arg)
++                fprintf(stderr, "%s%08x", arg ? "," : "", detail_args[arg]);
++            fputc('\n', stderr);
++        }
++    }
+@@ -278,0 +345,16 @@
++    if (detail_sample) {
++        uint32_t output_a = 0xFFFFFFFFu, output_b = 0xFFFFFFFFu;
++        if (!strcmp(g_cur_import, "ReadFile")) output_a = detail_read_guest_u32(detail_args[3]);
++        else if (!strcmp(g_cur_import, "SetFilePointer") && detail_args[2])
++            output_a = detail_read_guest_u32(detail_args[2]);
++        else if (!strcmp(g_cur_import, "IDirectSoundBuffer::GetStatus"))
++            output_a = detail_read_guest_u32(detail_args[1]);
++        else if (!strcmp(g_cur_import, "IDirectSoundBuffer::GetCurrentPosition")) {
++            output_a = detail_read_guest_u32(detail_args[1]);
++            output_b = detail_read_guest_u32(detail_args[2]);
++        } else if (!strcmp(g_cur_import, "PeekMessageA") || !strcmp(g_cur_import, "GetMessageA"))
++            output_a = detail_read_guest_u32(detail_args[0] + 4u);
++        fprintf(stderr, "[hle-detail] end caller=%08x name=%s count=%u eax=%08x last_error=%08x out=%08x,%08x\n",
++                g_cur_func, g_cur_import, detail_count, g_eax,
++                hle_get_last_error(), output_a, output_b);
++    }
