@@ -534,6 +534,259 @@ static void APIENTRY rec_legacy_ColorPointer(GLint a0,GLenum a1,GLsizei a2,const
 typedef struct {GLenum a0;GLuint a1;GLuint a2;GLsizei a3;GLenum a4;const void * a5;} q_args_legacy_DrawRangeElements;
 static void exec_legacy_DrawRangeElements(void *v){q_args_legacy_DrawRangeElements *c=v;real_legacy_DrawRangeElements(c->a0,c->a1,c->a2,c->a3,c->a4,c->a5);}
 static void APIENTRY recgen_legacy_DrawRangeElements(GLenum a0,GLuint a1,GLuint a2,GLsizei a3,GLenum a4,const void * a5){q_args_legacy_DrawRangeElements c={a0,a1,a2,a3,a4,a5};q_sync(exec_legacy_DrawRangeElements,&c,"glDrawRangeElements");}
+#ifdef GP_LIGHT_PROBE
+static int q_light_relocate(void *dst,const void *src,size_t bytes){
+q_header *d=dst;const q_header *s=src;memcpy(dst,src,bytes);
+if(s->exec==exec_gl_BindVertexArray){
+return 1;
+}
+if(s->exec==exec_gl_DeleteVertexArrays){
+return 0;
+}
+if(s->exec==exec_gl_BindBuffer){
+return 1;
+}
+if(s->exec==exec_gl_BufferData){
+q_args_gl_BufferData *a=(void *)((uint8_t *)d+Q_HEADER);
+const q_args_gl_BufferData *b=(const void *)((const uint8_t *)s+Q_HEADER);
+uintptr_t ptr=(uintptr_t)b->a2,base=(uintptr_t)src;
+if(ptr>=base&&ptr<base+bytes)a->a2=(void *)((uint8_t *)dst+ptr-base);else if(ptr)return 0;
+return 1;
+}
+if(s->exec==exec_gl_DeleteBuffers){
+return 0;
+}
+if(s->exec==exec_gl_DisableVertexAttribArray){
+return 1;
+}
+if(s->exec==exec_gl_EnableVertexAttribArray){
+return 1;
+}
+if(s->exec==exec_gl_VertexAttribPointer){
+return 1;
+}
+if(s->exec==exec_gl_CompileShader){
+return 0;
+}
+if(s->exec==exec_gl_DeleteShader){
+return 0;
+}
+if(s->exec==exec_gl_AttachShader){
+return 1;
+}
+if(s->exec==exec_gl_LinkProgram){
+return 0;
+}
+if(s->exec==exec_gl_UseProgram){
+return 1;
+}
+if(s->exec==exec_gl_DeleteProgram){
+return 0;
+}
+if(s->exec==exec_gl_Uniform1i){
+return 1;
+}
+if(s->exec==exec_gl_Uniform2f){
+return 1;
+}
+if(s->exec==exec_gl_Uniform4f){
+return 1;
+}
+if(s->exec==exec_gl_Uniform1f){
+return 1;
+}
+if(s->exec==exec_gl_Uniform3f){
+return 1;
+}
+if(s->exec==exec_gl_UniformMatrix3fv){
+q_args_gl_UniformMatrix3fv *a=(void *)((uint8_t *)d+Q_HEADER);
+const q_args_gl_UniformMatrix3fv *b=(const void *)((const uint8_t *)s+Q_HEADER);
+uintptr_t ptr=(uintptr_t)b->a3,base=(uintptr_t)src;
+if(ptr>=base&&ptr<base+bytes)a->a3=(void *)((uint8_t *)dst+ptr-base);else if(ptr)return 0;
+return 1;
+}
+if(s->exec==exec_gl_StencilFunc){
+return 1;
+}
+if(s->exec==exec_gl_StencilOpSeparate){
+return 1;
+}
+if(s->exec==exec_gl_StencilMask){
+return 1;
+}
+if(s->exec==exec_gl_ClearStencil){
+return 1;
+}
+if(s->exec==exec_gl_ColorMask){
+return 1;
+}
+if(s->exec==exec_gl_Scissor){
+return 1;
+}
+if(s->exec==exec_gl_DrawArrays){
+return 1;
+}
+if(s->exec==exec_gl_DrawBuffers){
+q_args_gl_DrawBuffers *a=(void *)((uint8_t *)d+Q_HEADER);
+const q_args_gl_DrawBuffers *b=(const void *)((const uint8_t *)s+Q_HEADER);
+uintptr_t ptr=(uintptr_t)b->a1,base=(uintptr_t)src;
+if(ptr>=base&&ptr<base+bytes)a->a1=(void *)((uint8_t *)dst+ptr-base);else if(ptr)return 0;
+return 1;
+}
+if(s->exec==exec_gl_ReadBuffer){
+return 1;
+}
+if(s->exec==exec_gl_ActiveTexture){
+return 1;
+}
+if(s->exec==exec_gl_FramebufferTexture2D){
+return 1;
+}
+if(s->exec==exec_gl_BindTexture){
+return 1;
+}
+if(s->exec==exec_gl_TexImage2D){
+q_args_gl_TexImage2D *a=(void *)((uint8_t *)d+Q_HEADER);
+const q_args_gl_TexImage2D *b=(const void *)((const uint8_t *)s+Q_HEADER);
+uintptr_t ptr=(uintptr_t)b->a8,base=(uintptr_t)src;
+if(ptr>=base&&ptr<base+bytes)a->a8=(void *)((uint8_t *)dst+ptr-base);else if(ptr)return 0;
+return 1;
+}
+if(s->exec==exec_gl_TexSubImage2D){
+q_args_gl_TexSubImage2D *a=(void *)((uint8_t *)d+Q_HEADER);
+const q_args_gl_TexSubImage2D *b=(const void *)((const uint8_t *)s+Q_HEADER);
+uintptr_t ptr=(uintptr_t)b->a8,base=(uintptr_t)src;
+if(ptr>=base&&ptr<base+bytes)a->a8=(void *)((uint8_t *)dst+ptr-base);else if(ptr)return 0;
+return 1;
+}
+if(s->exec==exec_gl_TexParameteri){
+return 1;
+}
+if(s->exec==exec_gl_TexParameterf){
+return 1;
+}
+if(s->exec==exec_gl_GenerateMipmap){
+return 1;
+}
+if(s->exec==exec_gl_DeleteTextures){
+return 0;
+}
+if(s->exec==exec_gl_BindFramebuffer){
+return 1;
+}
+if(s->exec==exec_gl_DeleteFramebuffers){
+return 0;
+}
+if(s->exec==exec_gl_BindRenderbuffer){
+return 1;
+}
+if(s->exec==exec_gl_RenderbufferStorage){
+return 1;
+}
+if(s->exec==exec_gl_RenderbufferStorageMultisample){
+return 1;
+}
+if(s->exec==exec_gl_FramebufferRenderbuffer){
+return 1;
+}
+if(s->exec==exec_gl_DeleteRenderbuffers){
+return 0;
+}
+if(s->exec==exec_gl_BlitFramebuffer){
+return 1;
+}
+if(s->exec==exec_gl_Viewport){
+return 1;
+}
+if(s->exec==exec_gl_ClearColor){
+return 1;
+}
+if(s->exec==exec_gl_ClearDepth){
+return 1;
+}
+if(s->exec==exec_gl_Clear){
+return 1;
+}
+if(s->exec==exec_gl_Enable){
+return 1;
+}
+if(s->exec==exec_gl_Disable){
+return 1;
+}
+if(s->exec==exec_gl_DepthMask){
+return 1;
+}
+if(s->exec==exec_gl_DepthFunc){
+return 1;
+}
+if(s->exec==exec_gl_PolygonOffset){
+return 1;
+}
+if(s->exec==exec_gl_BlendFunc){
+return 1;
+}
+if(s->exec==exec_gl_DrawElements){
+return 1;
+}
+if(s->exec==exec_gl_PixelStorei){
+return 1;
+}
+if(s->exec==exec_gl_TexImage2DMultisample){
+return 1;
+}
+if(s->exec==exec_gl_ProvokingVertex){
+return 1;
+}
+if(s->exec==exec_legacy_Begin){
+return 0;
+}
+if(s->exec==exec_legacy_End){
+return 0;
+}
+if(s->exec==exec_legacy_Vertex4f){
+return 0;
+}
+if(s->exec==exec_legacy_Color4ubv){
+return 0;
+}
+if(s->exec==exec_legacy_TexCoord4f){
+return 0;
+}
+if(s->exec==exec_legacy_MatrixMode){
+return 0;
+}
+if(s->exec==exec_legacy_LoadIdentity){
+return 0;
+}
+if(s->exec==exec_legacy_TexEnvi){
+return 0;
+}
+if(s->exec==exec_legacy_AlphaFunc){
+return 0;
+}
+if(s->exec==exec_legacy_Fogi){
+return 0;
+}
+if(s->exec==exec_legacy_Fogf){
+return 0;
+}
+if(s->exec==exec_legacy_Fogfv){
+return 0;
+}
+if(s->exec==exec_legacy_FogCoordf){
+return 0;
+}
+if(s->exec==exec_legacy_ShadeModel){
+return 0;
+}
+if(s->exec==exec_legacy_StencilOp){
+return 0;
+}
+if(s->exec==exec_legacy_EnableClientState){
+return 0;
+}
+return s->exec==exec_check; }
+#endif
 static void q_capture_gl(void){real_gl_GetString=gl_GetString; real_gl_GetStringi=gl_GetStringi; real_gl_GetIntegerv=gl_GetIntegerv; real_gl_GetFloatv=gl_GetFloatv; real_gl_GetError=gl_GetError; real_gl_Finish=gl_Finish; real_gl_GenVertexArrays=gl_GenVertexArrays; real_gl_BindVertexArray=gl_BindVertexArray; real_gl_DeleteVertexArrays=gl_DeleteVertexArrays; real_gl_GenBuffers=gl_GenBuffers; real_gl_BindBuffer=gl_BindBuffer; real_gl_BufferData=gl_BufferData; real_gl_DeleteBuffers=gl_DeleteBuffers; real_gl_DisableVertexAttribArray=gl_DisableVertexAttribArray; real_gl_EnableVertexAttribArray=gl_EnableVertexAttribArray; real_gl_VertexAttribPointer=gl_VertexAttribPointer; real_gl_CreateShader=gl_CreateShader; real_gl_ShaderSource=gl_ShaderSource; real_gl_CompileShader=gl_CompileShader; real_gl_GetShaderiv=gl_GetShaderiv; real_gl_GetShaderInfoLog=gl_GetShaderInfoLog; real_gl_DeleteShader=gl_DeleteShader; real_gl_CreateProgram=gl_CreateProgram; real_gl_AttachShader=gl_AttachShader; real_gl_LinkProgram=gl_LinkProgram; real_gl_GetProgramiv=gl_GetProgramiv; real_gl_BindAttribLocation=gl_BindAttribLocation; real_gl_BindFragDataLocation=gl_BindFragDataLocation; real_gl_GetProgramInfoLog=gl_GetProgramInfoLog; real_gl_UseProgram=gl_UseProgram; real_gl_DeleteProgram=gl_DeleteProgram; real_gl_GetUniformLocation=gl_GetUniformLocation; real_gl_Uniform1i=gl_Uniform1i; real_gl_Uniform2f=gl_Uniform2f; real_gl_Uniform4f=gl_Uniform4f; real_gl_Uniform1f=gl_Uniform1f; real_gl_Uniform3f=gl_Uniform3f; real_gl_UniformMatrix3fv=gl_UniformMatrix3fv; real_gl_StencilFunc=gl_StencilFunc; real_gl_StencilOpSeparate=gl_StencilOpSeparate; real_gl_StencilMask=gl_StencilMask; real_gl_ClearStencil=gl_ClearStencil; real_gl_ColorMask=gl_ColorMask; real_gl_Scissor=gl_Scissor; real_gl_DrawArrays=gl_DrawArrays; real_gl_DrawBuffers=gl_DrawBuffers; real_gl_ReadBuffer=gl_ReadBuffer; real_gl_ActiveTexture=gl_ActiveTexture; real_gl_FramebufferTexture2D=gl_FramebufferTexture2D; real_gl_GenTextures=gl_GenTextures; real_gl_BindTexture=gl_BindTexture; real_gl_TexImage2D=gl_TexImage2D; real_gl_GetTexLevelParameteriv=gl_GetTexLevelParameteriv; real_gl_TexSubImage2D=gl_TexSubImage2D; real_gl_TexParameteri=gl_TexParameteri; real_gl_TexParameterf=gl_TexParameterf; real_gl_GenerateMipmap=gl_GenerateMipmap; real_gl_DeleteTextures=gl_DeleteTextures; real_gl_GenFramebuffers=gl_GenFramebuffers; real_gl_BindFramebuffer=gl_BindFramebuffer; real_gl_CheckFramebufferStatus=gl_CheckFramebufferStatus; real_gl_DeleteFramebuffers=gl_DeleteFramebuffers; real_gl_GenRenderbuffers=gl_GenRenderbuffers; real_gl_BindRenderbuffer=gl_BindRenderbuffer; real_gl_RenderbufferStorage=gl_RenderbufferStorage; real_gl_RenderbufferStorageMultisample=gl_RenderbufferStorageMultisample; real_gl_GetRenderbufferParameteriv=gl_GetRenderbufferParameteriv; real_gl_FramebufferRenderbuffer=gl_FramebufferRenderbuffer; real_gl_DeleteRenderbuffers=gl_DeleteRenderbuffers; real_gl_BlitFramebuffer=gl_BlitFramebuffer; real_gl_Viewport=gl_Viewport; real_gl_ClearColor=gl_ClearColor; real_gl_ClearDepth=gl_ClearDepth; real_gl_Clear=gl_Clear; real_gl_Enable=gl_Enable; real_gl_Disable=gl_Disable; real_gl_DepthMask=gl_DepthMask; real_gl_DepthFunc=gl_DepthFunc; real_gl_PolygonOffset=gl_PolygonOffset; real_gl_BlendFunc=gl_BlendFunc; real_gl_DrawElements=gl_DrawElements; real_gl_PixelStorei=gl_PixelStorei; real_gl_ReadPixels=gl_ReadPixels; real_gl_TexImage2DMultisample=gl_TexImage2DMultisample; real_gl_ProvokingVertex=gl_ProvokingVertex;}
 static void q_record_gl(void){if(real_gl_GetString)gl_GetString=rec_gl_GetString; if(real_gl_GetStringi)gl_GetStringi=rec_gl_GetStringi; if(real_gl_GetIntegerv)gl_GetIntegerv=rec_gl_GetIntegerv; if(real_gl_GetFloatv)gl_GetFloatv=rec_gl_GetFloatv; if(real_gl_GetError)gl_GetError=rec_gl_GetError; if(real_gl_Finish)gl_Finish=rec_gl_Finish; if(real_gl_GenVertexArrays)gl_GenVertexArrays=rec_gl_GenVertexArrays; if(real_gl_BindVertexArray)gl_BindVertexArray=rec_gl_BindVertexArray; if(real_gl_DeleteVertexArrays)gl_DeleteVertexArrays=rec_gl_DeleteVertexArrays; if(real_gl_GenBuffers)gl_GenBuffers=rec_gl_GenBuffers; if(real_gl_BindBuffer)gl_BindBuffer=rec_gl_BindBuffer; if(real_gl_BufferData)gl_BufferData=rec_gl_BufferData; if(real_gl_DeleteBuffers)gl_DeleteBuffers=rec_gl_DeleteBuffers; if(real_gl_DisableVertexAttribArray)gl_DisableVertexAttribArray=rec_gl_DisableVertexAttribArray; if(real_gl_EnableVertexAttribArray)gl_EnableVertexAttribArray=rec_gl_EnableVertexAttribArray; if(real_gl_VertexAttribPointer)gl_VertexAttribPointer=rec_gl_VertexAttribPointer; if(real_gl_CreateShader)gl_CreateShader=rec_gl_CreateShader; if(real_gl_ShaderSource)gl_ShaderSource=rec_gl_ShaderSource; if(real_gl_CompileShader)gl_CompileShader=rec_gl_CompileShader; if(real_gl_GetShaderiv)gl_GetShaderiv=rec_gl_GetShaderiv; if(real_gl_GetShaderInfoLog)gl_GetShaderInfoLog=rec_gl_GetShaderInfoLog; if(real_gl_DeleteShader)gl_DeleteShader=rec_gl_DeleteShader; if(real_gl_CreateProgram)gl_CreateProgram=rec_gl_CreateProgram; if(real_gl_AttachShader)gl_AttachShader=rec_gl_AttachShader; if(real_gl_LinkProgram)gl_LinkProgram=rec_gl_LinkProgram; if(real_gl_GetProgramiv)gl_GetProgramiv=rec_gl_GetProgramiv; if(real_gl_BindAttribLocation)gl_BindAttribLocation=rec_gl_BindAttribLocation; if(real_gl_BindFragDataLocation)gl_BindFragDataLocation=rec_gl_BindFragDataLocation; if(real_gl_GetProgramInfoLog)gl_GetProgramInfoLog=rec_gl_GetProgramInfoLog; if(real_gl_UseProgram)gl_UseProgram=rec_gl_UseProgram; if(real_gl_DeleteProgram)gl_DeleteProgram=rec_gl_DeleteProgram; if(real_gl_GetUniformLocation)gl_GetUniformLocation=rec_gl_GetUniformLocation; if(real_gl_Uniform1i)gl_Uniform1i=rec_gl_Uniform1i; if(real_gl_Uniform2f)gl_Uniform2f=rec_gl_Uniform2f; if(real_gl_Uniform4f)gl_Uniform4f=rec_gl_Uniform4f; if(real_gl_Uniform1f)gl_Uniform1f=rec_gl_Uniform1f; if(real_gl_Uniform3f)gl_Uniform3f=rec_gl_Uniform3f; if(real_gl_UniformMatrix3fv)gl_UniformMatrix3fv=rec_gl_UniformMatrix3fv; if(real_gl_StencilFunc)gl_StencilFunc=rec_gl_StencilFunc; if(real_gl_StencilOpSeparate)gl_StencilOpSeparate=rec_gl_StencilOpSeparate; if(real_gl_StencilMask)gl_StencilMask=rec_gl_StencilMask; if(real_gl_ClearStencil)gl_ClearStencil=rec_gl_ClearStencil; if(real_gl_ColorMask)gl_ColorMask=rec_gl_ColorMask; if(real_gl_Scissor)gl_Scissor=rec_gl_Scissor; if(real_gl_DrawArrays)gl_DrawArrays=rec_gl_DrawArrays; if(real_gl_DrawBuffers)gl_DrawBuffers=rec_gl_DrawBuffers; if(real_gl_ReadBuffer)gl_ReadBuffer=rec_gl_ReadBuffer; if(real_gl_ActiveTexture)gl_ActiveTexture=rec_gl_ActiveTexture; if(real_gl_FramebufferTexture2D)gl_FramebufferTexture2D=rec_gl_FramebufferTexture2D; if(real_gl_GenTextures)gl_GenTextures=rec_gl_GenTextures; if(real_gl_BindTexture)gl_BindTexture=rec_gl_BindTexture; if(real_gl_TexImage2D)gl_TexImage2D=rec_gl_TexImage2D; if(real_gl_GetTexLevelParameteriv)gl_GetTexLevelParameteriv=rec_gl_GetTexLevelParameteriv; if(real_gl_TexSubImage2D)gl_TexSubImage2D=rec_gl_TexSubImage2D; if(real_gl_TexParameteri)gl_TexParameteri=rec_gl_TexParameteri; if(real_gl_TexParameterf)gl_TexParameterf=rec_gl_TexParameterf; if(real_gl_GenerateMipmap)gl_GenerateMipmap=rec_gl_GenerateMipmap; if(real_gl_DeleteTextures)gl_DeleteTextures=rec_gl_DeleteTextures; if(real_gl_GenFramebuffers)gl_GenFramebuffers=rec_gl_GenFramebuffers; if(real_gl_BindFramebuffer)gl_BindFramebuffer=rec_gl_BindFramebuffer; if(real_gl_CheckFramebufferStatus)gl_CheckFramebufferStatus=rec_gl_CheckFramebufferStatus; if(real_gl_DeleteFramebuffers)gl_DeleteFramebuffers=rec_gl_DeleteFramebuffers; if(real_gl_GenRenderbuffers)gl_GenRenderbuffers=rec_gl_GenRenderbuffers; if(real_gl_BindRenderbuffer)gl_BindRenderbuffer=rec_gl_BindRenderbuffer; if(real_gl_RenderbufferStorage)gl_RenderbufferStorage=rec_gl_RenderbufferStorage; if(real_gl_RenderbufferStorageMultisample)gl_RenderbufferStorageMultisample=rec_gl_RenderbufferStorageMultisample; if(real_gl_GetRenderbufferParameteriv)gl_GetRenderbufferParameteriv=rec_gl_GetRenderbufferParameteriv; if(real_gl_FramebufferRenderbuffer)gl_FramebufferRenderbuffer=rec_gl_FramebufferRenderbuffer; if(real_gl_DeleteRenderbuffers)gl_DeleteRenderbuffers=rec_gl_DeleteRenderbuffers; if(real_gl_BlitFramebuffer)gl_BlitFramebuffer=rec_gl_BlitFramebuffer; if(real_gl_Viewport)gl_Viewport=rec_gl_Viewport; if(real_gl_ClearColor)gl_ClearColor=rec_gl_ClearColor; if(real_gl_ClearDepth)gl_ClearDepth=rec_gl_ClearDepth; if(real_gl_Clear)gl_Clear=rec_gl_Clear; if(real_gl_Enable)gl_Enable=rec_gl_Enable; if(real_gl_Disable)gl_Disable=rec_gl_Disable; if(real_gl_DepthMask)gl_DepthMask=rec_gl_DepthMask; if(real_gl_DepthFunc)gl_DepthFunc=rec_gl_DepthFunc; if(real_gl_PolygonOffset)gl_PolygonOffset=rec_gl_PolygonOffset; if(real_gl_BlendFunc)gl_BlendFunc=rec_gl_BlendFunc; if(real_gl_DrawElements)gl_DrawElements=rec_gl_DrawElements; if(real_gl_PixelStorei)gl_PixelStorei=rec_gl_PixelStorei; if(real_gl_ReadPixels)gl_ReadPixels=rec_gl_ReadPixels; if(real_gl_TexImage2DMultisample)gl_TexImage2DMultisample=rec_gl_TexImage2DMultisample; if(real_gl_ProvokingVertex)gl_ProvokingVertex=rec_gl_ProvokingVertex;}
 static void q_direct_gl(void){gl_GetString=real_gl_GetString; gl_GetStringi=real_gl_GetStringi; gl_GetIntegerv=real_gl_GetIntegerv; gl_GetFloatv=real_gl_GetFloatv; gl_GetError=real_gl_GetError; gl_Finish=real_gl_Finish; gl_GenVertexArrays=real_gl_GenVertexArrays; gl_BindVertexArray=real_gl_BindVertexArray; gl_DeleteVertexArrays=real_gl_DeleteVertexArrays; gl_GenBuffers=real_gl_GenBuffers; gl_BindBuffer=real_gl_BindBuffer; gl_BufferData=real_gl_BufferData; gl_DeleteBuffers=real_gl_DeleteBuffers; gl_DisableVertexAttribArray=real_gl_DisableVertexAttribArray; gl_EnableVertexAttribArray=real_gl_EnableVertexAttribArray; gl_VertexAttribPointer=real_gl_VertexAttribPointer; gl_CreateShader=real_gl_CreateShader; gl_ShaderSource=real_gl_ShaderSource; gl_CompileShader=real_gl_CompileShader; gl_GetShaderiv=real_gl_GetShaderiv; gl_GetShaderInfoLog=real_gl_GetShaderInfoLog; gl_DeleteShader=real_gl_DeleteShader; gl_CreateProgram=real_gl_CreateProgram; gl_AttachShader=real_gl_AttachShader; gl_LinkProgram=real_gl_LinkProgram; gl_GetProgramiv=real_gl_GetProgramiv; gl_BindAttribLocation=real_gl_BindAttribLocation; gl_BindFragDataLocation=real_gl_BindFragDataLocation; gl_GetProgramInfoLog=real_gl_GetProgramInfoLog; gl_UseProgram=real_gl_UseProgram; gl_DeleteProgram=real_gl_DeleteProgram; gl_GetUniformLocation=real_gl_GetUniformLocation; gl_Uniform1i=real_gl_Uniform1i; gl_Uniform2f=real_gl_Uniform2f; gl_Uniform4f=real_gl_Uniform4f; gl_Uniform1f=real_gl_Uniform1f; gl_Uniform3f=real_gl_Uniform3f; gl_UniformMatrix3fv=real_gl_UniformMatrix3fv; gl_StencilFunc=real_gl_StencilFunc; gl_StencilOpSeparate=real_gl_StencilOpSeparate; gl_StencilMask=real_gl_StencilMask; gl_ClearStencil=real_gl_ClearStencil; gl_ColorMask=real_gl_ColorMask; gl_Scissor=real_gl_Scissor; gl_DrawArrays=real_gl_DrawArrays; gl_DrawBuffers=real_gl_DrawBuffers; gl_ReadBuffer=real_gl_ReadBuffer; gl_ActiveTexture=real_gl_ActiveTexture; gl_FramebufferTexture2D=real_gl_FramebufferTexture2D; gl_GenTextures=real_gl_GenTextures; gl_BindTexture=real_gl_BindTexture; gl_TexImage2D=real_gl_TexImage2D; gl_GetTexLevelParameteriv=real_gl_GetTexLevelParameteriv; gl_TexSubImage2D=real_gl_TexSubImage2D; gl_TexParameteri=real_gl_TexParameteri; gl_TexParameterf=real_gl_TexParameterf; gl_GenerateMipmap=real_gl_GenerateMipmap; gl_DeleteTextures=real_gl_DeleteTextures; gl_GenFramebuffers=real_gl_GenFramebuffers; gl_BindFramebuffer=real_gl_BindFramebuffer; gl_CheckFramebufferStatus=real_gl_CheckFramebufferStatus; gl_DeleteFramebuffers=real_gl_DeleteFramebuffers; gl_GenRenderbuffers=real_gl_GenRenderbuffers; gl_BindRenderbuffer=real_gl_BindRenderbuffer; gl_RenderbufferStorage=real_gl_RenderbufferStorage; gl_RenderbufferStorageMultisample=real_gl_RenderbufferStorageMultisample; gl_GetRenderbufferParameteriv=real_gl_GetRenderbufferParameteriv; gl_FramebufferRenderbuffer=real_gl_FramebufferRenderbuffer; gl_DeleteRenderbuffers=real_gl_DeleteRenderbuffers; gl_BlitFramebuffer=real_gl_BlitFramebuffer; gl_Viewport=real_gl_Viewport; gl_ClearColor=real_gl_ClearColor; gl_ClearDepth=real_gl_ClearDepth; gl_Clear=real_gl_Clear; gl_Enable=real_gl_Enable; gl_Disable=real_gl_Disable; gl_DepthMask=real_gl_DepthMask; gl_DepthFunc=real_gl_DepthFunc; gl_PolygonOffset=real_gl_PolygonOffset; gl_BlendFunc=real_gl_BlendFunc; gl_DrawElements=real_gl_DrawElements; gl_PixelStorei=real_gl_PixelStorei; gl_ReadPixels=real_gl_ReadPixels; gl_TexImage2DMultisample=real_gl_TexImage2DMultisample; gl_ProvokingVertex=real_gl_ProvokingVertex;}

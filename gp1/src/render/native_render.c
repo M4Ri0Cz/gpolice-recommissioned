@@ -591,6 +591,9 @@ static int frontend_invalidate(void){
 }
 static int render_begin(gp_render_phase phase,int logical_width,int logical_height,const float clear_rgb[3]);
 int gp_render_begin(gp_render_phase phase,int logical_width,int logical_height,const float clear_rgb[3]){
+#ifdef GP_LIGHT_PROBE
+    if(phase==GP_RENDER_GAME)q_light_begin();else q_light.active=0;
+#endif
     gp_render_part_span span=gp_render_part_open();
     int ok=render_begin(phase,logical_width,logical_height,clear_rgb);
     gp_render_part_close(GP_PART_BEGIN,span);
@@ -665,6 +668,9 @@ int gp_render_end(void){
     r.frame_open=0;r.ready=1;r.info.submitted_frames++;
     if(!crt_compose(!r.frontend_reused))return 0;
     int ok=check_gl("end frame");
+#ifdef GP_LIGHT_PROBE
+    q_light_end();
+#endif
     if(ok && perf.enabled && r.frame_phase==GP_RENDER_GAME)
         perf.frame_end_ticks=SDL_GetPerformanceCounter()-perf_start;
     return ok;
@@ -1430,6 +1436,9 @@ void gp_render_debug_inject_gl_error(void){if(r.context&&owner())gl_Enable(0xfff
  * with direct calls while the render thread waits (render_queue.inc). */
 #define EXCLUSIVE(call) do { queue_exclusive_begin();int ok_=(call);queue_exclusive_end();return ok_; } while(0)
 int gp_render_read_rgb(uint8_t *pixels,size_t bytes){if(!owner())return 0;EXCLUSIVE(read_rgb_now(pixels,bytes));}
+#ifdef GP_LIGHT_PROBE
+#include "light_frame_replay.inc"
+#endif
 int gp_render_debug_depth_at(float logical_x,float logical_y,float *out){if(!owner())return 0;EXCLUSIVE(debug_depth_at_now(logical_x,logical_y,out));}
 int gp_render_debug_color_at(float logical_x,float logical_y,uint8_t rgba[4]){if(!owner())return 0;EXCLUSIVE(debug_color_at_now(logical_x,logical_y,rgba));}
 int gp_render_debug_color_region(int x0,int y0,int x1,int y1,uint8_t **rgba,size_t *pixels){if(!owner())return 0;EXCLUSIVE(debug_color_region_now(x0,y0,x1,y1,rgba,pixels));}

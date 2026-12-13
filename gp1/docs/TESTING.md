@@ -1,5 +1,18 @@
 # Native testing and manual handover
 
+`windows-bench-pace` executes nine bounded scripted-clock cases against the
+actual production pacing function, without SDL, a game process or hardware.
+[Deadline-safe pacing and test commands](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing--13-december-2026).
+
+
+Focused projection regressions are documented in [LIGHT-STREAKS](LIGHT-STREAKS.md).
+The `windows-light-projection-range` and `windows-light-projection-integration`
+CTest names cover pure arithmetic and reproducible lift integration. The latter
+and original-instruction replay require an owned supported OEM EXE. Synthetic
+pixel tests need no game run. Keep imported/generated data and all test outputs
+outside Git.
+
+
 For this source distribution, see [building and testing from your own disc](../BUILDING.md). Historical results below describe their recorded checkpoints.
 
 The controls regressions exercise two simultaneously attached SDL virtual pads. `native-control-menu-input` checks mouse OK and Cancel, reset, extra button capture, device selection, and keyboard navigation across the Debug controls divider on both tabs. `native-graphics-menu-integration` checks the generated callback that draws the original metallic title. The final release also ran in Original and Recommissioned styles on private displays. [Controls guide](CONTROL-SETUP.md) · [Release suite and visual checks (public measurements)](measurements/control-setup-layout-20261108.json)

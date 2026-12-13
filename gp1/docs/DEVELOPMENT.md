@@ -1,5 +1,23 @@
 # G-Police: Recommissioned development record
 
+## 13 December 2026 — benchmark pacing integration
+
+Prepared the accepted deadline-before-subtraction correction separately from
+the projection repair. Production function/test bytes are unchanged from the
+accepted implementation; private runtime evidence is not published. STEP,
+renderer and ordinary-play behaviour are outside this correction.
+[Behaviour and focused checks](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing--13-december-2026).
+
+
+## 13 December 2026 — projection repair integration
+
+Prepared the accepted Windows projection repair as one logical source change,
+covering both 48EF80 and 487988, with generation guards, focused tests and
+optional replay tool source. Private captures, logs, binaries and handoff records
+are excluded. No new gameplay run was performed for this integration.
+[Implementation and reproduction](LIGHT-STREAKS.md).
+
+
 ## 12 December 2026 — publication follow-up findings
 
 Verified the documented dependency bootstrap from empty project-local targets:

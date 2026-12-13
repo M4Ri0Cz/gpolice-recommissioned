@@ -562,6 +562,10 @@
     "abi": "arguments",
     "source": "src/projection.c"
   },
+  "gp_light_projection_limit": {
+    "abi": "arguments",
+    "source": "src/projection_range.h"
+  },
   "gp_render_haze_legacy_overlay": {
     "abi": "arguments",
     "source": "src/render/native_render.c"

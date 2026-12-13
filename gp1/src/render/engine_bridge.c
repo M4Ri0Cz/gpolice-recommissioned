@@ -14,6 +14,11 @@
 #include <time.h>
 
 static uint32_t menu_cursor_handle;
+#ifdef GP_LIGHT_PROBE
+extern void gp_native_light_probe_begin(int) __attribute__((weak));
+extern void gp_native_light_probe_end(void) __attribute__((weak));
+extern void gp_native_light_probe_source(uint32_t,uint32_t) __attribute__((weak));
+#endif
 void gp_native_engine_menu_cursor(uint32_t handle){menu_cursor_handle=handle;}
 static gp_engine_view active_view;static gp_render_phase active_phase;static int active;
 static struct {
@@ -149,6 +154,9 @@ int gp_native_engine_begin_phase(const gp_engine_view *view,const float clear_rg
         engine_perf.enabled=enabled&&!strcmp(enabled,"1");engine_perf.initialized=1;
     }
     active_view=*view;active_phase=phase;active=1;
+#ifdef GP_LIGHT_PROBE
+    if(gp_native_light_probe_begin)gp_native_light_probe_begin(phase==GP_RENDER_GAME);
+#endif
     gp_native_material_depth_layer(phase==GP_RENDER_GAME?1:0);
     gp_native_shadow_live_frame_begin(phase==GP_RENDER_GAME);
     return 1;
@@ -164,6 +172,9 @@ int gp_native_engine_end(void){
     active=0;
     gp_native_material_depth_layer(0);
     int ok=gp_render_end();
+#ifdef GP_LIGHT_PROBE
+    if(ok&&gp_native_light_probe_end)gp_native_light_probe_end();
+#endif
     gp_render_part_close(GP_PART_OVERLAY,span);
     if(ok){engine_perf_frame_end();if(game_pass_observer&&active_phase==GP_RENDER_GAME)game_pass_observer();
         if(survey_pass_end&&active_phase==GP_RENDER_GAME)survey_pass_end();if(after_frame)after_frame();}
@@ -707,6 +718,9 @@ static void textured_submit(uint32_t entry,uint32_t address,const gp_engine_text
         visibility=(fog<255?fog:255)/255.f;
     }
     uint64_t perf_d=perf_a?engine_perf_now():0;
+#ifdef GP_LIGHT_PROBE
+    if(gp_native_light_probe_source)gp_native_light_probe_source(entry,address);
+#endif
     if(!gp_native_material_draw_projected(texture.texture,!!(texture.flags&1),decoded->face.vertices,decoded->face.vertex_count,decoded->face.indices,decoded->face.index_count,visibility,fog_colour))reject(gp_render_error());
     if(perf_a)engine_perf_record(perf_a,perf_b,perf_c,perf_d,engine_perf_now());
 }

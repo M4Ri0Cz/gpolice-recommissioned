@@ -60,6 +60,22 @@ static struct {
     const char *sync_names[16];unsigned sync_counts[16];
 } q;
 static int queue_active(void){return q.mode!=Q_DIRECT&&!q.exclusive;}
+#ifdef GP_LIGHT_PROBE
+static struct { uint8_t *bytes;size_t used;int active,bad,on; } q_light;
+static int q_light_relocate(void *,const void *,size_t);
+static void q_light_begin(void){
+    static int configured;if(!configured){const char *v=getenv("GP_LIGHT_FRAME_REPLAY");q_light.on=v&&!strcmp(v,"1");configured=1;}
+    q_light.used=0;q_light.bad=0;q_light.active=q_light.on&&queue_active();
+    if(q_light.active&&!q_light.bytes){q_light.bytes=malloc(Q_CAPACITY);if(!q_light.bytes)abort();}
+}
+static void q_light_end(void){q_light.active=0;}
+static void q_light_copy(void *source,size_t bytes){
+    if(!q_light.active)return;
+    if(bytes>Q_CAPACITY-q_light.used){q_light.bad=1;return;}
+    if(!q_light_relocate(q_light.bytes+q_light.used,source,bytes))q_light.bad=1;
+    q_light.used+=bytes;
+}
+#endif
 
 static inline void q_pause(void){
 #if defined(__i386__)||defined(__x86_64__)
@@ -119,6 +135,9 @@ static void *q_alloc(void (*exec)(void *),size_t args,size_t payload,void **payl
     return q.ring+offset+Q_HEADER;
 }
 static void q_commit(void){
+#ifdef GP_LIGHT_PROBE
+    q_light_copy(q.ring+(q.head&(Q_CAPACITY-1)),q.open_size);
+#endif
     q.head+=q.open_size;q.commands++;q.bytes+=q.open_size;
     if((uint32_t)(q.head-q.published_local)>=Q_PUBLISH)q_publish();
 }
@@ -146,6 +165,9 @@ static void exec_sync(void *v){
 static int q_sync_reached(uint32_t seq){return (int32_t)(atomic_load(&q.sync_done)-seq)>=0;}
 static int q_error_report(void);
 static void q_sync(void (*fn)(void *),void *arg,const char *name){
+#ifdef GP_LIGHT_PROBE
+    if(q_light.active&&strncmp(name,"glGet",5)&&strncmp(name,"glRead",6)&&strcmp(name,"glFinish")&&strcmp(name,"glCheckFramebufferStatus"))q_light.bad=1;
+#endif
     q.syncs++;
     if(q.stats){
         unsigned i=0;while(i<16&&q.sync_names[i]&&q.sync_names[i]!=name)i++;

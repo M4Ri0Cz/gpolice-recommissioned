@@ -1,5 +1,11 @@
 # Engine architecture and ownership
 
+Current object projection adds an arguments-only range helper before the
+existing setup loops in 48EF80 and 487988. It leaves guest register ownership
+and the native rendering architecture intact. The registered handoff count is
+159. [Projection range integration](LIGHT-STREAKS.md).
+
+
 ## Ownership of high-density draw preparation — 8 November 2026
 
 The linked-face bridge decodes the guest edge stream, validates the whole face and hands the renderer its counted vertex and index spans. The texture owner resolves a resident handle and revision before attempting a staged upload. The OpenGL stream can reuse equivalent state only between consecutive ordinary draws within one flush. The vehicle-shadow collector supplies rotated caster bounds in world coordinates. The stencil renderer projects them at the flat receiver's height to bound its clears and composites. For mixed heights the persistent high stencil bit represents coverage across batches. The fold pass updates that bit and clears the seven temporary winding bits together. [Render-path details](TRAFFIC-DENSITY-20261106.md) · [Shadow projection](SHADOWS.md)

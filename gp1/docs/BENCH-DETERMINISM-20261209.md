@@ -14,6 +14,41 @@ Each finding is labelled by how it is known:
 * **Static:** read from the lifted code in `generated/` without running it.
 * **Lead:** a plausible explanation that no experiment has tested.
 
+## Deadline-safe pacing — 13 December 2026
+
+The benchmark-only `GP_BENCH_PACE_MS` wait now checks whether a newly sampled
+performance counter has reached its deadline before subtracting unsigned
+values. A 1 ms sleep can wake after the deadline; the old subtraction could
+wrap and keep sleeping. This correction retains the final sub-2-ms spin, first
+and late-frame handling and nominal deadline update. `GP_BENCH_STEP_MS`, the
+simulation clock and environment validation are unchanged. PACE still requires
+STEP. With PACE Off or a non-game frame, no pacing counter is read and no wait
+is introduced; ordinary STEP Off / PACE Off play is unchanged.
+
+The small production `pace()` implementation is included from `src/bench_pace.inc`
+so `tests/bench_pace.c` exercises the same function with scripted clock values.
+Nine cases cover a sleep overshoot, before/exactly-at/after deadline, final short
+spin, first/late/exact-next entry and disabled/non-game paths. The original loop
+fails the same negative control by trying to sleep again after the deadline.
+Use the configured Windows builds from the root [build guide](../../BUILDING.md):
+
+```powershell
+cmake --build build/windows-debug --target windows-bench-pace --parallel 1
+ctest --test-dir build/windows-debug -R "^windows-bench-pace$" --output-on-failure --parallel 1
+cmake --build build/windows-release --target windows-bench-pace --parallel 1
+ctest --test-dir build/windows-release -R "^windows-bench-pace$" --output-on-failure --parallel 1
+```
+
+Windows technical and gameplay acceptance of this implementation was reported
+by the project owner. Its focused Debug/Release tests passed, and a prior private
+STEP 14 ms / PACE 14 ms mission 9 route completed with all 128 captures and normal
+shutdown. Readbacks/file I/O can exceed the nominal frame budget: PACE does not
+guarantee real-time simulation under every load. These are functionality checks,
+not completed-GPU throughput measurements. No gameplay was repeated for public
+integration preparation, no Linux runtime validation is claimed, and this fix
+does not resolve unrelated renderer stability findings. The earlier experiments
+below keep their original dates and scope.
+
 ## Summary
 
 The stage 3 shadow flights of 8 December varied by up to 38 % in the city-turn section between flights of the same player. Three separate causes were found.

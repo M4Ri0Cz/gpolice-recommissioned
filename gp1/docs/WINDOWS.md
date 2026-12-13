@@ -1,5 +1,16 @@
 # Windows source development
 
+## Projection correction integration
+
+The accepted projection repair guards both OEM object-setup paths through the
+existing reproducible lift pipeline. The current handoff count is 159; the
+original publication table's 158 below is retained historical evidence.
+[Implementation and targeted tests](LIGHT-STREAKS.md). Project-owner-reported
+Windows technical/gameplay acceptance applies to the approved implementation;
+this publication candidate preserves its source bytes but is not a new binary
+or campaign acceptance result. Linux runtime validation is not claimed.
+
+
 This fork integrates GP1 from public upstream Beta 3
 `084455cc868afd4263c7ea6ecf2c9ea7574f9d8b`. [Windows build instructions](../../BUILDING.md)
 and [running/profiles](../../INSTALL.md) are the active Windows entry points.

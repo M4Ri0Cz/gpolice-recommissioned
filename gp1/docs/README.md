@@ -1,5 +1,15 @@
 # G-Police: Recommissioned documentation index
 
+[Deadline-safe benchmark pacing](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing--13-december-2026):
+accepted unsigned-overshoot correction, nine scripted-clock cases and unchanged
+STEP/PACE Off behaviour.
+
+
+[Projection range correction](LIGHT-STREAKS.md): accepted Windows light-streak
+repair, four guarded instruction sites, focused reproduction tests and optional
+bounded image/draw replay. Linux runtime validation is not claimed.
+
+
 ## Windows fork
 
 [Current Windows development](WINDOWS.md), [Windows build](../../BUILDING.md) and [installation/running status](../../INSTALL.md). Existing Linux feature guides below remain available; their installer and GP2/GPed support claims do not apply to Windows.

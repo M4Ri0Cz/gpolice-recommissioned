@@ -50,16 +50,7 @@ static SDL_atomic_t virtual_ms,reads_since_present,stall_advances;
  * timing. Needs GP_BENCH_STEP_MS. */
 static unsigned pace_ms;
 static uint64_t pace_last;
-static void pace(int game){
-    if(!pace_ms||!game)return;
-    const uint64_t now=SDL_GetPerformanceCounter(),span=frequency*pace_ms/1000u;
-    if(pace_last&&now-pace_last<span){
-        const uint64_t until=pace_last+span;
-        for(uint64_t left=until-now;left*1000u/frequency>=2u;left=until-SDL_GetPerformanceCounter())SDL_Delay(1);
-        while(SDL_GetPerformanceCounter()<until){}
-        pace_last=until;
-    } else pace_last=now;
-}
+#include "bench_pace.inc"
 /* With a fixed step, the steps after the first until-game run in the
  * presentation hook, timed in game milliseconds, so every key reaches the same
  * frame in every run. handoff holds that step's index + 1 once the input
