@@ -499,6 +499,8 @@ if(GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/integrate_register_handoffs.py" --check)
 
       # Pure geometry plus a short hidden-context regression of the real renderer.
+      add_executable(windows-bench-pace tests/bench_pace.c)
+      add_test(NAME windows-bench-pace COMMAND windows-bench-pace)
       add_executable(windows-light-projection-range tests/projection_range.c)
       target_include_directories(windows-light-projection-range PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
       add_test(NAME windows-light-projection-range COMMAND windows-light-projection-range)

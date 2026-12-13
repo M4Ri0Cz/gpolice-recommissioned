@@ -1,5 +1,10 @@
 # Native testing and manual handover
 
+`windows-bench-pace` executes nine bounded scripted-clock cases against the
+actual production pacing function, without SDL, a game process or hardware.
+[Deadline-safe pacing and test commands](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing--13-december-2026).
+
+
 Focused projection regressions are documented in [LIGHT-STREAKS](LIGHT-STREAKS.md).
 The `windows-light-projection-range` and `windows-light-projection-integration`
 CTest names cover pure arithmetic and reproducible lift integration. The latter

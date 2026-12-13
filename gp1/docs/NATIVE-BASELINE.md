@@ -1,5 +1,11 @@
 # G-Police: Recommissioned — active native baseline
 
+**Benchmark pacing correction.** The accepted Windows pacer checks its deadline
+before unsigned subtraction after a sleep. STEP/PACE Off behaviour and the
+simulation/rendering code are unchanged. [Pacing semantics, tests and scope](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing--13-december-2026).
+No new gameplay or Linux runtime result is implied by this source integration.
+
+
 **Projection overflow correction.** The accepted Windows implementation now
 guards both object setup paths before their original range-reduction loops;
 the source pipeline has 159 native handoffs and 37 guarded comparison copies.
