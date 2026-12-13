@@ -5,6 +5,11 @@ embed_settings_face(SettingsTitles.bin settings_title_data.h)
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/settings")
 set_property(SOURCE src/graphics_menu.c tests/graphics_menu_input.c APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
 set(CMAKE_C_STANDARD 11)
+option(GPOLICE_LIGHT_PROBE "Build bounded private light-streak observation (not a benchmark)" OFF)
+if(GPOLICE_LIGHT_PROBE)
+  set_property(SOURCE src/render/engine_bridge.c src/render/engine_live_material.c src/render/native_render.c
+    APPEND PROPERTY COMPILE_DEFINITIONS GP_LIGHT_PROBE=1)
+endif()
 
 option(GPOLICE_BUILD_GAME "Build the native Linux game and its existing test suite" ON)
 option(GPOLICE_BUILD_WINDOWS_MEMORY_TEST "Build isolated Windows HLE and VM component tests" OFF)
@@ -494,6 +499,12 @@ if(GPOLICE_BUILD_WINDOWS_MEMORY_TEST)
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/integrate_register_handoffs.py" --check)
 
       # Pure geometry plus a short hidden-context regression of the real renderer.
+      add_executable(windows-light-projection-range tests/projection_range.c)
+      target_include_directories(windows-light-projection-range PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+      add_test(NAME windows-light-projection-range COMMAND windows-light-projection-range)
+      add_test(NAME windows-light-projection-integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_projection_range_integration.py"
+        --exe "${CMAKE_CURRENT_SOURCE_DIR}/local/oem-disc/GPOLICE.EXE")
       add_executable(windows-hud-scan-test tests/hud_scan.c)
       target_include_directories(windows-hud-scan-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
       target_compile_options(windows-hud-scan-test PRIVATE -UNDEBUG)

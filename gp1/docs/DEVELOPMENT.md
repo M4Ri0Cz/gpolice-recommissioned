@@ -1,5 +1,14 @@
 # G-Police: Recommissioned development record
 
+## 13 December 2026 — projection repair integration
+
+Prepared the accepted Windows projection repair as one logical source change,
+covering both 48EF80 and 487988, with generation guards, focused tests and
+optional replay tool source. Private captures, logs, binaries and handoff records
+are excluded. No new gameplay run was performed for this integration.
+[Implementation and reproduction](LIGHT-STREAKS.md).
+
+
 ## 12 December 2026 — publication follow-up findings
 
 Verified the documented dependency bootstrap from empty project-local targets:

@@ -1,5 +1,13 @@
 # G-Police: Recommissioned — active native baseline
 
+**Projection overflow correction.** The accepted Windows implementation now
+guards both object setup paths before their original range-reduction loops;
+the source pipeline has 159 native handoffs and 37 guarded comparison copies.
+This integration preparation preserves the accepted code and tests, without a
+new gameplay rerun. [Cause, generation, tests and limits](LIGHT-STREAKS.md).
+Linux runtime validation and universal graphical acceptance are not implied.
+
+
 ## Windows fork status
 
 The Windows fork uses the public upstream Beta 3 renderer with preserved guest safety/ABI and separate Windows build adapters. [Current Windows notes](WINDOWS.md) and the [root README](../../README.md) distinguish preceding technical QA/performance evidence from new source-build and full-campaign gameplay acceptance. Graphical artifacts remain open; there is no public Windows installer or GP2/GPed port. Earlier platform-specific results below retain their original scope.

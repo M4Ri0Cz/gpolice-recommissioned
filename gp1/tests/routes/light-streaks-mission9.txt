@@ -1,0 +1,27 @@
+section boot
+menu
+tap L
+tap Down
+tap Down
+tap Down
+tap Down
+tap Down
+tap Down
+tap Down
+tap Down
+tap Return
+until-game Return 1500 180000
+until-world 100 1000 120000
+sleep 2000
+capture mission9
+section look
+down Up
+sleep 1200
+up Up
+down D
+sleep 3000
+up D
+capture sky
+sleep 5000
+capture sky-later
+quit

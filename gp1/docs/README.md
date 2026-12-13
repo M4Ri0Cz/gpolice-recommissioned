@@ -1,5 +1,10 @@
 # G-Police: Recommissioned documentation index
 
+[Projection range correction](LIGHT-STREAKS.md): accepted Windows light-streak
+repair, four guarded instruction sites, focused reproduction tests and optional
+bounded image/draw replay. Linux runtime validation is not claimed.
+
+
 ## Windows fork
 
 [Current Windows development](WINDOWS.md), [Windows build](../../BUILDING.md) and [installation/running status](../../INSTALL.md). Existing Linux feature guides below remain available; their installer and GP2/GPed support claims do not apply to Windows.

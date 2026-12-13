@@ -169,6 +169,28 @@ def main():
             out.append(text)
     # Capture and switch every pointer. The legacy state filter's wrappers are
     # removed before and restored after by the caller.
+    out.append('#ifdef GP_LIGHT_PROBE')
+    out.append('static int q_light_relocate(void *dst,const void *src,size_t bytes){')
+    out.append('q_header *d=dst;const q_header *s=src;memcpy(dst,src,bytes);')
+    for prefix, items in groups:
+        for ret,name,types in items:
+            kind=policy(name,ret,types)
+            if kind=='sync':continue
+            p=f'{prefix}_{name}'
+            out.append(f'if(s->exec==exec_{p}){{')
+            if prefix!='gl' or name.startswith(('Delete','Create','Compile','Link')):
+                out.append('return 0;')
+            elif kind=='copy':
+                k,_=COPY[name]
+                out.append(f'q_args_{p} *a=(void *)((uint8_t *)d+Q_HEADER);')
+                out.append(f'const q_args_{p} *b=(const void *)((const uint8_t *)s+Q_HEADER);')
+                out.append(f'uintptr_t ptr=(uintptr_t)b->a{k},base=(uintptr_t)src;')
+                out.append(f'if(ptr>=base&&ptr<base+bytes)a->a{k}=(void *)((uint8_t *)dst+ptr-base);else if(ptr)return 0;')
+                out.append('return 1;')
+            else:out.append('return 1;')
+            out.append('}')
+    out.append('return s->exec==exec_check; }')
+    out.append('#endif')
     for prefix, items in groups:
         cap = ' '.join(f'real_{prefix}_{n}={prefix}_{n};' for _, n, _ in items)
         rec = ' '.join(f'if(real_{prefix}_{n}){prefix}_{n}=rec_{prefix}_{n};' for _, n, _ in items)

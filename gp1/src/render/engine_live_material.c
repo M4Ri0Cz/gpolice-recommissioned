@@ -11,6 +11,9 @@ static effect_draw_key effect_seen[4096];
 static unsigned effect_seen_count;
 static int effect_trace,bloom_trace;
 static unsigned depth_layer;
+#ifdef GP_LIGHT_PROBE
+#include "light_probe.inc"
+#endif
 typedef struct { const gp_bloom_plain_source *source; uint32_t indices[8]; } plain_scope;
 static plain_scope plain_stack[32];
 static unsigned plain_depth;
@@ -94,6 +97,10 @@ static void observe(const gp_render_material *material,uint32_t texture,int keye
 }
 static int draw(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,float visibility,const uint8_t fog[3],int projected,float emission){
     gp_render_material material=draw_material(texture,keyed_texture,v,n,projected,emission);const uint8_t black[3]={0};
+#ifdef GP_LIGHT_PROBE
+    light_probe_draw(&material,texture,v,n,projected);
+    gp_native_light_probe_source(0,0);
+#endif
     observe(&material,texture,keyed_texture,v,n,idx,ni,projected);
     if(effect_trace&&texture&&material.blend!=GP_BLEND_OFF&&n){
         unsigned i=0;
@@ -130,6 +137,9 @@ int gp_native_material_draw_projected_fans(const gp_render_material *material,ui
     const uint8_t black[3]={0};
     for(size_t i=0;i<count;i++){
         const size_t n=fans[i].count;
+#ifdef GP_LIGHT_PROBE
+        light_image_draw(material,texture,fans[i].vertices,n,1);
+#endif
         observe(material,texture,keyed_texture,fans[i].vertices,n,fan,n>=3&&n<=8?(n-2)*3:0,1);
     }
     return gp_render_draw_fans(material,texture,fans,count,visibility,fog?fog:black);

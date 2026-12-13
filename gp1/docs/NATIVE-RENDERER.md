@@ -1,5 +1,12 @@
 # Direct native renderer
 
+The [projection range correction](LIGHT-STREAKS.md) prevents malformed source
+coordinates before GL submission; it does not filter suspect geometry in the
+renderer. Optional image/draw replay is compiled out unless explicitly enabled
+with `GPOLICE_LIGHT_PROBE`. Captured images and diagnostic runs are not FPS
+benchmarks or proof that all graphical artifacts are absent.
+
+
 ## Ordered draw submission and vehicle shadows — 8 November 2026
 
 Each stream flush applies the full state to the first ordinary draw. Consecutive draws reuse matching material uniforms, texture bindings, emission buffers and depth/blend settings. The smoke pass owns its bindings and ends this reuse. World geometry and vehicle faces keep their submission order. The mixed-height shadow pass resets its stencil winding counters as it folds each batch into the union. The flat shadow pass uses a tighter scissor rectangle when all receiving heights agree and a conservative caster projection is available. [Traffic render path](TRAFFIC-DENSITY-20261106.md) · [Shadow bounds and fallback](SHADOWS.md) · [4K performance and haze timing](TRAFFIC-SHADOW-4K-20261108.md)
