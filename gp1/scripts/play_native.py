@@ -8,6 +8,7 @@ from pathlib import Path
 import argparse
 import contextlib
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -172,7 +173,7 @@ def preflight(snapshot,data,saves,binary):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--snapshot',type=Path,default=ROOT/'local/original-v2.gpn')
-    parser.add_argument('--data',type=Path,default=ROOT/'local/data-view-v2')
+    parser.add_argument('--data',type=Path,help="Use an explicit game-data directory instead of the installed campaign")
     parser.add_argument('--saves',type=Path,default=ROOT/'local/play-saves')
     parser.add_argument('--video',choices=['auto','wayland','x11'],default='auto')
     parser.add_argument('--audio',choices=['system','isolated'],default='system')
@@ -185,6 +186,22 @@ def main():
     parser.add_argument('--32', dest='bits32', action='store_true', help='use the separate build32 executable')
     parser.add_argument('--legacy', action='store_true', help='use a separate GPoliceLegacy.ini for OpenGL 1.4 hardware')
     args=parser.parse_args()
+    # An optional application-local i386 bundle belongs to the 32-bit player only.
+    if args.bits32:
+        libraries = ROOT / "build32/local-libs/lib/i386-linux-gnu"
+        if libraries.is_dir():
+            previous = os.environ.get("LD_LIBRARY_PATH")
+            os.environ["LD_LIBRARY_PATH"] = str(libraries) + (os.pathsep + previous if previous else "")
+    if args.data is None:
+        args.data = ROOT / 'local/data-view-v2'
+        maps = Path(os.environ.get('GP1_CAMPAIGN_MAPS', ROOT / 'maps'))
+        if (maps / '.current').is_dir():
+            # Remain pinned while the child reads and streams this campaign.
+            readers = (maps / '.readers').open('rb')
+            fcntl.flock(readers, fcntl.LOCK_SH)
+            native = (maps / '.current').resolve(strict=True) / '.native/data'
+            if native.is_dir():
+                args.data = native
     try:report=preflight(args.snapshot,args.data,args.saves,ROOT/('build32/gpolice-native' if args.bits32 else 'build/gpolice-native'))
     except (OSError,ValueError) as error:
         if not args.check and args.notification=='auto':show_failure('G-Police: Recommissioned could not start.\n\n'+str(error))

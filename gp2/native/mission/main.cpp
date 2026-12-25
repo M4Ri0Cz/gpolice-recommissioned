@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "gped_connections.hpp"
 #include "crash_log.hpp"
 #include "video.hpp"
 #include "display.hpp"
@@ -13,6 +14,7 @@
 #include "frontend_blur.hpp"
 #include "mission_loading.hpp"
 #include "loading_art.hpp"
+#include "presentation.hpp"
 #include <future>
 #include <unistd.h>
 #include <spawn.h>
@@ -35,6 +37,29 @@ using namespace woj::mission;
 namespace fs=std::filesystem;
 namespace display=woj::display;
 namespace {
+// HD presentation (docs/GRAPHICS-SETUP.md#hd-presentation). The runtime
+// settings take what this system can show; the INI keeps the player's choice.
+// parsed: the settings were just read from the INI and hold the saved choice.
+void settle_presentation(display::Settings& s,bool parsed) {
+    static display::Settings saved;
+    if(parsed)saved=s;
+    display::Settings want=s;
+    want.crt=saved.crt;want.hd_menu_fonts=saved.hd_menu_fonts;want.hd_hud_fonts=saved.hd_hud_fonts;want.hd_instruments=saved.hd_instruments;
+    static std::vector<std::string> reported;
+    const auto lines=presentation::report(want,presentation::current());
+    if(lines!=reported) {
+        for(const auto& line:lines)std::cerr<<"[presentation] "<<line<<'\n';
+        reported=lines;
+    }
+    s=presentation::shown(want,presentation::current());
+}
+// The lettering the renderer loaded beside its hud.bin.
+std::string font_problem(const Renderer& renderer,const fs::path& hud) {
+    if(renderer.has_font_pack())return {};
+    std::error_code ec;
+    return fs::exists(hud.parent_path()/"fonts.bin",ec)?"HD fonts damaged: run ./play to prepare them":
+                                                       "HD fonts missing: run ./play to prepare them";
+}
 struct SDLGuard {
     explicit SDLGuard(Uint32 flags=SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_GAMECONTROLLER) {
         // Set before SDL video initialization so GP2 groups separately from GP1.
@@ -120,6 +145,7 @@ std::vector<std::string> parse_options(int argc,char** argv,LaunchOptions& o) {
         else if(a=="--traffic-density")check(display::parse_traffic_density(value(a),o.overrides));
         else if(a=="--gamma")check(display::parse_gamma(value(a),o.overrides));
         else if(a=="--haze")check(display::parse_haze(value(a),o.overrides));
+        else if(a=="--effects")check(display::parse_effects(value(a),o.overrides));
         else if(a=="--haze-strength")check(display::parse_haze_strength(value(a),o.overrides));
         else if(a=="--shadows")check(display::parse_shadows(value(a),o.overrides));
         else if(a=="--shadow-distance")check(display::parse_shadow_distance(value(a),o.overrides));
@@ -325,7 +351,7 @@ int list_modes(const LaunchOptions& o) {
 
 int set_display(const LaunchOptions& o) {
     if(o.no_config)throw std::runtime_error("--set-display needs a configuration file");
-    if(!o.overrides.any())throw std::runtime_error("--set-display needs --resolution, --fullscreen, --windowed, --aspect, --hud-lines, --hd-instruments, --phosphor-intensity, --monitor, --gameplay-view, --cockpit, --fov, --vsync, --anti-aliasing, --texture-filtering, --frame-rate, --frame-queue, --show-fps, --view-depth, --unlocked-draw-distance, --unlocked-distance-units, --extend-civilian-range, --full-detail, --traffic-density, --gamma, --haze, --haze-strength, --blur-mode, --blur-intensity, --bloom, --bloom-strength, --shadows, --shadow-distance or --shadow-opacity");
+    if(!o.overrides.any())throw std::runtime_error("--set-display needs --resolution, --fullscreen, --windowed, --aspect, --hud-lines, --hd-instruments, --phosphor-intensity, --monitor, --gameplay-view, --cockpit, --fov, --vsync, --anti-aliasing, --texture-filtering, --frame-rate, --frame-queue, --show-fps, --view-depth, --unlocked-draw-distance, --unlocked-distance-units, --extend-civilian-range, --full-detail, --traffic-density, --gamma, --haze, --haze-strength, --effects, --blur-mode, --blur-intensity, --bloom, --bloom-strength, --shadows, --shadow-distance or --shadow-opacity");
     const auto loaded=display::load(o.config,true);
     report_problems(loaded);
     if(!loaded.parsed.supported)throw std::runtime_error(loaded.path.string()+" uses a newer schema; it was not changed");
@@ -370,7 +396,7 @@ void forward_launch_options(const LaunchOptions& options,const fs::path& config,
         {"ExtendCivilianRange","--extend-civilian-range"},{"LineWidth","--hud-lines"},{"PhosphorIntensity","--phosphor-intensity"},
         {"BlurMode","--blur-mode"},{"BlurIntensity","--blur-intensity"},{"VSyncMode","--vsync"},{"AntiAliasing","--anti-aliasing"},{"TextureFilteringMode","--texture-filtering"},
         {"FrameRate","--frame-rate"},{"FrameQueue","--frame-queue"},{"FullDetail","--full-detail"},
-        {"TrafficDensity","--traffic-density"},{"GammaCorrection","--gamma"},{"Haze","--haze"},
+        {"TrafficDensity","--traffic-density"},{"GammaCorrection","--gamma"},{"Haze","--haze"},{"Effects","--effects"},
         {"HazeStrength","--haze-strength"},{"ShowFPS","--show-fps"},{"Setting","--shadows"},
         {"DrawDistancePercent","--shadow-distance"},{"OpacityPercent","--shadow-opacity"},
         {"SoftnessPixels","--shadow-softness"},{"Enabled","--bloom"},{"Strength","--bloom-strength"}
@@ -647,6 +673,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         }
         graphics_pacing_changed|=sync_changed;
         settings=next_settings;
+        settle_presentation(settings,true);
         monitor.set_enabled(settings.crt);
         renderer.set_menu_fonts(settings.hd_menu_fonts);
         std::cerr<<"[graphics] Graphics Setup saved "<<changes.size()<<" settings; view depth "
@@ -660,7 +687,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         audio.select_remaster(remastered);
         try {display::save_text(control_config.config,old,updated);}
         catch(...) {audio.select_remaster(settings.remastered_sound);throw;}
-        settings=display::parse(updated).settings;display::apply(settings,options.overrides);
+        settings=display::parse(updated).settings;display::apply(settings,options.overrides);settle_presentation(settings,true);
         control_config.settings=woj::controls::parse(updated).settings;controls.menu_settings(control_config.settings);
         audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
     };
@@ -670,7 +697,7 @@ void bind_menu_settings(MainMenu::Host& menu_host,LaunchOptions& options,LaunchC
         const auto updated=display::apply_changes(old,{{"Display","ScreenOffsetX",std::to_string(x)},
                                                      {"Display","ScreenOffsetY",std::to_string(y)}});
         display::save_text(control_config.config,old,updated);
-        settings=display::parse(updated).settings;display::apply(settings,options.overrides);
+        settings=display::parse(updated).settings;display::apply(settings,options.overrides);settle_presentation(settings,true);
     };
 }
 void frontend_movie(int number,const std::string& page,LaunchOptions& options,display::Settings& settings,
@@ -774,6 +801,10 @@ fs::path preflight(const std::string& mode,LaunchOptions& options,LaunchControls
     audio.select_remaster(settings.remastered_sound);
     audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
     Renderer renderer(window.get(),empty,catalogue/"hud.bin",0,false,true);
+    presentation::current().fonts=font_problem(renderer,catalogue/"hud.bin");
+    presentation::current().menu_art=presentation::menu_art_problem(catalogue);
+    settle_presentation(settings,false);
+    monitor.set_enabled(settings.crt);
     renderer.set_menu_fonts(settings.hd_menu_fonts);
     renderer.set_presentation({settings.aspect==display::AspectRatio::automatic,settings.hud_lines==display::HudLines::scaled,
         settings.cockpit==display::Cockpit::completed,settings.fov_degrees,settings.full_detail,settings.hd_instruments,settings.phosphor_intensity});
@@ -909,7 +940,11 @@ int run(int argc,char** argv) {
     if(arg(0)=="--set-display" && args.size()==1) return set_display(options);
     if(args.size()==4 && arg(0)=="--video") {
         LaunchControls controls;
-        const auto settings=launch_settings(options,&controls,"movie cache="+fs::path(args[1]).filename().string());
+        auto settings=launch_settings(options,&controls,"movie cache="+fs::path(args[1]).filename().string());
+        // The movie window has no lettering to check; the monitor checks its OpenGL.
+        presentation::current().monitor=presentation::monitor_problem();
+        presentation::current().menu_art=presentation::menu_art_problem(options.menu_assets);
+        settle_presentation(settings,true);
         crash_activity("movie startup cache="+fs::path(args[1]).filename().string());
         crash_operation("movie");
         const int result=run_video(args[1],args[2],args[3],settings,controls.settings,options.camera);
@@ -1030,6 +1065,13 @@ int run(int argc,char** argv) {
     woj::campaign::Profile campaign=options.campaign_state.empty()?woj::campaign::Profile{}:woj::campaign::decode(options.campaign_state);
     if(loaded_save)campaign=loaded_save->effective_profile();
     if(options.campaign_state.empty() && !loaded_save)campaign.difficulty=options.difficulty;
+    {
+        auto& files=presentation::current();
+        files.opengl=query_caps().post_processing?"":"Recommissioned needs OpenGL 3.0";
+        files.monitor=presentation::monitor_problem();
+        files.menu_art=presentation::menu_art_problem(options.menu_assets);
+        settle_presentation(settings,true);
+    }
     Monitor monitor(options.camera,settings.crt);
     const bool deferred=args[1].rfind("prepare-",0)==0;
     const bool from_review=deferred && args[1]!="prepare-direct";
@@ -1061,11 +1103,28 @@ int run(int argc,char** argv) {
     crash_operation("mission audio loading");
     MissionAudio audio(assets/"audio",settings.remastered_sound);
     audio.levels(settings.music_volume,settings.sfx_volume,settings.speech_volume,settings.sound_mode);
-    const auto civilians=civilian_range(view_range(settings),settings.extend_civilian_range);
+    // GPed writes these per-run preferences beside the compiled combined map.
+    // Never apply them to a campaign, or read them from portable map JSON.
+    auto range_for_play=view_range(settings);
+    int animation_step=1, flare=0;
+    if(fs::exists(assets/"custom-map.txt") && fs::exists(assets/"custom-graphics.txt")) {
+        std::ifstream profile(assets/"custom-graphics.txt");
+        int distance=0;
+        if(!(profile>>distance>>animation_step>>flare) || (distance && (distance<50000 || distance>8388608)) ||
+           (animation_step!=1 && animation_step!=2 && animation_step!=4 && animation_step!=0) ||
+           (flare!=0 && flare!=1))
+            throw std::runtime_error("Invalid GPed graphics settings");
+        if(distance && !range_for_play.unlocked)range_for_play=view_range(distance);
+        std::cerr<<"[graphics] GPed animation step "<<animation_step<<", lens flare "<<flare<<'\n';
+    }
+    const auto civilians=civilian_range(range_for_play,settings.extend_civilian_range);
     loading.service(11);
     std::function<void()> service;
     if(deferred)service=[&]{loading.service(11);};
     Renderer renderer(window.get(),world,assets/"hud.bin",settings.gamma,settings.hd_hud_fonts,false,service);
+    presentation::current().fonts=font_problem(renderer,assets/"hud.bin");
+    settle_presentation(settings,false);
+    monitor.set_enabled(settings.crt);
     renderer.set_menu_fonts(settings.hd_menu_fonts);
     renderer.use_monitor(monitor);
     std::cerr<<"[graphics] Gamma correction: "<<display::gamma_to_string(settings.gamma)<<" (texture palettes)\n";
@@ -1073,8 +1132,17 @@ int run(int argc,char** argv) {
                                settings.cockpit==display::Cockpit::completed,settings.fov_degrees,settings.full_detail,settings.hd_instruments,settings.phosphor_intensity});
     loading.service(12);
     if(deferred)service=[&]{loading.service(12);};
-    renderer.set_graphics(settings.antialiasing,settings.filtering,view_range(settings),settings.haze,settings.bloom,settings.bloom_strength,service);
+    renderer.set_graphics(settings.antialiasing,settings.filtering,range_for_play,settings.haze,settings.bloom || flare,
+                          settings.bloom?settings.bloom_strength:0,service);
+    renderer.set_map_effects(animation_step,flare!=0);
+    if(flare && !renderer.bloom())std::cerr<<"[graphics] Lens flare unavailable without the emission buffer\n";
     renderer.set_haze_strength(settings.haze_strength);
+    // [Graphics] Effects (docs/WEAPON-EFFECTS.md): fixed-function client
+    // arrays, available at every OpenGL level the game runs on.
+    renderer.set_effects(settings.effects,settings.gamma);
+    std::cerr<<"[graphics] Effects: "<<display::to_string(renderer.effects())
+             <<(renderer.effects()==display::Effects::medium?" (the first game's remastered weapon effects, glare and cast light; bullet holes and burn marks)":
+                renderer.effects()==display::Effects::low?" (the first game's remastered weapon effects; bullet holes and burn marks)":" (the PlayStation's weapon shapes)")<<'\n';
     for(const auto& note:renderer.graphics_notes())std::cerr<<"[graphics] "<<note<<'\n';
     {
         // Soft shadows were retired on 10 December 2026. SoftnessPixels reaches
@@ -1133,7 +1201,7 @@ int run(int argc,char** argv) {
     crash_activity("creating mission session assets="+assets.filename().string());
     crash_operation("session construction");
     auto create_session=[&]{return std::make_unique<Session>(world,assets,audio,from_review || loaded_save.has_value() || args[1]=="briefing",
-        civilians,view_range(settings).fade,settings.traffic_density,campaign.difficulty,play_entry);};
+        civilians,range_for_play.fade,settings.traffic_density,campaign.difficulty,play_entry);};
     std::unique_ptr<Session> session;
     if(deferred) {
         auto pending=std::async(std::launch::async,create_session);
@@ -1225,11 +1293,16 @@ int run(int argc,char** argv) {
         auto item=[&](Action a,const char* what){return Panel::Item{controls.label(a),what,int(a)};};
         p.items.clear();
         switch(p.screen) {
-        case Screen::briefing: p.items={item(Confirm,loaded_save && !loaded_save->profile && loaded_save->completed==30?"Replay final mission":"Start mission"),item(LoadGame,"Load game"),item(Back,"Quit")};break;
+        case Screen::briefing:
+            if(s.scenario.custom_required>=0) {
+                p.items={item(Confirm,"Start mission"),item(Back,"Quit")};
+                break;
+            }
+            p.items={item(Confirm,loaded_save && !loaded_save->profile && loaded_save->completed==30?"Replay final mission":"Start mission"),item(LoadGame,"Load game"),item(Back,"Quit")};break;
         case Screen::training: p.items={item(Confirm,"Continue")};break;
         case Screen::pause: p.items={item(Pause,"Resume"),item(Restart,"Restart"),item(Quit,"Quit")};break;
         case Screen::result: p.items={item(Restart,s.scenario.cinematic?"Play again":"Fly again"),item(Back,"Exit")};
-            if(woj::debug::campaign_save_available(s,debug_host.kind,debug_host.number)) {
+            if(s.scenario.custom_required<0 && woj::debug::campaign_save_available(s,debug_host.kind,debug_host.number)) {
                 p.items.insert(p.items.begin(),item(SaveGame,"Save game"));
                 p.items.insert(p.items.begin(),item(Confirm,"Continue"));
             }
@@ -1718,7 +1791,18 @@ int run(int argc,char** argv) {
 }
 }
 int main(int argc,char** argv) {
-    try {return run(argc,argv);}
+    if(argc==2 && std::string_view(argv[1])=="--gped-graphics-version") {std::cout<<"1\n";return 0;}
+    // Construction projects are lowered into the existing world, road and sector
+    // streams by the matched importer. Older toolchains must reject v3 at load.
+    if(argc==2 && std::string_view(argv[1])=="--gped-terrain-version") {std::cout<<"3\n";return 0;}
+    if(argc==2 && std::string_view(argv[1])=="--custom-map-version") {
+        std::cout<<"2\n";
+        return 0;
+    }
+    try {
+        if(argc==3 && std::string_view(argv[1])=="--gped-probe-seams")return probe_connections(argv[2]);
+        return run(argc,argv);
+    }
     catch (const WindowClosed&) {return 0;}
     catch (const std::exception& error) {log_fatal_error(error.what());std::cerr<<"Weapons of Justice: "<<error.what()<<"\n";return 1;}
 }

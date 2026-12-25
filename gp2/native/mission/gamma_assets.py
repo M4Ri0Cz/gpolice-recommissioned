@@ -17,8 +17,8 @@ def fingerprint(data):
     return value
 
 
-def export_gamma(disc, group, path):
-    textures = {}
+def export_gamma(disc, group, path, extra=None):
+    textures = dict(extra or {})
     resources = disc.group(group)
     for rid in resources:
         if disc.resource_type(group, rid) == 118:

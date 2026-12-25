@@ -1,5 +1,67 @@
 # The render thread (Variant A), 12 December 2026
 
+<a id="texture-name-pool"></a>
+## Queued texture names · 14 December 2026
+
+[Issue #3](../../CREDITS.md#port-contributors) exposed a capacity error shared
+by both ways of recording commands. Keep the normal auto setting. There is no
+new player control. This repair changes how the renderer obtains texture
+identifiers. All rendering modes still use the same images and effects.
+
+### Why a grouped request matters
+
+An OpenGL texture name is an unsigned identifier reserved by the driver.
+The game needs the number before it can record commands that bind the texture
+and allocate image storage. Waiting for a reply on every upload would stop
+the game thread repeatedly. Instead,
+[the recorder](../src/render/render_queue.inc) reserves names in advance.
+The game thread alone owns the unused names. In threaded mode the render
+thread runs the driver call and returns its results synchronously. In
+`inplace` the game thread drains preceding commands and runs that same call.
+With `off` the real driver receives each request directly.
+
+Most requests use one name. [Flight blur](FLIGHT-BLUR.md#shutter-allocation)
+asks for five together. With three still held, the previous code appended
+64 more to a 64-entry array before handing five out. That requires 67 entries.
+This also explains why testing an empty pool or only single uploads misses
+the defect. Timing can change which requests meet. No concurrent writes
+are required for this error.
+
+### Capacity and ownership
+
+[texture_name_pool.h](../src/render/texture_name_pool.h) defines the capacity
+once. If the pool holds H names, its last H slots are live, oldest first.
+For a request of N names from 1 through 64, enough stock costs one copy and
+a count reduction. Otherwise the recorder reserves exactly 64 − H names
+in a zeroed temporary array with one synchronous call. It checks the entire
+result, moves the H retained names to the front with an overlap-safe copy,
+appends the new names and hands out the first N. The remaining 64 − N are
+again a suffix. In the example the refill requests 61 and leaves 59. The
+caller takes ownership of each delivered name exactly once. Requests above
+capacity and nonpositive counts still go to the OpenGL entry point with
+their original arguments.
+
+The recorder relies on the driver's guarantee that generated names are
+distinct. A zero in a refill causes the recorder to queue deletion of the
+fresh batch, including any valid entries. OpenGL ignores zeros. The delete
+command copies its arguments before the temporary array goes out of scope.
+The held suffix stays intact. The recorder clears the output and logs the
+request, stock and capacity. It also refuses an impossible stock count.
+At shutdown `queue_stop` drains the queue, restores direct calls with the
+context current and deletes just the unused suffix. The owners of delivered
+names still release them, even during partial setup or a change of size.
+
+A name alone says nothing about whether storage or a complete framebuffer
+exists. [Native uploads](NATIVE-RENDERER.md#texture-name-checks) check for
+zero before binding and registration. Each effect keeps its existing
+allocation checks and fallback policy. There is no new per-draw query,
+lock, shader, frame limit or setting specific to one device. A refill can
+cover fewer future calls when some reservations remain. See the
+[tests](TESTING.md#texture-name-pool) and
+[validation scope](DEVELOPMENT.md#texture-name-pool-20261215).
+
+## Original implementation and measurements
+
 **Status.** Built on `beta-3` on top of the finished Rewrite 3, uncommitted, and on by default on any computer with at least two logical CPUs. `GP_RENDER_THREAD=0` turns it off. The installed players were not replaced; see [the handoff (reference)](HISTORICAL-REFERENCES.md#ref-711bab18dc01) for how to install. Measurements are in [results](#results). *(Later on 12 December 2026: committed and installed. A [GPU frame limit](#gpu-frame-limit), which removes the 4K test flights' long frames, was then added on top, uncommitted and not installed.)* *(13 December 2026: the GPU frame limit is committed, installed and kept on by default, on the user's instruction that implemented features be on by default unless the system cannot support them.)*
 
 **Request.** On 11 December 2026 the user asked: "once finished [Rewrite 3], work on variant A in a new thread. work in the beta 3 branch", and later "work autonomously and make reasonable decisions without my input throughout this task, remember our main goals and decisions should be in line with them". Variant A is the first option of the [render-thread assessment](FRAMERATE-4K-1080P-20261211.md#a-render-thread-now-and-after-a-gpu-resident-world): a second thread that owns the OpenGL context, so that the game thread no longer makes OpenGL calls itself. The roadmap item is [Move G-Police's OpenGL work to a render thread (reference)](HISTORICAL-REFERENCES.md#ref-8c49fefb6a4d).
@@ -57,7 +119,7 @@ A CTest, `render-queue-generated`, fails when the committed file differs from wh
 
 - context constants (`GL_MAX_TEXTURE_SIZE`, `GL_MAX_SAMPLES`, and the legacy window's `GL_STENCIL_BITS`) are asked once and cached;
 - the scissor enable and the unpack alignment are tracked from the recorded calls;
-- texture names come from a pool reserved 64 at a time (a texture name never affects a picture);
+- the game thread holds up to 64 [unused texture names](#texture-name-pool) at a time.
 - uniform locations are cached per program and name, and forgotten when the program is linked again or deleted.
 
 In the city flights these leave about 0.00–0.05 sync calls a frame, nearly all of them while loading.

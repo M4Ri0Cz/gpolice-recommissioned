@@ -24,6 +24,6 @@ def main():
     if not (env/'Scripts/python.exe').exists():venv.EnvBuilder(with_pip=True).create(env)
     python=env/'Scripts/python.exe'
     run([python,'-m','pip','install','-r',ROOT/'requirements.txt','Pillow==11.3.0'])
-    run([python,ROOT.parent/'tools/prepare-contributor-fonts.py',a.font.resolve()])
+    run([python,ROOT.parent/'tools/prepare-contributor-fonts.py',a.font.resolve(),'--gp1-only'])
     print('Local preparation ready. Run prepare_windows.py with this .venv interpreter.')
 if __name__=='__main__':main()

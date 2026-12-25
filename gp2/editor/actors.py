@@ -43,8 +43,8 @@ def rig(k, index):
 @lru_cache(maxsize=512)
 def mapping(target, ref):
     donor, index = donor_actor(ref)
-    if donor.game == target.game:
-        raise ValueError("Use a target-kit actor for a same-game placement")
+    if donor.game == target.game and donor.group == target.group:
+        raise ValueError("Choose the local actor directly")
     signature = rig(donor,index)[2]
     for actor in target.entities.values():
         if actor["kind"] != "actor":

@@ -6,7 +6,7 @@ int main(int argc,char**argv) try {
  if(argc!=3)return 2;
  SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO);
  auto* window=SDL_CreateWindow("Private cannon effect check",0,0,640,480,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN);
- auto context=SDL_GL_CreateContext(window);
+ SDL_GL_CreateContext(window);
  auto assets=std::filesystem::path(argv[1]);auto output=std::filesystem::path(argv[2]);std::filesystem::create_directories(output);
  auto world=load_world(assets/"world.bin");MissionAudio audio(assets/"audio");Session session(world,assets,audio,false);
  for(int n=0;n<700;++n)session.field(0);

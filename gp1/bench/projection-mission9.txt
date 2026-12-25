@@ -1,0 +1,25 @@
+section boot
+menu
+sleep 1000
+tap L 160
+tap Right 140
+tap Up 140
+tap Up 140
+tap Return 140
+until-game Return 1500 180000
+section intro
+until-no-world 100 60000
+section load
+until-world 100 1000 120000
+section city-turn
+down D
+sleep 1200
+capture turn
+sleep 1200
+up D
+section city-ahead
+sleep 500
+capture ahead
+sleep 600
+section end
+quit

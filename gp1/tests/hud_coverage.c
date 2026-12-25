@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
-#include "render/hud_glyphs.h"
+#include "../../shared/hud_glyphs.h"
 #include "render/hud_coverage.h"
 int main(void) {
     unsigned maxrect=0,maxlines=0,tenmax=0,tensum=0;

@@ -23,6 +23,10 @@ template<class Random> void laser_contact_effects(std::vector<MeshEffect>& effec
     add(glow,1600,1100,8).normal=hit.normal;
     const int angle=std::int16_t(int(random()%65536)-32768);
     auto& cone=add(5020,300,400,4);cone.use_basis=true;
+    // Presentation only: the original draws the cone by its basis, whose
+    // axis on the street points into it. The remastered spike and its scar
+    // stand on the surface's own normal, as a cannon hit's do (render.cpp).
+    cone.normal=hit.normal;
     for(int i=0;i<3;++i)for(int j=0;j<3;++j)cone.basis[i*3+j]=normal_basis[j*3+i];
     if(tables)cone.basis=effect_rotate(*tables,cone.basis,2,angle);
     if(!player)return;

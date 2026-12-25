@@ -4,6 +4,7 @@
 #include "room_motion.hpp"
 #include "crt_shaders.hpp"
 #include "graphics.hpp"
+#include "../presentation.hpp"
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -218,8 +219,12 @@ struct Monitor::Resources {
 };
 Monitor::Monitor(MonitorCamera& camera,bool requested):camera_(camera) {set_enabled(requested);}
 void Monitor::set_enabled(bool requested) {
-    enabled_=requested && query_caps().post_processing;
-    if(requested && !enabled_)std::cerr<<"[crt] OpenGL 3.0 / GLSL 1.30 required, using the original presentation\n";
+    // The game settles [CRT] Enabled with presentation::shown first; the movie
+    // process and any direct caller still fall back here (docs/GRAPHICS-SETUP.md#hd-presentation).
+    const auto& pack=presentation::monitor_problem();
+    enabled_=requested && query_caps().post_processing && pack.empty();
+    if(requested && !query_caps().post_processing)std::cerr<<"[crt] OpenGL 3.0 / GLSL 1.30 required, using the original presentation\n";
+    else if(requested && !enabled_)std::cerr<<"[crt] "<<pack<<", using the original presentation\n";
 }
 Monitor::~Monitor()=default;
 void Monitor::prepare_resources() {
@@ -233,7 +238,16 @@ void Monitor::begin(gp_crt_mode mode,int w,int h) {
     active_=enabled_ && mode!=GP_CRT_GAME && w>0 && h>0;
     if(!enabled_)return;
     if(mode==GP_CRT_GAME && !was_active)return;
-    if(active_)prepare_resources();
+    if(active_) {
+        // A pack that passed the start-up check but fails to load (a pixel
+        // checksum, or a file changed since) turns the CRT off; it is not fatal.
+        try {prepare_resources();}
+        catch(const std::exception& e) {
+            std::cerr<<"[crt] "<<e.what()<<"; turning the CRT off\n";
+            presentation::monitor_failed("Monitor pack damaged: WOJMonitor.bin");
+            enabled_=active_=false;return;
+        }
+    }
     width_=w;height_=h;source_=fit_4_3(w,h);
     view_=camera_.frame(mode,w,h);
 }

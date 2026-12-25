@@ -61,9 +61,6 @@ PITCH = 400 * 2 * math.pi / 65536
 # by eye on 27 November 2026 so the pod shoulders meet the canopy sill.
 HULL = {"shape": EXTERIOR, "scale": 16, "eye": [0, 1100, 900], "omit_materials": [961]}
 
-# SHP 3851 vertices at the joins, in its model space (checked against the disc).
-ARCH_END_INDEX = None  # found by position below
-
 
 def to_eye(p):
     x, y, z = p

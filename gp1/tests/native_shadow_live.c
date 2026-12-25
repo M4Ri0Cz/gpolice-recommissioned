@@ -440,3 +440,12 @@ int gp_render_bloom_world_end(void){return 1;}
 
 void gp_native_material_shape_begin(uint32_t location,size_t bytes,uint32_t payload){(void)location;(void)bytes;(void)payload;}
 void gp_native_material_shape_end(void){}
+void gp_weapon_fx_frame_begin(int game_phase){(void)game_phase;}
+void gp_weapon_fx_world_complete(void){}
+void gp_weapon_fx_lights_apply(void){}
+int gp_weapon_fx_lights(void){return 0;}
+int gp_weapon_fx_marks(void){return 0;}
+int gp_surface_marks_collecting(void){return 0;}
+void gp_native_material_shape_moving(void){}
+void gp_weapon_fx_shape_begin(uint32_t record){(void)record;}
+void gp_weapon_fx_shape_end(void){}

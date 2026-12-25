@@ -1,5 +1,5 @@
 #include "native_render.h"
-#include "../src/opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include <SDL2/SDL.h>
 #include <assert.h>
 #include <stdio.h>

@@ -1,5 +1,17 @@
 /build*/
 /native/build/
+# Debian packages written by tools/beta2/build.py (its README uses releases/beta-2).
+/releases/
+# Tracked although a pattern here matches them (18 December 2026). These files
+# were added with "git add -f" on purpose; the patterns keep new local copies
+# out. A new file in these places is hidden from "git status": add it with
+# "git add -f PATH", or ask "git check-ignore -v PATH" which rule matches.
+#  - assets/audio: the 121 GPBBB*.zip sound archives.
+#  - assets/cockpit: the four *-completion.json files.
+#  - assets/fonts: the seven .ttf faces.
+#  - assets/monitor/dispatch-crt-loop.mp4 and assets/icons/ (README.md,
+#    gped.png, gpolice-woj.bmp and .png).
+#  - docs/images: the four marks-*.png figures and dispatch-console-deck-final.png.
 /assets/audio
 /assets/cockpit
 /assets/fonts/*.ttf

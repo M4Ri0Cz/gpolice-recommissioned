@@ -1,72 +1,10 @@
 # G-Police: Recommissioned
 
-**Faster city drawing, a render thread and a GPU frame limit, all on by default · 11–13 December 2026.** The city costs the processor much less now, with the same pictures and game state, checked with captures and frame logs on the 64-bit and 32-bit builds. Each part was measured against the build before it, on the development workstation at Max and 1920 × 1080, in the busiest view ahead over the city on the 64-bit build:
-- **Rewrite 3, finished for this round:** about 32 → 50 frames a second. City blocks draw through a native path, and every other face uses a native face routine. `GP_RESIDENT_WORLD=0` returns to the previous drawing. [Completion](docs/GPU-RESIDENT-GEOMETRY.md#rewrite-3-completion)
-- **A render thread:** about 52 → 59. With two or more CPU threads the game's OpenGL calls run on a second thread, in the same order; with one, the game calls OpenGL itself as before. `GP_RENDER_THREAD=0` turns it off. [Render thread](docs/RENDER-THREAD.md)
-- **Resident runs:** about 58 → 64. Faces that share a texture reach the renderer together. `GP_RESIDENT_RUNS=0` turns it off. [Resident runs](docs/GPU-RESIDENT-GEOMETRY.md#resident-runs)
-- **Shadow receivers on a worker thread:** about 64 → 67, with three or more CPU threads. `GP_RECEIVER_THREAD=off` turns it off. [Receiver thread](docs/GPU-RESIDENT-GEOMETRY.md#receiver-thread)
-- **A GPU frame limit:** after each frame the game lets the graphics card fall at most two frames behind (OpenGL 3.2 or `GL_ARB_sync`). In 4K test flights it removed stalls of up to 1.5 seconds when new textures appeared. `GP_GPU_FRAMES=0` turns it off. [GPU frame limit](docs/RENDER-THREAD.md#gpu-frame-limit)
-- **Settings:** none in the menu; the game log names each choice.
+**HD presentation by default, greyed out where it cannot be shown · 18 December 2026.** The HD HUD, the CRT monitor and the recommissioned menu pictures are the defaults in **Options → Graphics Setup** (**HUD → HD**, **Menus → Recommissioned**), in the shipped settings template and in every preset except Original. Each needs files: HD needs `assets/hud/GPoliceHUD.bin`; HD 4:3 needs `assets/menus/GPoliceMenus.bin` and `assets/fonts/GPoliceMenuFonts.bin`; Recommissioned needs those, `assets/monitor/GPoliceMonitor.bin` and the OpenGL 3.0+ renderer. When one is missing or damaged, that choice is greyed out, a line at the foot of the page says which file while the row is highlighted, and the game shows the next lower style instead (the original HUD, HD 4:3 menus without the monitor, or the original menus), with one `[presentation]` line in the log. Your saved choice stays in `GPoliceNative.ini` and returns once the file is back. A missing monitor or menu file no longer stops the game, and a missing HUD file no longer draws thin lettering over the original HUD.
+- **In a build from this repository:** `scripts/prepare-dev.sh` makes the menu and monitor packs, but the HUD pack and the menu font pack are made from the game's own artwork and are not included. So **HUD** and **Menus** are greyed out and the game shows the original HUD and menus. Until now a new profile here showed the CRT room with the HD pictures and the original lettering in the monitor. [Packs and build steps](BUILDING.md#menu-artwork-and-crt)
+- **Limits:** checked with a new test and pictures before and after, on both builds; **not yet play-tested**. [What each choice needs](docs/GRAPHICS-MENU.md#hd-presentation) · [Record](docs/DEVELOPMENT.md#beta-3-20261218b)
 
-**Remastered flight blur on by default · 13 December 2026.** **Options → Graphics Setup → Blur Mode** now starts at **Remastered (Beta)**, as in Weapons of Justice, for a new settings file or one without a `BlurMode` line. A file that names `BlurMode` keeps its choice. Below OpenGL 3.0 and on the legacy renderer the row stays greyed out and the game draws Off. [Graphics Setup](docs/GRAPHICS-MENU.md) · [Configuration](docs/NATIVE-CONFIG.md)
-
-**City drawing on a new path, as a test switch · 11 December 2026.** Rewrite 3 is the first step towards keeping the city's geometry on the graphics card. Its first stages add `GP_RESIDENT_WORLD=1`, which draws the city blocks through a new native path instead of the translated original loop. The game's default is unchanged: off. *(12 December 2026: now on by default; see above.)*
-- **What you see:** the same pictures, pixel for pixel, and the same game state. Captures, frame logs and memory comparisons were checked with the switch off and on, and two built-in checkers compare the new path with the original (`GP_RESIDENT_ORACLE=1`, `GP_MATERIAL_ORACLE=1`).
-- **Speed:** on the development workstation, the switch cut the work of a busy Max city frame by about a quarter on the 64-bit build.
-- **Settings:** none in the menu. Set the environment variable to try it.
-
-[Plan, stages and checks](docs/GPU-RESIDENT-GEOMETRY.md)
-
-**What costs frame rate · 11 December 2026 (measurements only).** The game was timed at 1920 × 1080 and 3840 × 2160, from every option at maximum down to the Original preset, beside Weapons of Justice. In the city the frame rate follows how many faces the original engine handles on the processor, not the resolution. The options that cost most are:
-  - **Unlocked** draw distance;
-  - **View Depth** (Further against Very Far nearly halves the city frame rate);
-  - **Full Detail**;
-  - `GroundDetail = full`.
-
-[Measurements, causes and what could be made faster](docs/FRAMERATE-4K-1080P-20261211.md)
-
-**Remastered flight blur grows with speed, with a Blur Intensity slider · 10–11 December 2026.** **Options → Graphics Setup → Blur Mode → Remastered (Beta)** now uses the speed-scaled flight blur shared with Weapons of Justice. The world blurs more the faster you fly, and the cockpit, HUD and your own craft stay sharp.
-- **Blur Intensity**, directly below Blur Mode, sets the length of the trails from 10 % to 100 % (`[Graphics] BlurIntensity`, default 100). 100 % is twice the 10 December blur, which is now 50 %. Presets do not change it.
-- **Which systems:** the modern renderer. The slider is greyed out on the legacy renderer and while Blur Mode is Off.
-
-[Graphics Setup](docs/GRAPHICS-MENU.md) · [Configuration](docs/NATIVE-CONFIG.md)
-
-**Shadows inside the cockpit · 10 December 2026.** At **Medium**, **High** and **Extreme** shadows (`[Shadows] Setting` 3–5), a craft or vehicle flying above you now shades the inside of your cockpit too. The cockpit's screens and lamps stay lit and glow in the interface bloom. On the legacy renderer, restart after raising Shadows to Medium or above from a lower setting.
-
-[How it works and how it was checked](docs/SHADOWS.md#cockpit-shadows-10-december-2026) · [The screens' glow](docs/SELECTIVE-BLOOM.md#cockpit-screens-and-lamps--10-december-2026)
-
-**Soft shadows retired · 10 December 2026.** Vehicle shadows always have hard edges now. The unfinished soft-edge option (`[Shadows] SoftnessPixels`) has been abandoned, because hard shadows suit G-Police's look and its technical limits better. It applies only with the hidden `EnableAbandonedSoftShadows = true`, and the configuration templates no longer list it.
-
-[Retired soft shadows](docs/SHADOWS.md#retired-soft-shadows-10-december-2026)
-
-**Lighter vehicle shadows · 10 December 2026.** With enhanced shadows (`[Shadows] Setting` 2–5), the game spends less processor time on vehicle shadows in busy city views.
-- **What you see:** the same pictures, pixel for pixel. On the development workstation, city views with shadows ran about 3–5 % faster on 64-bit builds and 2–4 % faster on 32-bit builds. With shadows off nothing changes. The older laptop has not been measured yet.
-- **Which systems:** finding the surfaces that receive shadows is cheaper on every renderer with enhanced shadows, including OpenGL 1.4–3.1. Drawing the shadows is cheaper on the full OpenGL 3.2 renderer.
-- **Settings:** none.
-
-[How it works and how it was checked](docs/SHADOW-GPU-20261210.md)
-
-**Faster 32-bit build · 9 December 2026.** On 32-bit (i686) Linux, the game now copies small pieces of the original game's memory directly, instead of calling the system library each time. The native renderer reads that memory about 120,000 times in a city frame.
-- **What you see:** the same game and identical pictures, because every read returns exactly the same bytes. On the development workstation the 32-bit build ran 4.6–6.4 % faster in every part of the benchmark flight, for example 98.6 → 103.8 FPS in the city turn. The older laptop has not been measured yet.
-- **64-bit builds:** unchanged.
-- **Settings:** none.
-
-[How it works and how it was checked](docs/FRAMERATE-REWRITES.md#rewrite-1--inline-owner-copy-on-i686)
-
-**Faster model transform · 9 December 2026.** Before a vehicle, building or other model is drawn, the game turns its corners into camera space. That step now runs as native code instead of the translated original, 1.5–2.5 times faster.
-- **What you see:** nothing different. The game ends up in exactly the same state, and the pictures are identical. The step is a small part of each frame, so the frame rate is the same within measurement error; later native steps build on it.
-- **Settings:** none to change. Developers can compare with `GP_NATIVE_TRANSFORM=0`.
-
-[How it works and how it was checked](docs/FRAMERATE-REWRITES.md#rewrite-2--native-model-transform)
-
-**Traffic density cost · 9 December 2026.** **Options → Graphics Setup → Traffic Density** (`[Graphics] TrafficDensity` = `low`, `medium` or `high` in `build/GPoliceNative.ini`) sets how many civilian vehicles fill the city. Every preset uses High.
-- **Cost:** on the workstation at 1920 × 1080, High traffic makes a city frame 0.9–2.6 ms longer than Low, mostly because the extra vehicles are drawn.
-- **What changed:** the game now finds vehicles for shadows faster, and Medium shadows skip civilian traffic before doing work for them.
-- **Result:** frames are 1–2 % quicker in the city and up to 8.5 % quicker outside it, at every traffic density, and the pictures are identical. There is no new setting.
-
-[Measurements and changes](docs/TRAFFIC-PERFORMANCE-20261209.md)
-
-**Faster vehicle shadows · 8 December 2026.** With enhanced shadows (`[Shadows] Setting` 2–5) on the full OpenGL 3.2 renderer, the game now prepares all of a frame's vehicle shadows together instead of one vehicle at a time. Shadows look exactly as before, including where two vehicles' shadows overlap. The shadow work takes less time in busy city views; overall frame rate on a fast PC changes little because the original engine's work dominates there. *(Corrected 9 December 2026: the first measurements included the mission loading. Measured again from the same flights after the city had loaded, the busy city turn with soft shadows runs about 9 % faster on 64-bit builds; other settings change by less than the test flights vary. [Correction](docs/SHADOW-BATCHING-20261208.md#correction-9-december-2026))* There is no new setting. OpenGL 3.0/3.1 and the OpenGL 1.4–2.1 renderer, as on the ThinkPad T43, keep their existing shadows. [Shadow guide](docs/SHADOWS.md) · [Measurements](docs/SHADOW-BATCHING-20261208.md)
+**Earlier update notes, 8 to 18 December 2026.** The dated notes that stood here (missile scorches, the recording sign and recordings that survive a pause, the remastered weapon effects and surface marks, the CRT default and the contributors' texture, projection and benchmark fixes, campaign editing, faster city drawing and the render thread, flight blur, shadows, the 32-bit build, the model transform and traffic density) are now in the [update archive](README-ARCHIVE-20261217.md), word for word.
 
 **0.2.0 Beta 2 Debian installer.** Run `bash install-beta-2.sh` with the package and your complete PC OEM v1.19.2 image in the same folder. Add `gp1-remastered-sound.zip` for the optional remastered audio. After setup, launch the first game with `gpolice-play`. [Installer, settings and Beta 1 save migration](../gp2/tools/beta2/INSTALL.md)
 

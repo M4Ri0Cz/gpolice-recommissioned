@@ -32,7 +32,7 @@ import pal_disc  # noqa: E402
 LIB = pal_disc.LIBRARY / "PAL"
 GP2_CUE = pal_disc.DEFAULT_CUE
 GP1_CUE = LIB / "G-Police (Europe) (Disc 1)" / "G-Police (Europe) (Disc 1).cue"
-PC_DATA = ROOT.parent / "gp1/local/oem-v1.19.2-game-data"
+PC_DATA = ROOT.parent / "gp1/local/oem-disc"
 T_PAL, T_BMP, T_TEX, T_SHP = 116, 114, 118, 282          # the sequel's type ids
 # The first game's PS1 archive numbers its types differently, in the same order.
 GP1_TYPES = {"BMP": 25, "PAL": 27, "TEX": 29, "SHP": 620}

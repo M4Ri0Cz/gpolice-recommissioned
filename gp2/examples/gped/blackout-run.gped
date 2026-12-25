@@ -1,0 +1,192 @@
+{
+  "format": "GPed",
+  "version": 2,
+  "environment": "City",
+  "vehicle": "Havoc",
+  "title": "Blackout Run",
+  "logic": "custom",
+  "fill": null,
+  "briefing": "North Ward is running on reserve power. Fly straight between the amber pylons to collect a bypass key. That opens the north gate for 15 seconds. Keep level and carry the key through the gate to the blue receiver towers. The hospital needs that link.",
+  "debrief": "The ward is back on the grid. The hospital can shut down its emergency generators. Return to base.",
+  "loadout": {
+    "0": 48,
+    "1": 6
+  },
+  "objects": {
+    "player": {
+      "x": 4063232,
+      "y": 22288,
+      "z": 4236448,
+      "yaw": 0
+    },
+    "pickup": {
+      "kind": "point",
+      "name": "Amber bypass",
+      "x": 4063232,
+      "y": 22288,
+      "z": 4296448,
+      "yaw": 0
+    },
+    "grid": {
+      "kind": "point",
+      "name": "North receiver",
+      "x": 4063232,
+      "y": 22288,
+      "z": 4656448,
+      "yaw": 0
+    }
+  },
+  "props": {
+    "amberWest": {
+      "name": "amberWest",
+      "x": 4009232,
+      "y": 0,
+      "z": 4296448,
+      "yaw": 0,
+      "asset": "gp1/story/1/7936"
+    },
+    "amberEast": {
+      "name": "amberEast",
+      "x": 4117232,
+      "y": 0,
+      "z": 4296448,
+      "yaw": 0,
+      "asset": "gp1/story/1/7936"
+    },
+    "blueWest": {
+      "name": "blueWest",
+      "x": 4009232,
+      "y": 0,
+      "z": 4656448,
+      "yaw": 32768,
+      "asset": "gp1/story/1/7936"
+    },
+    "blueEast": {
+      "name": "blueEast",
+      "x": 4117232,
+      "y": 0,
+      "z": 4656448,
+      "yaw": 32768,
+      "asset": "gp1/story/1/7936"
+    }
+  },
+  "cells": {},
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "lamps": {
+    "amberWestLight": {
+      "name": "amberWest light",
+      "kind": "lamp",
+      "x": 4031232,
+      "y": 16000,
+      "z": 4296448,
+      "yaw": 0,
+      "radius": 43008,
+      "colour": 31760
+    },
+    "amberEastLight": {
+      "name": "amberEast light",
+      "kind": "lamp",
+      "x": 4095232,
+      "y": 16000,
+      "z": 4296448,
+      "yaw": 0,
+      "radius": 43008,
+      "colour": 31760
+    },
+    "blueWestLight": {
+      "name": "blueWest light",
+      "kind": "lamp",
+      "x": 4031232,
+      "y": 16000,
+      "z": 4656448,
+      "yaw": 0,
+      "radius": 43008,
+      "colour": 1023
+    },
+    "blueEastLight": {
+      "name": "blueEast light",
+      "kind": "lamp",
+      "x": 4095232,
+      "y": 16000,
+      "z": 4656448,
+      "yaw": 0,
+      "radius": 43008,
+      "colour": 1023
+    }
+  },
+  "districts": [
+    {
+      "name": "Switchyard",
+      "kit": 0,
+      "x": 3670016,
+      "z": 3670016,
+      "columns": 6,
+      "rows": 6,
+      "ceiling": 196608,
+      "block": 0,
+      "sky": [
+        47,
+        24,
+        20
+      ],
+      "portals": [
+        [
+          [
+            4063232,
+            12288,
+            4292608,
+            1,
+            1,
+            0
+          ],
+          [
+            4063232,
+            12288,
+            4620288,
+            1,
+            1,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "North Ward",
+      "kit": 0,
+      "x": 3670016,
+      "z": 4456448,
+      "columns": 6,
+      "rows": 6,
+      "ceiling": 196608,
+      "block": 0,
+      "sky": [
+        15,
+        30,
+        55
+      ],
+      "portals": [
+        [
+          [
+            4063232,
+            12288,
+            4620288,
+            1,
+            0,
+            32768
+          ],
+          [
+            4063232,
+            12288,
+            4292608,
+            1,
+            0,
+            32768
+          ]
+        ]
+      ]
+    }
+  ],
+  "script": "objective 1 \"Collect the bypass key between the amber pylons.\"\nobjective 2 \"Restore the north grid before the key expires.\"\nmessage live \"Key loaded. North gate open for 15 seconds. Keep flying straight.\"\nmessage dark \"Key expired. North Ward has switched to emergency power.\"\n\nStartup\n  CloseAll\n  ObjectiveAvailable 1\n  Move player pickup\n  ActivateEvent charge\n\nwhen charge Proximity player pickup 21000 16000 22000\n  Objective Done 1\n  ObjectiveAvailable 2\n  OpenAll\n  Communicate live\n  Move player grid\n  ActivateEvent restore\n  ActivateEvent blackout\n\nwhen restore Proximity player grid 32000 19000 26000\n  DeactivateEvent blackout\n  Objective Done 2\n\nwhen blackout TimeRelative 15\n  DeactivateEvent restore\n  CloseAll\n  Objective Fail 2\n  Communicate dark\n"
+}

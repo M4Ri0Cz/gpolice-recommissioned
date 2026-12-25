@@ -212,7 +212,8 @@ static int stencil_prepare_mask(const target *scene){
     if(stencil.scene_generation==scene->generation && stencil.mask_fbo)return 1;
     if(stencil.width!=scene->width||stencil.height!=scene->height||stencil.samples!=scene->samples){
         stencil_drop_mask();
-        gl_GenTextures(1,&stencil.mask_texture);gl_ActiveTexture(GL_TEXTURE1);
+        if(!new_texture_name(&stencil.mask_texture,"shadow mask"))return 0;
+        gl_ActiveTexture(GL_TEXTURE1);
         gl_BindTexture(GL_TEXTURE_2D,stencil.mask_texture);
         gl_TexImage2D(GL_TEXTURE_2D,0,GL_R8,scene->width,scene->height,0,GL_RED,GL_UNSIGNED_BYTE,NULL);
         gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
@@ -231,7 +232,8 @@ static int stencil_prepare_mask(const target *scene){
         gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,stencil.mask_texture,0);
         if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Shadow feather resolve target incomplete");
         if(stencil.separable){
-            gl_GenTextures(1,&stencil.blur_texture);gl_BindTexture(GL_TEXTURE_2D,stencil.blur_texture);
+            if(!new_texture_name(&stencil.blur_texture,"shadow filter"))return 0;
+            gl_BindTexture(GL_TEXTURE_2D,stencil.blur_texture);
             gl_TexImage2D(GL_TEXTURE_2D,0,GL_R16F,scene->width,scene->height,0,GL_RED,GL_FLOAT,NULL);
             gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
             gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);

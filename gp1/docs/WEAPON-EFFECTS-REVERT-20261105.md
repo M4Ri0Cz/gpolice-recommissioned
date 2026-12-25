@@ -1,5 +1,7 @@
 # Weapon-effects rollback — 2026-11-05
 
+**Status, 13 December 2026:** this records the withdrawal of the first replacement attempt and is kept as written. A different implementation now exists behind **Graphics Setup → Effects**; with that row on Original the original effects described here are what the game draws. See [Remastered effects](WEAPON-EFFECTS.md).
+
 The user cancelled the replacement-effects work and requested the previous version.
 The original effects are restored. The replacement emitters, their renderer and
 engine hooks, G shortcut, INI settings and test/build integration were removed.

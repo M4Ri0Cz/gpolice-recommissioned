@@ -8,7 +8,6 @@ int main(int argc,char**argv)try {
  if(argc!=3)return 2;
  for(int arg=1;arg<3;++arg) {
   auto files=load_mission_files(argv[arg]);auto script=files.script;auto program=decode_program(script);
-  const auto write=[&](int at,int value){for(int i=0;i<4;++i)script[at+i]=unsigned(value)>>(8*i);};
   const int table=mission_word(script,16),count=mission_half(script,4);
   for(int i=1;i<count;++i){int e=mission_word(script,table+i*4);script[e+2]=0;script[e+3]=0;}
   auto tables=load_steering_tables(std::filesystem::path(argv[arg])/"steering.bin");auto data=load_world(std::filesystem::path(argv[arg])/"world.bin");

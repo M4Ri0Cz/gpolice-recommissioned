@@ -86,7 +86,7 @@ def placement_summary(source, rid, target, kind, destination_slot=False):
         try:
             verts,_,faces=model(source,rid)
         except (ValueError,IndexError,KeyError,struct.error) as exc:
-            if source!=target or (source.game=="gp2" and u16(source.get(rid),0) in (COMPACT_GROUND,COMPACT_LOD)):
+            if media_key(source)!=media_key(target) or (source.game=="gp2" and u16(source.get(rid),0) in (COMPACT_GROUND,COMPACT_LOD)):
                 raise
             return "\n".join([*lines,"Existing target mesh",f"Preview unavailable · {exc}"])
         materials={mat for _,mat,_,_ in faces if mat is not None}
@@ -123,7 +123,7 @@ def placement_summary(source, rid, target, kind, destination_slot=False):
             raise ValueError("The target kit has no texture slot to replace.")
         bank.texture(source,rid,replace=slot)
         lines.append("Material replacement available")
-    elif source!=target:
+    elif media_key(source)!=media_key(target):
         bank=AssetBank(target)
         parts=bank.shapes(ref)
         lines.append(f"Builds {len(parts)} target mesh"+("es" if len(parts)!=1 else ""))
@@ -131,7 +131,7 @@ def placement_summary(source, rid, target, kind, destination_slot=False):
         actors,skins=shape_owners(source)
         if rid in skins or rid in actors:
             lines.append(f"Donor uses  ·  actor templates {len(actors.get(rid,()))}  ·  skin bindings {len(skins.get(rid,()))}")
-        lines.append("For AI or articulation, place an actor from the target kit. Audio uses the target game.")
+        lines.append("Use the Actor tool for movement and AI. The controller supplies sound.")
     return "\n".join(lines)
 
 
@@ -187,7 +187,7 @@ class AssetBank:
         return rid
 
     def texture(self,k,rid,replace=None):
-        if replace is None and k==self.target:return rid
+        if replace is None and media_key(k)==media_key(self.target):return rid
         key=(k,rid,"texture")
         if replace is None and key in self.serial:return self.serial[key]
         src=bytearray(k.get(rid))
@@ -224,7 +224,7 @@ class AssetBank:
 
     def shapes(self,ref):
         k,rid=resolve(ref,"SHP")
-        if k==self.target:return [rid]
+        if media_key(k)==media_key(self.target):return [rid]
         key=(k,rid,"mesh")
         if key in self.serial:return self.serial[key]
         vertices,scale,faces=model(k,rid)

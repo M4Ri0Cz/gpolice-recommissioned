@@ -10,5 +10,13 @@
   "crt shader research.odt": {
     "bytes": 50147,
     "sha256": "152041502ab4389ccca1fafb7178276c3d5eadcb9952fd9c3e8789364ae26d06"
+  },
+  "headquarters-crt-loop.mp4": {
+    "bytes": 7904632,
+    "sha256": "354460569ac49b277abc51054891740fff72c5e8f398844503c82ceb58f0ebe4"
+  },
+  "GPoliceMonitor.motion": {
+    "bytes": 29384816,
+    "sha256": "f8e3c9307c6abc3db6c9cca04a83693710f15a6b884a8c260fb889dc44549aab"
   }
 }

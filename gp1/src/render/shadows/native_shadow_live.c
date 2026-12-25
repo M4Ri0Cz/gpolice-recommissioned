@@ -11,6 +11,8 @@
 #include "engine_geometry.h"
 #include "engine_live_material.h"
 #include "native_render.h"
+#include "weapon_fx.h"
+#include "surface_marks.h"
 #include "win32hle.h"
 
 #include <stdio.h>
@@ -176,7 +178,12 @@ void gp_native_shadow_live_frame_begin(int game_phase){
     live.receiver_owner=0;live.vehicle_camera_ready=0;gp_vehicle_shadows_begin(live.vehicles);
     memset(live.trace_after_valid,0,sizeof live.trace_after_valid);
     live.frame_open=live.enabled&&game_phase;
-    if(((live.frame_open&&live.gpu&&enhanced())||gp_render_bloom_active())&&!gp_render_world_effects_begin()){
+    gp_weapon_fx_frame_begin(game_phase);
+    /* Cast light (docs/WEAPON-EFFECTS.md#cast-light) falls on the opaque world
+     * alone, so the blended effects wait for it as they do for the shadows,
+     * and for the soot of the surface marks (docs/WEAPON-EFFECTS.md#marks). */
+    if(((live.frame_open&&live.gpu&&enhanced())||gp_render_bloom_active()||(game_phase&&(gp_weapon_fx_lights()||gp_weapon_fx_marks())))&&
+       !gp_render_world_effects_begin()){
         fprintf(stderr,"[native-shadow] Cannot defer world effects: %s\n",gp_render_error());abort();
     }
 }
@@ -216,6 +223,7 @@ static void shutter_camera(void){
    end of the function. */
 void gp_native_shadow_live_world_complete(void){
     gp_render_part_span parts_span=gp_render_part_open();
+    gp_weapon_fx_world_complete();
     if(live.queue_depth||live.scoped||live.draw_depth){
         fprintf(stderr,"[native-shadow] Frame ended inside original queue\n");abort();
     }
@@ -307,6 +315,7 @@ void gp_native_shadow_live_world_complete(void){
     live.pending_ready=0;
     live.world_complete=1;
     if(!gp_render_haze_opaque_end()){fprintf(stderr,"[haze] %s\n",gp_render_error());abort();}
+    gp_weapon_fx_lights_apply();
     if(!gp_render_world_effects_end()){
         fprintf(stderr,"[native-shadow] World effects replay failed: %s\n",gp_render_error());abort();
     }
@@ -574,6 +583,16 @@ void gp_native_shadow_live_draw_begin(uint32_t record){
        !word(bloom_payload-24,&bloom_capacity)||!word(bloom_payload-20,&bloom_padding)||
        bloom_padding>bloom_capacity||!word(bloom_payload-12,&bloom_location))bloom_location=0;
     gp_native_material_shape_begin(bloom_location,bloom_location?bloom_capacity-bloom_padding:0,bloom_payload);
+    gp_weapon_fx_shape_begin(record); /* docs/WEAPON-EFFECTS.md */
+    /* The surface marks (docs/WEAPON-EFFECTS.md#marks) take the city's cells
+     * and buildings, not what moves: a model owned by an actor of its own
+     * class (a craft, a vehicle, the player). The city's buildings are owned
+     * by the plain world object class 4FF554, or by nothing. */
+    if(record&&gp_surface_marks_collecting()){
+        uint32_t model,owner,type;
+        if(word(record+0x1c,&model)&&model&&(owner=gp_native_shadow_caster_owner(read_bytes,model))&&owner!=model&&
+           word(owner,&type)&&type!=0x4ff554)gp_native_material_shape_moving();
+    }
     if(live.draw_depth==UINT32_MAX)abort();
     if(live.draw_depth++)return;
     live.draw_suppressed=live.draw_faded=0;
@@ -630,6 +649,7 @@ void gp_native_shadow_live_draw_begin(uint32_t record){
     live.draw_suppressed=1;live.original_draws++;gp_render_suppress_draws(1);
 }
 void gp_native_shadow_live_draw_end(void){
+    gp_weapon_fx_shape_end();
     gp_native_material_shape_end();
     if(!live.draw_depth||--live.draw_depth)return;
     live.receiver_owner=0;

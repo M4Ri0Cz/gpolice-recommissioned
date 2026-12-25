@@ -56,6 +56,8 @@ def apply(value):
     else:
         factor = int(value.rstrip("%")) / 100 * 14 / 12
     setting = value
+    import view_units
+    view_units.factor = factor
     source = Path(__file__).with_name("style.css").read_text()
     css = re.sub(r"(\d+(?:\.\d+)?)px",lambda m:f"{max(1,round(float(m[1])*factor))}px",source)
     if provider is None:

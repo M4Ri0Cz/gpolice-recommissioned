@@ -1,18 +1,48 @@
 # G-Police: Recommissioned documentation index
 
+The accepted Windows upstream-1002 integration and its validation scope are
+[documented here](WINDOWS-UPSTREAM1002.md). Earlier Windows correction records
+retain their named checkpoint; use the upstream helper contract for new lifts.
+
+
 [Deadline-safe benchmark pacing](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing--13-december-2026):
 accepted unsigned-overshoot correction, nine scripted-clock cases and unchanged
 STEP/PACE Off behaviour.
 
 
-[Projection range correction](LIGHT-STREAKS.md): accepted Windows light-streak
-repair, four guarded instruction sites, focused reproduction tests and optional
-bounded image/draw replay. Linux runtime validation is not claimed.
+[Current upstream projection contract](BUILD-REPRODUCIBILITY.md) and
+[historical Windows correction evidence](LIGHT-STREAKS.md). The current Windows integration
+uses six guarded sites across three translated units; the older four-site repair
+is preserved as historical evidence, not the current generation procedure.
 
 
 ## Windows fork
 
 [Current Windows development](WINDOWS.md), [Windows build](../../BUILDING.md) and [installation/running status](../../INSTALL.md). Existing Linux feature guides below remain available; their installer and GP2/GPed support claims do not apply to Windows.
+
+**17 December 2026 · Shared folder.** Code both games use lives once in the top-level [`shared/`](../../shared/README.md) folder, and G-Police builds from `gp1/` and `shared/` alone; nothing changes for players. [Test without `gp2/`](TESTING.md#standalone-tree) · [Record](DEVELOPMENT.md#shared-folder-20261217) · [Handoff (reference)](HISTORICAL-REFERENCES.md#ref-f26b3d401963).
+
+**Mouse and gamepad selection.** [Menu behaviour](MOUSE-MENU.md#gamepad-handoff) · [Both Linux test builds](TESTING.md#mouse-gamepad) · [Validation record](DEVELOPMENT.md#mouse-gamepad-20261215).
+
+**Queued texture allocation.** [How texture reservations work](RENDER-THREAD.md#texture-name-pool) · [Regression checks](TESTING.md#texture-name-pool) · [Development record](DEVELOPMENT.md#texture-name-pool-20261215).
+
+**Object projection.** [Range and rounding](NATIVE-PROJECTION.md#object-projection) · [Regression checks](TESTING.md#object-projection) · [Development record](DEVELOPMENT.md#object-projection-20261215).
+
+**Benchmark pacing.** [How STEP and PACE interact](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Regression checks](TESTING.md#bench-pace) · [Development record](DEVELOPMENT.md#bench-pace-20261215).
+
+For installed campaign changes see the [GPed handbook](../../gp2/docs/GPED.md#opening-an-original-game-map) and [launcher notes](DEVELOPMENT.md#campaign-launcher).
+
+**16 December 2026 · Effects for the LASER.** [Guide](WEAPON-EFFECTS.md#laser): at Low and Medium a laser bolt is a red-gold shape with a glowing head, a short afterimage and a flare at the gun; its hit is a dome in the haze's own colours, the gold spike with a red pop, sparks, and a scar that heats while the stream stays on it and cools for 3.4 s after the last hit; at Medium bolt, hit and scar light their surroundings. Two light figures are under their targets and were accepted by the designer, not yet by the user ([targets](WEAPON-EFFECTS.md#laser-targets)). Original is unchanged; no new setting. Built and checked in scripted flights on both architectures and every renderer tier ([validation](WEAPON-EFFECTS.md#validation-laser), [reproduce](TESTING.md#weapon-fx-laser)); not play-tested. [Record](DEVELOPMENT.md#laser-effects-20261216) · [Handoff (reference)](HISTORICAL-REFERENCES.md#ref-7322db77ba7d)
+
+**16 December 2026 · Effects for BOMBLETS, BMB-1000 and BMB-500; FOAM.** [Guide](WEAPON-EFFECTS.md#bombs): at Low and Medium a bomblet falls with a small burning fuse and bursts into a blue-grey dome with sparks, embers, a ripple, and an amber glow and small flames left on the street; a bomb is a round light in its own colour that beats faster as it falls, with a thread and sparks behind it, and its blast throws debris and leaves a scorch, embers and a star of small fires; at Medium the falling light and the scorch light their surroundings. Eight rules keep the nose view at the original's light and free of hard shapes. FOAM is a name without a weapon and has no effect ([finding](WEAPON-EFFECTS.md#foam); firing it stops the game, see the [debug tools](DEBUG-TOOLS.md)). Original is unchanged; no new setting. Built and checked in scripted flights on both architectures and every renderer tier; not yet play-tested. [Record](DEVELOPMENT.md#bomb-effects-20261216)
+
+**15 December 2026 · Effects: missiles in flight.** [Guide](WEAPON-EFFECTS.md#flight): at Low and Medium every missile now has a trail that lingers, shed sparks, a back-blast, halos and a flickering flame, a pulse along its bolt and a flash where a Starburst splits; the lens flare discs are drawn smooth; at Medium the missile lights what it passes and its flame and bolt head carry the glare. Two repairs: the bolt's filament close to the camera, and a Starburst bursting close in front. Original is unchanged; no new setting. Built and checked in scripted flights on both architectures and every renderer tier; not play-tested. [Record](DEVELOPMENT.md#missile-flight-20261215)
+
+**13 December 2026 · Effects for MIS-HYP, MIS-FIRE and MIS-STAR.** [Guide](WEAPON-EFFECTS.md): at Low and Medium the hypervelocity, Firestreak and Starburst missiles are drawn as meshes (a green bolt, a violet trail with thrown bits, blue bolts and burst domes), armed for every check with the [weapons editor](DEBUG-TOOLS.md). Original is unchanged; no new setting. Built and checked in scripted flights on both architectures and every renderer tier; not yet play-tested. [Record](DEVELOPMENT.md#missile-effects-20261213)
+
+**13 December 2026 · Effects: Original, Low and Medium.** [Guide](WEAPON-EFFECTS.md): the Weapon Effects row became **Effects**. Low draws Mission 1's weapon fire as stronger 3D meshes with sparks, embers, hot spots and a missile ribbon on every renderer; Medium adds glare and cast light on the full renderer and is greyed out on the legacy renderer. Built and checked in scripted flights; not yet play-tested. [Record](DEVELOPMENT.md#effects-levels-20261213)
+
+**13 December 2026 · Remastered weapon effects.** [Guide](WEAPON-EFFECTS.md): Mission 1's weapon fire as animated 3D meshes in the original colours, the Weapon Effects row, how the original shapes are recognised and replaced, the Blender assets, detail by size, cost and checks. Not yet play-tested. [Record](DEVELOPMENT.md#weapon-effects-20261213)
 
 **13 December 2026.** [Implemented features on by default](DEVELOPMENT.md#defaults-on-20261213): every optimisation already was; [Remastered flight blur (reference)](HISTORICAL-REFERENCES.md#ref-352266561480) now is too, and the [GPU frame limit](RENDER-THREAD.md#gpu-frame-limit) stays on.
 
@@ -75,7 +105,7 @@ See the [source distribution inventory](SOURCE-DISTRIBUTION.md) for archived doc
 | How does traffic work, and what does SetMood actually do? | [Expanded traffic and SetMood report](TRAFFIC-AND-SETMOOD-REPORT-20261106.md) |
 | How does NPC AI work, and which improvements are supported by probes? | [NPC AI investigation and ranked improvements](NPC-AI-STUDY-20261106.md) |
 | How does selective bloom work, and how do the variants compare? | [Implementation, settings and comparisons](SELECTIVE-BLOOM.md), [Reverted 4K High/Extreme experiment and rollback verification](BLOOM-PERFORMANCE-20261108.md), [the November 6 G shortcut test](SELECTIVE-BLOOM.md#global-g-toggle--2026-11-06), [HUD/menu selection](SELECTIVE-BLOOM.md#hud-and-menu-selection--2026-11-06), the [softer spread](SELECTIVE-BLOOM.md#softer-wider-spread--2026-11-06), the [complete source audit](SELECTIVE-BLOOM.md#complete-source-and-draw-path-audit--2026-11-06) and earlier [runtime coverage correction](SELECTIVE-BLOOM.md#coverage-correction-from-user-comparisons--2026-11-06) |
-| How are weapon, explosion, exhaust and smoke effects built, and what would faithful upgrades require? | [Effects source study and replacement assessment](EFFECTS-STUDY-20261105.md) |
+| How are weapon, explosion, exhaust and smoke effects built, and how is weapon fire replaced? | [Remastered effects](WEAPON-EFFECTS.md) (13 December 2026: the current implementation, with the Effects levels Original, Low and Medium; six weapons since that day, [missiles in flight](WEAPON-EFFECTS.md#flight) since 15 December 2026, and [what falls](WEAPON-EFFECTS.md#bombs), BOMBLETS, BMB-1000 and BMB-500, since 16 December 2026; the [LASER](WEAPON-EFFECTS.md#laser) the same day), [Effects source study and replacement assessment](EFFECTS-STUDY-20261105.md) (5 November 2026) |
 | How do remastered HUD artwork, chunkier digits and adjustable phosphor intensity work? | [Installed phosphor HUD](HUD-PHOSPHOR.md), [source study and review](HUD-PHOSPHOR-REVIEW-20261104.md) |
 | How does world haze avoid building-top steps, reduce banding and cut replay overhead without changing pixels? | [Current haze implementation and measured comparison](WORLD-HAZE-20261106.md) |
 | Can haze be anchored to maps, and are its colours random? | [Implementation approach, colour evidence and difficulty](HAZE-MAP-APPROACH-20261106.md) |
@@ -92,7 +122,7 @@ See the [source distribution inventory](SOURCE-DISTRIBUTION.md) for archived doc
 
 | How do I record or play a demo? | [Play Demo and Record Demo](DEMO-TOOLS.md) |
 | How do I edit ammunition or choose a campaign mission? | [Weapons editor and level selection](DEBUG-TOOLS.md) |
-| Which settings and debug keys should I use? | [Native configuration](NATIVE-CONFIG.md), [camera controls](CAMERA-TOOLS.md) |
+| Which settings and debug keys should I use? | [Native configuration](NATIVE-CONFIG.md), [camera controls](CAMERA-TOOLS.md), [diagnostic trace switches](NATIVE-CONFIG.md#trace-switches) |
 | How do I build, reproduce or test a change? | [Repository README](../README.md), [clean builds](BUILD-REPRODUCIBILITY.md), [testing](TESTING.md) |
 | Why could shadows show through untextured facades? | [World-depth correction and regression coverage](NATIVE-POLYGON-VARIANTS.md#world-depth-and-shadow-occlusion--2026-11-05) |
 | What evidence supports the current shadow renderer? | [Phase-ordered submission and receiver capture](SHADOW-GPU-20261210.md), [Batched drawing and stage 2 comparison](SHADOW-BATCHING-20261208.md), [INI coverage and distance](SHADOW-SETTINGS-20261103.md), [Offscreen orientation correction](SHADOW-ORIENTATION-20261103.md), [custom GPU widths](SHADOW-WIDTHS-20261103.md), [GPU edge feather](SHADOW-FEATHER-20261103.md), [GPU stencil implementation and measurements](SHADOW-GPU-20261102.md), [earlier receiver correction](SHADOW-RECEIVERS-20261102.md) |
@@ -244,6 +274,10 @@ policy requires these links and status notices to be maintained with changes.
 - [Restoration port matrix — Stage 3 starting inventory](RESTORATION-PORT-MATRIX.md)
 - [Original prototype controls](PROTOTYPE-CONTROLS.md)
 - [Deferred Windows port: findings only](WINDOWS-PORT-NOTES.md)
+- [Historical audio rates and source channels — 2026-11-03](AUDIO-SETTINGS-20261103.md) (superseded by [current audio settings](AUDIO-SETTINGS.md))
+- [Selective world bloom assessment — 2026-11-05](SELECTIVE-BLOOM-ASSESSMENT-20261105.md) (implemented in [selective bloom](SELECTIVE-BLOOM.md))
+- [Weapon-effects rollback — 2026-11-05](WEAPON-EFFECTS-REVERT-20261105.md) (the current effects are in [remastered effects](WEAPON-EFFECTS.md))
+- [Animated Textures options and the native capability mismatch — 2026-11-07](ANIMATED-TEXTURES-20261107.md) (repaired; see [graphics options](GRAPHICS-OPTIONS.md))
 - [Language decision: retain generated C, allow Rust at explicit interfaces](LANGUAGE.md)
 - [Native G-Police development record](DEVELOPMENT.md)
 - [G-Police Stage 3 — paused handoff, 2026-11-01](history/model-switch-renderer-checkpoint.md)

@@ -1,5 +1,20 @@
 # Native weapons editor and level selection
 
+**Arming the bombs, and FOAM, 16 December 2026.** The effects of BOMBLETS, BMB-1000 and BMB-500 were built and checked by arming them in Mission 1 ([remastered effects](WEAPON-EFFECTS.md#bombs)). The editor itself is unchanged.
+
+- **Do not fire FOAM.** The editor arms the FOAM row like any other, but the game has no projectile for it: in each of the 34 campaign missions it was tried in, the game stopped with a segmentation fault the moment FOAM was fired ([what was found](WEAPON-EFFECTS.md#foam)). No mission issues FOAM, so this can only happen through the editor. The fault is the original game's and is not repaired.
+- From MIS-IR, Down five times is BOMBLETS, six FOAM, seven BMB-1000 and eight BMB-500.
+- Weapon Select Up steps backwards from the last armed row of the list, so with one of these rows armed in Mission 1 one press from the Cannon selects it.
+- The 1000 kg bomb releases one bomb for a press of Fire and no second one within 2.25 s. Released from 20 m it destroyed the craft that dropped it; from 40 m the craft was unharmed.
+- In a key route, Hover Down needs a key whose name has no space; the bomb flights use `Keyboard.Hover_Down=KEY_X` in their private settings. A campaign mission other than the first is chosen with the mission chooser on a key of the flight's own (`[DebugKey] Levels = 38`, the scan code of L).
+
+**The weapons editor in scripted flights, 13 December 2026.** The effects of MIS-HYP, MIS-FIRE and MIS-STAR were built and checked by arming them in Mission 1, which does not carry them ([remastered effects](WEAPON-EFFECTS.md#validation-missiles)). The editor itself is unchanged. What a key route needs:
+
+- Give the editor a key in the flight's private settings file, for example `[DebugKey] Weapons = 48` (the scan code of B). Debug inputs start unassigned.
+- In the route: Escape to pause, the editor's key, Down once per row (the editor opens on MIS-IR; one Down is MIS-HYP, two MIS-FIRE, three MIS-STAR), Right once per round, Return to apply, Escape to resume.
+- Weapon Select then reaches the armed missile. With one missile armed, two presses from the Cannon select it (Cannon, Rockets, the armed missile, MIS-IR). With MIS-HYP, MIS-FIRE and MIS-STAR all armed, the presses after Rockets gave MIS-STAR, MIS-FIRE and MIS-HYP in that order.
+- Take a capture after arming and confirm in it that the HUD names the weapon and that its count falls when it fires, before measuring anything. A route step's key name cannot contain a space.
+
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
 
 **Naming update — 2026-11-07:** the application shortcut is now **G-Police: Recommissioned**.
@@ -145,7 +160,7 @@ introduced by the screen's input callback.
 `src/debug_tools_draw.c` draws through the existing native frame overlay in
 `src/main.c`. It uses centered 640×480 logical coordinates, scaled to the active
 viewport, and the established vector glyph data. Glyph strokes are triangles so
-they retain readable weight at high resolution. Native panels are opaque and
+they retain readable weight at high resolution. Since 17 December 2026 a stroke is also never thinner than one pixel, which keeps letters whole in windows smaller than about 915 × 686. Native panels are opaque and
 cover the original menu beneath them. Rendering reads the state owned by the
 machine/frame path; it does not modify ammunition or mission selection.
 

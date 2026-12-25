@@ -1,5 +1,5 @@
 #include "controls_page.hpp"
-#include "../common/settings_layout.h"
+#include "../../../shared/settings_layout.h"
 #include <algorithm>
 #include <cmath>
 

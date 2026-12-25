@@ -32,4 +32,7 @@ Use ASCII paths while the native non-codepage command-line limitation remains.
 Report failures with source/build identity, hardware/driver and actual graphics
 settings through this fork's compatibility template. Redact personal paths and
 do not attach original data, translated code or saves. This is a beta with known
-graphical artifacts and open full-campaign acceptance.
+graphical artifacts. The accepted private build passed scoped campaign-entry,
+gameplay and manual checks; all-mission completion and a broad hardware matrix
+remain unverified. Contributor fonts differ from the accepted private binary.
+See [validation](gp1/docs/WINDOWS-UPSTREAM1002.md).

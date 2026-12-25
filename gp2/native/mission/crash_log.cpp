@@ -1,5 +1,5 @@
 #include "crash_log.hpp"
-#include "../common/crash_host.h"
+#include "../../../shared/crash_host.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>

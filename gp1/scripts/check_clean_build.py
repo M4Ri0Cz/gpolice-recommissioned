@@ -26,9 +26,12 @@ import tempfile
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
+# Code both games share (17 December 2026). The fixture places it beside the
+# copied project, where gp1/CMakeLists.txt and the sources look for ../shared.
+SHARED=ROOT.parent/'shared'
 EXE_SHA='7bfd6236c0f6fd04103b3f7d85427598a2a9cce2e67cb205bbc3beca4d099c25'
 SNAPSHOT_SHA='26102bf8b21a4cea8b9a8bbe197543568d135b45aa051d421e01116b2903eb64'
-DIRECTORIES=('src','scripts','tests','config','patches','assets','third_party/smaa')
+DIRECTORIES=('src','scripts','tests','config','patches','assets')
 FILES=('CMakeLists.txt','requirements.txt','evidence/pcrecomp-commit.txt',
        'evidence/renderer-operand-manifest.json')
 ENV_REMOVE=('PYTHONPATH','PYTHONHOME','CC','CXX','CFLAGS','CXXFLAGS','CPPFLAGS',
@@ -175,7 +178,7 @@ def main():
     exe=args.exe.resolve();out=output_path(ROOT,args.output)
     if digest(exe)!=EXE_SHA:raise ValueError('Unsupported original executable hash')
     if platform.machine()!='x86_64' or sys.platform!='linux':raise ValueError('The accepted runtime currently requires Linux x86-64')
-    before=sources(ROOT,args.extra_input)
+    before=sources(ROOT,args.extra_input);shared_before=tree(SHARED)
     upstream=ROOT/'third_party/pcrecomp';pin=(ROOT/'evidence/pcrecomp-commit.txt').read_text().strip()
     if read_command(['git','-C',str(upstream),'rev-parse','HEAD'])!=pin:raise ValueError('Live framework HEAD is not the pinned commit')
     python=ROOT/'.venv/bin/python';python_packages=requirements(python,ROOT/'requirements.txt')
@@ -190,7 +193,7 @@ def main():
     plan={'scope':'Same-host isolated source-clean regeneration/build; no game launch, no fresh-machine or bit-identical ELF claim',
           'mode':'execute' if args.execute else 'prepare-only' if args.prepare_only else 'plan',
           'output':str(out),'original_sha256':EXE_SHA,'framework_pin':pin,
-          'source_files':len(before),'python_packages':python_packages,
+          'source_files':len(before),'shared_files':len(shared_before),'python_packages':python_packages,
           'sdk_archives':{p.name:v for p,v in debs},'jobs':args.jobs,
           'stages':['freeze source/tool inputs','clone pinned framework and replay patches twice','compare complete live framework and SDK',
                     'regenerate from empty generated/','prepare snapshot from original EXE','build from empty build/ and run CTest',
@@ -231,7 +234,9 @@ def main():
         if code:raise RuntimeError(f'{label} failed with exit {code}; see {log}')
 
     try:
-        write_json(out/'source-inputs.json',before)
+        write_json(out/'source-inputs.json',before);write_json(out/'shared-inputs.json',shared_before)
+        shutil.copytree(SHARED,out/'shared',symlinks=True,ignore=shutil.ignore_patterns('__pycache__','*.pyc','*.pyo'))
+        if differences(shared_before,tree(out/'shared')):raise RuntimeError('Shared copy does not match frozen inputs')
         for name in before:
             target=work/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,target)
         if differences(before,sources(work,args.extra_input)):raise RuntimeError('Source copy does not match frozen inputs')
@@ -280,6 +285,8 @@ def main():
         report['sdk_manifest_sha256']=digest(out/'sdk-inputs.json')
         if differences(before,sources(ROOT,args.extra_input)):
             raise RuntimeError('Live source changed during setup; start a new fixture after edits finish')
+        if differences(shared_before,tree(SHARED)):
+            raise RuntimeError('Live shared/ changed during setup; start a new fixture after edits finish')
         if args.prepare_only:
             report['status']='prepared';report['preparation_verified']=True;report['passed']=False
             report['limitation']='Generation, compilation and CTest were deliberately not started.'

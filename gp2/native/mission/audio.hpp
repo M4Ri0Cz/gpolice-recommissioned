@@ -1,7 +1,7 @@
 #pragma once
 
 #include "music.hpp"
-#include "../common/readonly_file.h"
+#include "../../../shared/readonly_file.h"
 #include <SDL.h>
 #include <array>
 #include <cstdint>

@@ -1,5 +1,121 @@
 # Native Hor+ and baseline FOV
 
+<a id="object-projection"></a>
+## Object projection at large focal scales
+
+A small distant light can jump from one side of the picture to the other.
+If only one corner jumps, the polygon stretches across the intervening pixels.
+The problem occurs before OpenGL sees the geometry. It can affect either axis.
+The [community report and proposed bound](../../CREDITS.md#port-contributors)
+led to the same automatic correction on both Linux builds, including the legacy
+renderer. Players can keep their usual field of view, resolution and effects.
+
+### Why the old limit failed
+
+The original object setup halves a signed translation until its magnitude is
+at most 6,500,000. It records how many arithmetic right shifts it used. For each
+axis, let T be the original translation, v the signed 16-bit local coordinate,
+F the signed 16-bit scale for this axis, s the number of shifts and D the
+combined depth. The ordinary path computes the following quantities, in order.
+
+```text
+product   = (T >> s) × F
+numerator = product + ((v × F) >> s)
+divisor   = D >> s
+screen    = trunc(numerator / divisor) >> 1
+```
+
+Right shifts round towards negative infinity. The divide truncates towards zero.
+The existing zero-divisor handling and clipping rules are unchanged. Setup can
+overflow the signed multiply in generated C. Even when that multiply fits, the
+local term can push the sum across the sign boundary. A wider intermediate
+followed by a narrowing cast alone would still lose the sign.
+
+For example, at F = 1,919 and T = 1,119,671 with D = 2,242,926, two vertices
+at −1,869 and +1,868 project to 478 and −478 under the old wrap model. After
+one shift they project to 478 and 479. These are signed screen coordinates
+before the viewport offset. In the negative example F = 3,839, T = −557,919,
+v = −2,077 and D = 645,856, the old 1,660 becomes −1,664.
+
+### Range and rounding
+
+[projection_range.h](../src/projection_range.h) uses the magnitude m already
+computed for the shifted translation. That unsigned value also represents
+the magnitude of the most negative signed integer correctly. The predicate
+keeps the original ceiling and reserves space for the worst local coordinate.
+
+```text
+m ≤ 6,500,000  and  (m + 32,768) × |F| ≤ 2,147,483,647
+```
+
+The widened unsigned product is safe even for the extreme input words. Taking
+the magnitude of the raw focal word handles −32,768. Zero needs no special
+division path. For nonzero F the second test is equivalent to comparing m with
+`floor(INT32_MAX / |F|) − 32768`. The local product fits by itself, and shifting
+it cannot increase its magnitude. The triangle inequality therefore bounds
+the complete numerator as well as the signed translation product. Even at
+|F| = 32,768 the permitted translation is 32,767, so 17 shifts suffice for
+any signed 32-bit translation. No extra work occurs in the vertex loop.
+
+For |F| at most 328 the old ceiling suffices. For larger scales a translation
+can require another shift even when the actual vertices would have fitted.
+This deliberately conservative choice avoids a per-model scan. It preserves
+the original arithmetic wherever the shift count is unchanged. It can change
+rounding elsewhere. For example T = 1,100,001, F = 1,919, v = 0 and D = 2,198,856
+give 480 before and 479 after. One coordinate step can change several colour
+levels at an edge. This repair does not promise a one-level pixel bound or
+resolve unrelated depth, clip or final 16-bit coordinate limits.
+
+### How the generated code uses the guard
+
+[scripts/lift.sh](../scripts/lift.sh) runs the
+[range pass](../scripts/integrate_projection_range.py) after camera integration
+and checks it again after the native register handoffs. The pass changes only
+the branch that exits each scale loop, plus one include per affected file.
+The shift, counter, back edge, original comparison operands and carry
+calculation stay in place. The helper takes its two values as arguments and
+accesses no guest registers. Its [handoff](../evidence/lifted-native-handoffs.json)
+therefore needs no register publication.
+
+| Setup | X compare and copies | Y compare and copies | Generated units |
+|---|---|---|---|
+| Normal object, `487988` | `487ECF` × 17 | `487F14` × 18 | 86 |
+| Single polygon and debris, `48E6C4` | `48EE69` × 10 | `48EEAE` × 11 | 89 and 90 |
+| Alternate object, `48EF80` | `48F184` × 1 | `48F1C9` × 1 | 90 |
+
+The X word at `53E05C` corresponds to the high half of the original packed
+read at `53E05A`. Y uses `53E05E`. The translation products at `53DFD8` and
+`53DFC8` and shifts at `53E064` and `53E060` still feed the ordinary, clipped
+and reprojected paths at `4892CE`, `488A25` and within `48B9EC`. The
+[resident city renderer](../src/render/resident_world_draw.c) reads the same
+values. No renderer, camera, culling policy, save format or player option
+changed.
+
+The pass checks the supported original executable before writing. It pins
+the containing functions and hashes each unmodified loop from its label
+through the multiply, after undoing only the exact known predicate in memory.
+All 59 copies must be present. The full pass also rejects unaccounted sites
+in other units. It stages all three files, replaces each individually and
+attempts rollback on a write error. A leftover `.projection-range.pending`
+directory blocks reuse after an interruption. Regenerate in a fresh working
+directory if this happens. Never delete the marker to force a build.
+CMake checks the three units before building the player, including incremental
+builds. [Checks and recovery](TESTING.md#object-projection) ·
+[Validation scope](DEVELOPMENT.md#object-projection-20261215).
+
+## Camera selection in the current player
+
+Schema 2 uses `Camera.FOVDegrees` from 70 to 90 degrees, default 80. At 4:3
+or wider [projection.c](../src/projection.c) uses a reference width of four
+thirds of the gameplay height. It divides that width by twice the tangent
+of half the angle and rounds to the nearest integer. The angle overrides
+the old scale controls at startup. At 3840 × 2160 and 80 degrees the camera
+input is 1,716. The object guard reads the final axis words independently.
+The legacy Hor+ interface below and its earlier measurements remain useful
+for old profiles and regression tests.
+
+## Legacy Hor+ and baseline FOV
+
 `src/projection.c` ports the prior mod's `mod/src/display/display.c`
 `gp_adjust_focal()` calculation into native C. It changes the focal input to
 the original camera constructor, so the original projection and visibility

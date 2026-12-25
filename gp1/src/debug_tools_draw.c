@@ -4,7 +4,7 @@
 #include <ctype.h>
 #include "win32hle.h"
 #include "render/native_render.h"
-#include "render/hud_glyphs.h"
+#include "../../shared/hud_glyphs.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -18,6 +18,8 @@ static int rect(float x,float y,float w,float h,unsigned r,unsigned g,unsigned b
     const uint32_t ix[]={0,1,2,0,2,3};return gp_render_draw(GP_RENDER_UI,0,q,4,ix,6);
 }
 static int text(const char *str,float x,float y,float size,int highlight){
+    /* A stroke is 0.7 units wide, but never under a pixel: at 640x480 parts of letters fell between pixels. */
+    const float half=fmaxf(.35f,.55f/scale);
     for(;*str;str++,x+=6*size){unsigned ch=(unsigned char)toupper((unsigned char)*str);if(ch<42||ch>90)continue;
         unsigned first=text_glyphs[ch-42].first,count=text_glyphs[ch-42].count;
         for(unsigned i=0;i<count;i++){
@@ -25,7 +27,7 @@ static int text(const char *str,float x,float y,float size,int highlight){
             float x1=x+a[0]*size/2,y1=y+a[1]*size/2,x2=x+a[2]*size/2,y2=y+a[3]*size/2;
             float dx=x2-x1,dy=y2-y1,len=sqrtf(dx*dx+dy*dy);
             if(!len)continue;
-            float nx=-dy/len*0.35f,ny=dx/len*0.35f;
+            float nx=-dy/len*half,ny=dx/len*half;
             unsigned r=highlight?255:170,g=highlight?220:205,b=highlight?80:220;
             gp_render_vertex q[]={v(x1+nx,y1+ny,r,g,b),v(x2+nx,y2+ny,r,g,b),v(x2-nx,y2-ny,r,g,b),v(x1-nx,y1-ny,r,g,b)};
             const uint32_t ix[]={0,1,2,0,2,3};
@@ -44,11 +46,23 @@ static void add_hint(char line[128],enum gp_action action,const char *label){
     size_t used=strlen(line);
     snprintf(line+used,128-used,"%s%s %s",used?" / ":"",binding,label);
 }
+/* A recording has just started or stopped: a small plate in the top left corner
+ * of the picture, clear of the HUD and the FPS counter, with a red mark while the
+ * recording runs. It shows with the HUD hidden too, and never during playback. */
+static int recording_sign(void){
+    const char *sign=gp_demo_tools_sign(hle_ticks_ms());if(!sign)return 1;
+    const float size=1.5f,mark=gp_demo_tools_mode()==1?14:0,x=16,y=16;
+    const float left=ox,top=oy;ox=oy=0; /* the corner itself, not the centred 640x480 area */
+    int ok=rect(x,y,mark+6*size*strlen(sign)+13,20,8,17,26)&&
+        (!mark||rect(x+7,y+6,8,8,230,40,30))&&text(sign,x+7+mark,y+6.25f,size,1);
+    ox=left;oy=top;return ok;
+}
 int gp_debug_tools_draw(int width,int height,int game){
     scale=(float)width/640;if((float)height/480<scale)scale=(float)height/480;
     ox=(width-640*scale)/2;oy=(height-480*scale)/2;
     int page=gp_debug_tools_page();
     if(!page){
+        if(game&&!recording_sign())return 0;
         char line[128]="";
         if(game&&MEM32(0x532494)){
             if(gp_demo_tools_mode()==1){strcpy(line,"RECORDING");add_hint(line,GP_Record,"STOP AND SAVE");}

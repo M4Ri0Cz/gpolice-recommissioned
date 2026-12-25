@@ -1,7 +1,7 @@
 #include "graphics.hpp"
 #include "crash_log.hpp"
-#include "../native/common/opengl_version.h"
-#include "../native/common/window_msaa.h"
+#include "../../shared/opengl_version.h"
+#include "../../shared/window_msaa.h"
 #include <csignal>
 #include <thread>
 #include <sys/mman.h>

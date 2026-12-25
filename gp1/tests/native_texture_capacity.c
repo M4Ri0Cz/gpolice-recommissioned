@@ -21,6 +21,7 @@ uint32_t gp_render_texture_rgba(int width,int height,const uint8_t *pixels,size_
 }
 int gp_render_texture_hud(uint32_t t,unsigned w,unsigned h,unsigned p,int a){(void)t;(void)w;(void)h;(void)p;(void)a;return 1;}
 int gp_render_texture_diffuse_smoke(uint32_t t,int e){(void)t;(void)e;assert(!"stage must not classify GPU");return 0;}
+int gp_render_texture_tag(uint32_t t,unsigned tag){(void)t;(void)tag;return 1;}
 int gp_render_texture_release(uint32_t texture){(void)texture;assert(!"stage must not release GPU");return 0;}
 const char *gp_render_error(void){return "unexpected GPU call";}
 

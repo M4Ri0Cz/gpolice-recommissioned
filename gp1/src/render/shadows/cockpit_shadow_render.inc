@@ -206,7 +206,8 @@ int gp_render_texture_cockpit_lit(uint32_t handle,const uint8_t *mask,size_t byt
     if(!frontend_invalidate())return 0;
     GLuint object=0;
     if(!legacy_mode&&gl_ActiveTexture)gl_ActiveTexture(GL_TEXTURE0);
-    gl_GenTextures(1,&object);gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
+    if(!new_texture_name(&object,"cockpit mask"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
     if(legacy_mode){
         /* Padded like legacy_texture, so the image's scale applies. */
         int w=1,h=1;while(w<im->width)w*=2;while(h<im->height)h*=2;

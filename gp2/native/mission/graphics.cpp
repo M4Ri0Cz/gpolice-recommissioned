@@ -2,7 +2,7 @@
 #define GL_GLEXT_PROTOTYPES
 #include "graphics.hpp"
 #include "crash_log.hpp"
-#include "../common/opengl_version.h"
+#include "../../../shared/opengl_version.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -10,12 +10,15 @@
 #include <map>
 #include <stdexcept>
 
-// Official SMAA 1x (iryoku/smaa 71c806a, MIT; third_party/smaa), as in the
-// first game's native_smaa.c: colour edge detection, blending weights and
-// neighbourhood blending with the High preset.
-#include "../../third_party/smaa/AreaTex.h"
-#include "../../third_party/smaa/SearchTex.h"
-#include "smaa_shader.inc"
+// Official SMAA 1x (iryoku/smaa 71c806a, MIT; the top-level shared/smaa, which
+// the first game's native_smaa.c uses too): colour edge detection, blending
+// weights and neighbourhood blending with the High preset.
+#include "../../../shared/smaa/AreaTex.h"
+#include "../../../shared/smaa/SearchTex.h"
+// The string literal shared/embed-smaa.py generates from SMAA.hlsl.
+static const char smaa_shader_source[] =
+#include "../../../shared/smaa_shader.inc"
+    ;
 
 #ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
 #define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
@@ -243,10 +246,22 @@ struct SceneTarget::Impl {
     int bloom_w=0, bloom_h=0, bloom_samples=-1;
     bool bloom_on=false;   // the emission attachment is in use this frame
     int interface_region[4]{};   // the interface pass's region, x0 y0 x1 y1
+    // [Graphics] Effects = medium (docs/WEAPON-EFFECTS.md#medium): the glare's
+    // tap bounds, and the cast-light program with its copy of the scene depth.
+    GLint blur_bounds=-1;
+    PFNGLUNIFORM4FVPROC Uniform4fv=nullptr;
+    PFNGLUNIFORM3FVPROC Uniform3fv=nullptr;
+    GLuint light=0, light_depth=0, light_depth_fbo=0;
+    int light_w=0, light_h=0;
+    GLint light_lens=-1, light_planes=-1, light_viewport=-1, light_count=-1, light_limit=-1, light_position=-1, light_colour=-1;
 
     bool load(bool with_shaders) {
         bool ok=true;
+#ifdef GPED_CORE
+#define LOAD(type,name) name=&gl##name;
+#else
 #define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));ok=ok && name;
+#endif
         WOJ_GL_FUNCTIONS(LOAD)
         if(with_shaders) {WOJ_SMAA_FUNCTIONS(LOAD) WOJ_BLOOM_FUNCTIONS(LOAD)}
 #undef LOAD
@@ -367,7 +382,7 @@ struct SceneTarget::Impl {
             metrics[i]=GetUniformLocation(program[i],"metrics");
         }
         UseProgram(0);
-        GenVertexArrays(1,&vao);
+        if(!vao)GenVertexArrays(1,&vao);
         lookup(area,GL_RG8,AREATEX_WIDTH,AREATEX_HEIGHT,GL_RG,areaTexBytes,true);
         lookup(search,GL_R8,SEARCHTEX_WIDTH,SEARCHTEX_HEIGHT,GL_RED,searchTexBytes,false);
         if(const GLenum e=glGetError();e!=GL_NO_ERROR) {
@@ -398,12 +413,25 @@ struct SceneTarget::Impl {
     std::string open_bloom() {
         static const char* vertex="#version 130\nout vec2 uv;\n"
             "void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p*2.0-1.0,0.0,1.0);}\n";
+        // bounds: (0, 0, 1, 1) except in the glare's blurs (bloom_glare), which
+        // read only inside the hot layers' rectangle. Modes 4 and 5 are the
+        // glare's composite and threshold blur (Effects = medium).
         static const char* fragment="#version 130\nin vec2 uv;out vec4 colour;uniform sampler2D source;"
-            "uniform vec2 step_size;uniform int mode;uniform float gain;\n"
-            "vec3 tap(vec2 p){return texture(source,clamp(p,vec2(0.0),vec2(1.0))).rgb;}\n"
+            "uniform vec2 step_size;uniform int mode;uniform float gain,near_limit;uniform vec4 bounds;\n"
+            "vec3 tap(vec2 p){return texture(source,clamp(p,bounds.xy,bounds.zw)).rgb;}\n"
+            "vec3 hot(vec2 p){vec3 e=tap(p);float k=max(e.r,max(e.g,e.b));return e*max(1.0-gain/max(k,1e-4),0.0);}\n"
             "void main(){vec3 c;\n"
             " if(mode==1){c=tap(uv)*0.227027;c+=(tap(uv+step_size*1.384615)+tap(uv-step_size*1.384615))*0.316216;"
             "c+=(tap(uv+step_size*3.230769)+tap(uv-step_size*3.230769))*0.070270;}\n"
+            " else if(mode==4){c=tap(uv)*gain;float k=max(c.r,max(c.g,c.b));if(k>near_limit)c*=near_limit/k;}\n"
+            " else if(mode==5){c=hot(uv)*0.227027;c+=(hot(uv+step_size*1.384615)+hot(uv-step_size*1.384615))*0.316216;"
+            "c+=(hot(uv+step_size*3.230769)+hot(uv-step_size*3.230769))*0.070270;}\n"
+            // Reflections across the optical centre, sourced only from visible
+            // emissive world texels. The separate HUD composite never uses mode 3.
+            " else if(mode==3){vec2 r=uv-0.5;"
+            " vec3 a=tap(0.5-r*0.84)*vec3(0.09,0.14,0.18);"
+            " vec3 b=tap(0.5-r*0.52)*vec3(0.14,0.075,0.04);"
+            " c=min(vec3(0.13),max(vec3(0.0),a+b-0.008)*smoothstep(0.0,0.12,length(r)));}\n"
             " else c=min(tap(uv)*gain,vec3(0.20));\n"
             " colour=vec4(c,1.0);}\n";
         auto compile=[&](GLenum type,const char* source,std::string& error)->GLuint {
@@ -422,6 +450,8 @@ struct SceneTarget::Impl {
         if(!ok) {char log[1024]={};GetProgramInfoLog(blur,sizeof log,nullptr,log);return std::string("bloom program: ")+log;}
         UseProgram(blur);Uniform1i(GetUniformLocation(blur,"source"),0);
         blur_step=GetUniformLocation(blur,"step_size");blur_mode=GetUniformLocation(blur,"mode");blur_gain=GetUniformLocation(blur,"gain");
+        blur_bounds=GetUniformLocation(blur,"bounds");Uniform4f(blur_bounds,0,0,1,1);
+        Uniform1f(GetUniformLocation(blur,"near_limit"),glare_cap);
         UseProgram(0);
         if(!vao)GenVertexArrays(1,&vao);
         return {};
@@ -465,7 +495,7 @@ struct SceneTarget::Impl {
     }
     // Resolves the emission, blurs it at half resolution and adds the capped
     // halo to the resolved scene colour (the first game's bloom_composite).
-    void bloom_composite(int strength) {
+    void bloom_composite(int strength,bool flare,const int* rect,const int* glare_rect=nullptr) {
         const int w=width,h=height;
         if(samples_of_scene()) {
             BindFramebuffer(GL_READ_FRAMEBUFFER,scene.framebuffer);glReadBuffer(GL_COLOR_ATTACHMENT1);
@@ -474,7 +504,65 @@ struct SceneTarget::Impl {
             BindFramebuffer(GL_READ_FRAMEBUFFER,scene.framebuffer);glReadBuffer(GL_COLOR_ATTACHMENT0);
         }
         blur_and_add(resolved.framebuffer,strength);
+        if(flare) {
+            UseProgram(blur);BindVertexArray(vao);
+            if(rect) {glEnable(GL_SCISSOR_TEST);glScissor(rect[0],rect[1],rect[2],rect[3]);}
+            blur_pass(resolved.framebuffer,work[1],3,0,0,w,h);
+            if(rect)glDisable(GL_SCISSOR_TEST);
+            glBindTexture(GL_TEXTURE_2D,0);UseProgram(0);BindVertexArray(0);
+        }
+        if(glare_rect && strength>0)glare(strength,rect,glare_rect);
         glDisable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    }
+    // Effects = medium: the first game's glare (bloom_pass.inc bloom_glare()).
+    // What of the emission stands above glare_threshold (only a hot effect
+    // layer's, written at three times its colour, reaches it) is blurred three
+    // times, at 1, 2.4 and 6 times the bloom's radius, at half resolution
+    // inside the hot layers' rectangle, and added at glare_gain of the bloom
+    // strength, each pixel capped at glare_cap. The margin holds the whole
+    // reach, so the blur is zero at the rectangle's edge. scene: x, y, w, h
+    // of the 3D view; hot: x0, y0, x1, y1 of the hot layers, in drawable pixels.
+    static constexpr float glare_threshold=1.25f,glare_gain=.4f,glare_cap=.32f;
+    void glare(int strength,const int* scene,const int* hot) {
+        const int w=width,h=height,hw=(w+1)/2,hh=(h+1)/2;
+        const float radius=1.4f*std::max(.5f,h/1080.f),steps[3]={radius,radius*2.4f,radius*6.f};
+        float reach=4.f;for(float s:steps)reach+=3.231f*s;
+        const int margin=int(std::ceil(reach));
+        const int view[4]={scene?scene[0]:0,scene?scene[1]:0,scene?scene[0]+scene[2]:w,scene?scene[1]+scene[3]:h};
+        const int r[4]={std::max(std::max(0,view[0]),hot[0]-margin),std::max(std::max(0,view[1]),hot[1]-margin),
+                        std::min(std::min(w,view[2]),hot[2]+margin),std::min(std::min(h,view[3]),hot[3]+margin)};
+        if(r[2]-r[0]<4 || r[3]-r[1]<4)return;
+        GLfloat clear[4];glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);
+        UseProgram(blur);BindVertexArray(vao);glDisable(GL_BLEND);
+        const int x0=r[0]/2,y0=r[1]/2,x1=(r[2]+1)/2,y1=(r[3]+1)/2;
+        const int guard=int(std::ceil(3.231f*radius))+3;
+        auto pass=[&](GLuint target,GLuint source,int mode,float dx,float dy) {
+            BindFramebuffer(GL_FRAMEBUFFER,target);glViewport(0,0,hw,hh);
+            // Clear the guard around the rectangle too, so that a larger
+            // halo of the standard bloom left there cannot leak in.
+            glEnable(GL_SCISSOR_TEST);glScissor(x0-guard,y0-guard,x1-x0+2*guard,y1-y0+2*guard);
+            glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);
+            glScissor(x0,y0,x1-x0,y1-y0);
+            ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);
+            Uniform1i(blur_mode,mode);Uniform2f(blur_step,dx,dy);glDrawArrays(GL_TRIANGLES,0,3);
+        };
+        // The emission is whole; the work targets hold this frame only inside the rectangle.
+        Uniform1f(blur_gain,glare_threshold);
+        pass(work_fbo[0],emission,5,steps[0]/w,0);
+        Uniform4f(blur_bounds,(r[0]+1.f)/w,(r[1]+1.f)/h,(r[2]-1.f)/w,(r[3]-1.f)/h);
+        pass(work_fbo[1],work[0],1,0,steps[0]/h);
+        for(int i=1;i<3;++i){pass(work_fbo[0],work[1],1,steps[i]/w,0);pass(work_fbo[1],work[0],1,0,steps[i]/h);}
+        BindFramebuffer(GL_FRAMEBUFFER,resolved.framebuffer);
+        {const GLenum colour=GL_COLOR_ATTACHMENT0;DrawBuffers(1,&colour);}
+        glViewport(0,0,w,h);
+        glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);
+        glScissor(r[0],r[1],r[2]-r[0],r[3]-r[1]);
+        Uniform1f(blur_gain,glare_gain*strength/100.f);
+        ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,work[1]);
+        Uniform1i(blur_mode,4);Uniform2f(blur_step,0,0);glDrawArrays(GL_TRIANGLES,0,3);
+        Uniform4f(blur_bounds,0,0,1,1);
+        glDisable(GL_SCISSOR_TEST);glClearColor(clear[0],clear[1],clear[2],clear[3]);
+        glBindTexture(GL_TEXTURE_2D,0);UseProgram(0);BindVertexArray(0);
     }
     // Blurs the single-sample emission texture at half resolution and adds
     // min(blur x strength / 100, 0.20) to `destination` (0: the window).
@@ -512,6 +600,10 @@ struct SceneTarget::Impl {
     void close() {
         if(BindFramebuffer)BindFramebuffer(GL_FRAMEBUFFER,0);
         if(DeleteFramebuffers) {drop_bloom_targets();if(blur && DeleteProgram)DeleteProgram(blur);blur=0;}
+        if(light_depth)glDeleteTextures(1,&light_depth);
+        if(light_depth_fbo && DeleteFramebuffers)DeleteFramebuffers(1,&light_depth_fbo);
+        if(light && DeleteProgram)DeleteProgram(light);
+        light=light_depth=light_depth_fbo=0;light_w=light_h=0;
         if(DeleteFramebuffers) {
             drop(velocity);drop(block_max);drop(tile_max);drop(neighbour_max);
             if(maximum)DeleteProgram(maximum);
@@ -1158,13 +1250,13 @@ bool SceneTarget::begin(int w,int h,bool motion) {
         // anti-aliasing and bloom off for the rest of the session rather than stopping.
         notes_.push_back("anti-aliasing and bloom turned off at "+std::to_string(w)+"x"+std::to_string(h)+": "+why);
         std::fprintf(stderr,"[graphics] %s\n",notes_.back().c_str());
-        m.close();mode_=AntiAliasing::off;samples_=0;bloom_=false;
+        m.close();mode_=AntiAliasing::off;samples_=0;bloom_=false;cast_light_=false;
         return false;
     }
     m.width=w;m.height=h;
     const GLuint scene=samples_?m.scene.framebuffer:m.resolved.framebuffer;
     m.bloom_on=false;
-    if(bloom_ && bloom_strength_>0) {
+    if(bloom_ && (bloom_strength_>0 || lens_flare_)) {
         if(const auto failed=m.bloom_targets(w,h,samples_,scene);!failed.empty()) {
             notes_.push_back("bloom turned off at "+std::to_string(w)+"x"+std::to_string(h)+": "+failed);
             std::fprintf(stderr,"[graphics] %s\n",notes_.back().c_str());
@@ -1199,7 +1291,7 @@ bool SceneTarget::begin(int w,int h,bool motion) {
     return true;
 }
 
-void SceneTarget::finish(const int* rect) {
+void SceneTarget::finish(const int* rect,const int* scene_rect,GLuint output) {
     auto& m=*impl_;
     const int w=m.width, h=m.height;
     if(!m.resolved.framebuffer)return;
@@ -1214,7 +1306,7 @@ void SceneTarget::finish(const int* rect) {
         const GLenum colour=GL_COLOR_ATTACHMENT0;m.DrawBuffers(1,&colour);glReadBuffer(colour);
         m.recording_motion=false;
     }
-    glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_ALPHA_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);if(!output)glDisable(GL_ALPHA_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
     if(samples_) {
         m.BindFramebuffer(GL_READ_FRAMEBUFFER,m.scene.framebuffer);
         glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -1224,23 +1316,24 @@ void SceneTarget::finish(const int* rect) {
     }
     // Submit the world while the CPU prepares the postprocess and instruments.
     if(expose)glFlush();
-    if(m.bloom_on) {m.bloom_composite(bloom_strength_);glViewport(0,0,w,h);}
+    if(m.bloom_on) {m.bloom_composite(bloom_strength_,lens_flare_,scene_rect,glare_on_?glare_:nullptr);glViewport(0,0,w,h);}
+    glare_on_=false;
     if(m.smaa) {
         glViewport(0,0,w,h);
         m.BindVertexArray(m.vao);
         m.smaa_pass(0,m.edges.framebuffer,{m.resolved.colour_texture});
         m.smaa_pass(1,m.weights.framebuffer,{m.edges.colour_texture,m.area,m.search});
         // With the flight blur the gather applies the neighbourhood blend.
-        if(!expose)m.smaa_pass(2,0,{m.resolved.colour_texture,m.weights.colour_texture});
+        if(!expose)m.smaa_pass(2,output,{m.resolved.colour_texture,m.weights.colour_texture});
         // Clear units 2, 1 and 0 and leave unit 0 active for the fixed-function HUD.
         for(int unit=2;unit>=0;--unit) {m.ActiveTexture(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,0);}
         m.UseProgram(0);m.BindVertexArray(0);
     } else if(!expose) {
         m.BindFramebuffer(GL_READ_FRAMEBUFFER,m.resolved.framebuffer);
-        m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+        m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,output);
         m.BlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     }
-    m.BindFramebuffer(GL_FRAMEBUFFER,0);
+    m.BindFramebuffer(GL_FRAMEBUFFER,output);
     if(expose) {
         // Reduce the motion field to the fastest and second motions of each
         // 8 x 8 block, then of each tile, then of each tile's neighbourhood.
@@ -1277,6 +1370,176 @@ void SceneTarget::finish(const int* rect) {
         glDrawArrays(GL_TRIANGLES,0,3);
         for(int i=m.smaa?3:2;i>=0;--i){m.ActiveTexture(GL_TEXTURE0+i);glBindTexture(GL_TEXTURE_2D,0);}
         m.UseProgram(0);m.BindVertexArray(0);
+    }
+}
+
+// [Graphics] Effects = medium: the first game's cast light (fx_light_pass.inc,
+// docs/WEAPON-EFFECTS.md#cast-light). For each pixel it rebuilds the
+// surface's eye-space position from the depth, measures its distance and
+// slope to each light and multiplies the colour already there:
+// result = colour * (1 + light), capped at limit. Multiplying keeps
+// textures, haze and black as they are. The depth is read from a copy, so
+// the scene's own is never read while it is bound for drawing.
+static const char* cast_light_fragment=
+    "out vec4 colour;\n"
+    "uniform sampler2D depthImage;\n"
+    "uniform vec4 lens;\n"       // projection [0], [5], [8], [9]
+    "uniform vec2 planes;\n"     // 1/near and 1/far
+    "uniform vec4 viewport;\n"   // the scene's x, y, width and height in drawable pixels
+    "uniform int count;\n"
+    "uniform float limit;\n"
+    "uniform vec4 lightPosition[16];\n"   // eye space, radius squared
+    "uniform vec3 lightColour[16];\n"
+    "vec3 surface(ivec2 p){\n"
+    "    float depth=texelFetch(depthImage,clamp(p,ivec2(0),textureSize(depthImage,0)-1),0).r;\n"
+    "    vec2 ndc=(vec2(p)+.5-viewport.xy)/viewport.zw*2.-1.;\n"
+    "    float ahead=1./mix(planes.x,planes.y,depth);\n"
+    "    return vec3((ndc+lens.zw)/lens.xy*ahead,-ahead);\n"
+    "}\n"
+    "void main(){\n"
+    "    ivec2 p=ivec2(gl_FragCoord.xy);\n"
+    "    if(texelFetch(depthImage,p,0).r>=1.)discard;\n"   // sky
+    "    vec3 P=surface(p),l=surface(p-ivec2(1,0)),r=surface(p+ivec2(1,0)),d=surface(p-ivec2(0,1)),u=surface(p+ivec2(0,1));\n"
+    // The nearer neighbour on each axis gives the surface's own slope, not
+    // the step to whatever stands behind its edge.
+    "    vec3 dx=abs(l.z-P.z)<abs(r.z-P.z)?P-l:r-P,dy=abs(d.z-P.z)<abs(u.z-P.z)?P-d:u-P;\n"
+    "    vec3 n=cross(dx,dy);float len=length(n);\n"
+    "    n=len>0.?n/len:vec3(0);\n"
+    "    if(dot(n,P)>0.)n=-n;\n"
+    "    vec3 sum=vec3(0);\n"
+    "    for(int i=0;i<16;i++){\n"
+    "        if(i>=count)break;\n"
+    "        vec3 L=lightPosition[i].xyz-P;\n"
+    "        float d2=dot(L,L),r2=lightPosition[i].w;\n"
+    "        if(d2<r2){\n"
+    "            float a=1.-d2/r2;\n"
+    "            float facing=dot(n,L)*inversesqrt(max(d2,1.));\n"
+    "            sum+=lightColour[i]*(a*a*clamp(.5+.5*facing,0.,1.));\n"
+    "        }\n"
+    "    }\n"
+    "    colour=vec4(min(sum,vec3(limit)),1.);\n"
+    "}\n";
+std::string SceneTarget::set_cast_light(bool on) {
+    if(!on) {cast_light_=false;return {};}
+    auto& m=*impl_;
+    if(!m.load(true))return "a required OpenGL function is missing";
+#ifdef GPED_CORE
+    m.Uniform4fv=&glUniform4fv;m.Uniform3fv=&glUniform3fv;
+#else
+    m.Uniform4fv=reinterpret_cast<PFNGLUNIFORM4FVPROC>(SDL_GL_GetProcAddress("glUniform4fv"));
+    m.Uniform3fv=reinterpret_cast<PFNGLUNIFORM3FVPROC>(SDL_GL_GetProcAddress("glUniform3fv"));
+#endif
+    if(!m.Uniform4fv || !m.Uniform3fv)return "a required OpenGL function is missing";
+    if(!m.light) {
+        std::string error;
+        m.light=m.link(cast_light_fragment,error,false);
+        if(!m.light) {
+            while(glGetError()!=GL_NO_ERROR) {}
+            const auto at=error.find(": ");
+            return "its program does not build ("+(at==std::string::npos?error:error.substr(at+2))+")";
+        }
+        m.UseProgram(m.light);m.Uniform1i(m.GetUniformLocation(m.light,"depthImage"),0);
+        m.light_lens=m.GetUniformLocation(m.light,"lens");m.light_planes=m.GetUniformLocation(m.light,"planes");
+        m.light_viewport=m.GetUniformLocation(m.light,"viewport");m.light_count=m.GetUniformLocation(m.light,"count");
+        m.light_limit=m.GetUniformLocation(m.light,"limit");
+        m.light_position=m.GetUniformLocation(m.light,"lightPosition[0]");m.light_colour=m.GetUniformLocation(m.light,"lightColour[0]");
+        m.Uniform1f(m.light_limit,1.f);   // the most one pixel can gain: its colour times 2
+        m.UseProgram(0);
+        if(!m.vao)m.GenVertexArrays(1,&m.vao);
+        std::fprintf(stderr,"[effects] Cast light: up to 16 lights a frame\n");
+    }
+    cast_light_=true;
+    return {};
+}
+void SceneTarget::cast_light(const float lens[4],const float planes[2],const GLint viewport[4],const int rect[4],
+                             const float (*position)[4],const float (*colour)[3],unsigned n) {
+    auto& m=*impl_;
+    if(!cast_light_ || !m.light || !n || n>16 || !m.resolved.framebuffer)return;
+    const int w=m.width,h=m.height;
+    const GLuint scene=samples_?m.scene.framebuffer:m.resolved.framebuffer;
+    GLint bound=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&bound);
+    if(GLuint(bound)!=scene)return;    // the scene is not drawn offscreen this frame
+    const int x0=std::max({rect[0],int(viewport[0]),0}),y0=std::max({rect[1],int(viewport[1]),0});
+    const int x1=std::min({rect[2],int(viewport[0]+viewport[2]),w}),y1=std::min({rect[3],int(viewport[1]+viewport[3]),h});
+    if(x1<=x0 || y1<=y0 || !(planes[0]>0) || !(planes[1]>planes[0]))return;
+    auto fail=[&](const std::string& why) {
+        std::fprintf(stderr,"[effects] Cast light is off: %s; the glare stays\n",why.c_str());
+        notes_.push_back("cast light is off: "+why);
+        cast_light_=false;
+        while(glGetError()!=GL_NO_ERROR) {}
+    };
+    if(m.light_w!=w || m.light_h!=h) {
+        if(m.light_depth)glDeleteTextures(1,&m.light_depth);
+        if(m.light_depth_fbo)m.DeleteFramebuffers(1,&m.light_depth_fbo);
+        m.light_depth=m.light_depth_fbo=0;m.light_w=m.light_h=0;
+        glGenTextures(1,&m.light_depth);glBindTexture(GL_TEXTURE_2D,m.light_depth);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH24_STENCIL8,w,h,0,GL_DEPTH_STENCIL,GL_UNSIGNED_INT_24_8,nullptr);
+        glBindTexture(GL_TEXTURE_2D,0);
+        m.GenFramebuffers(1,&m.light_depth_fbo);m.BindFramebuffer(GL_FRAMEBUFFER,m.light_depth_fbo);
+        m.FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,m.light_depth,0);
+        // Depth alone: a framebuffer with no colour draws and reads nothing.
+        const GLenum none=GL_NONE;m.DrawBuffers(1,&none);glReadBuffer(GL_NONE);
+        const bool complete=m.CheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+        m.BindFramebuffer(GL_FRAMEBUFFER,scene);
+        if(!complete || glGetError()!=GL_NO_ERROR) {fail("its depth copy is incomplete at "+std::to_string(w)+"x"+std::to_string(h));return;}
+        m.light_w=w;m.light_h=h;
+    }
+    // Everything the scene's draws rely on is put back afterwards.
+    GLint program=0,read=0,active=0,texture=0,vao=0,box[4],port[4],buffers[3],src_rgb=0,dst_rgb=0;
+    glGetIntegerv(GL_CURRENT_PROGRAM,&program);glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+    glGetIntegerv(GL_ACTIVE_TEXTURE,&active);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);
+    glGetIntegerv(GL_SCISSOR_BOX,box);glGetIntegerv(GL_VIEWPORT,port);
+    for(int i=0;i<3;++i)glGetIntegerv(GL_DRAW_BUFFER0+i,&buffers[i]);
+    glGetIntegerv(GL_BLEND_SRC_RGB,&src_rgb);glGetIntegerv(GL_BLEND_DST_RGB,&dst_rgb);
+    const GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST),blend=glIsEnabled(GL_BLEND),depth=glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean stencil=glIsEnabled(GL_STENCIL_TEST),cull=glIsEnabled(GL_CULL_FACE),offset=glIsEnabled(GL_POLYGON_OFFSET_FILL);
+    GLboolean mask=GL_TRUE,colours[4];glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);glGetBooleanv(GL_COLOR_WRITEMASK,colours);
+    m.ActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    // One pixel more than the lit rectangle: the slope reads neighbours.
+    glDisable(GL_SCISSOR_TEST);
+    const int bx0=std::max(0,x0-1),by0=std::max(0,y0-1),bx1=std::min(w,x1+1),by1=std::min(h,y1+1);
+    m.BindFramebuffer(GL_READ_FRAMEBUFFER,scene);m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,m.light_depth_fbo);
+    m.BlitFramebuffer(bx0,by0,bx1,by1,bx0,by0,bx1,by1,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+    m.BindFramebuffer(GL_FRAMEBUFFER,scene);
+    {const GLenum c=GL_COLOR_ATTACHMENT0;m.DrawBuffers(1,&c);}
+    glViewport(0,0,w,h);
+    glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_STENCIL_TEST);glDisable(GL_CULL_FACE);glDisable(GL_POLYGON_OFFSET_FILL);
+    // The colour's alpha is left as it is.
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_FALSE);
+    glEnable(GL_SCISSOR_TEST);glScissor(x0,y0,x1-x0,y1-y0);
+    glEnable(GL_BLEND);glBlendFunc(GL_DST_COLOR,GL_ONE);
+    m.UseProgram(m.light);m.BindVertexArray(m.vao);
+    glBindTexture(GL_TEXTURE_2D,m.light_depth);
+    m.Uniform4f(m.light_lens,lens[0],lens[1],lens[2],lens[3]);
+    m.Uniform2f(m.light_planes,1.f/planes[0],1.f/planes[1]);
+    m.Uniform4f(m.light_viewport,float(viewport[0]),float(viewport[1]),float(viewport[2]),float(viewport[3]));
+    m.Uniform1i(m.light_count,GLint(n));
+    float squared[16][4];
+    for(unsigned i=0;i<n;++i){std::memcpy(squared[i],position[i],sizeof squared[i]);squared[i][3]=position[i][3]*position[i][3];}
+    m.Uniform4fv(m.light_position,GLsizei(n),&squared[0][0]);
+    m.Uniform3fv(m.light_colour,GLsizei(n),&colour[0][0]);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    // Put the scene's state back.
+    glBindTexture(GL_TEXTURE_2D,GLuint(texture));
+    m.BindVertexArray(GLuint(vao));m.UseProgram(GLuint(program));
+    m.BindFramebuffer(GL_READ_FRAMEBUFFER,GLuint(read));
+    {const GLenum restore[3]={GLenum(buffers[0]),GLenum(buffers[1]),GLenum(buffers[2])};
+     m.DrawBuffers(buffers[2]!=GL_NONE?3:buffers[1]!=GL_NONE?2:1,restore);}
+    glViewport(port[0],port[1],port[2],port[3]);glScissor(box[0],box[1],box[2],box[3]);
+    if(!scissor)glDisable(GL_SCISSOR_TEST);
+    if(!blend)glDisable(GL_BLEND);
+    glBlendFunc(GLenum(src_rgb),GLenum(dst_rgb));   // the scene sets one function for colour and alpha
+    if(depth)glEnable(GL_DEPTH_TEST);
+    glDepthMask(mask);
+    if(stencil)glEnable(GL_STENCIL_TEST);
+    if(cull)glEnable(GL_CULL_FACE);
+    if(offset)glEnable(GL_POLYGON_OFFSET_FILL);
+    glColorMask(colours[0],colours[1],colours[2],colours[3]);
+    m.ActiveTexture(GLenum(active));
+    if(const GLenum e=glGetError();e!=GL_NO_ERROR) {
+        char text[48];std::snprintf(text,sizeof text,"OpenGL error 0x%04x in its pass",e);fail(text);
     }
 }
 

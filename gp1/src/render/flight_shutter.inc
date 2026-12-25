@@ -120,15 +120,27 @@ static int shutter_allocate(int w,int h){
     if(shutter.tile_block<1)shutter.tile_block=1;
     const int tile=SHUTTER_BLOCK*shutter.tile_block;
     gl_ActiveTexture(GL_TEXTURE0);
-    if(r.info.samples){gl_GenTextures(1,&shutter.depth);shutter_texture(shutter.depth,GL_DEPTH24_STENCIL8,w,h);}
-    gl_GenTextures(SHUTTER_TARGETS,shutter.texture);gl_GenFramebuffers(SHUTTER_TARGETS,shutter.fbo);
+    static const char *const labels[SHUTTER_TARGETS]={"SHARP","MOTION","BLOCK_MAX","TILE_MAX","NEIGHBOUR_MAX"};
+    if(r.info.samples){
+        if(!new_texture_name(&shutter.depth,"flight shutter depth"))return 0;
+        shutter_texture(shutter.depth,GL_DEPTH24_STENCIL8,w,h);
+    }
+    gl_GenTextures(SHUTTER_TARGETS,shutter.texture);
+    for(int i=0;i<SHUTTER_TARGETS;i++)if(!shutter.texture[i])
+        return fail("Flight shutter %s has no texture name (%dx%d, samples=%d)",labels[i],w,h,r.info.samples);
+    gl_GenFramebuffers(SHUTTER_TARGETS,shutter.fbo);
     for(int i=0;i<SHUTTER_TARGETS;i++){
         int div=i>=TILE_MAX?tile:i==BLOCK_MAX?SHUTTER_BLOCK:1;
-        shutter_texture(shutter.texture[i],i==SHARP?GL_RGB8:GL_RGBA16F,(w+div-1)/div,(h+div-1)/div);
+        int tw=(w+div-1)/div,th=(h+div-1)/div;
+        if(!shutter.fbo[i])return fail("Flight shutter %s has no framebuffer (%dx%d, samples=%d)",labels[i],tw,th,r.info.samples);
+        shutter_texture(shutter.texture[i],i==SHARP?GL_RGB8:GL_RGBA16F,tw,th);
         gl_BindFramebuffer(GL_FRAMEBUFFER,shutter.fbo[i]);
         gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,shutter.texture[i],0);
         if(i==SHARP && shutter.depth)gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,shutter.depth,0);
-        if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Flight shutter framebuffer incomplete");
+        GLenum status=gl_CheckFramebufferStatus(GL_FRAMEBUFFER);
+        if(status!=GL_FRAMEBUFFER_COMPLETE)
+            return fail("Flight shutter framebuffer incomplete (%s %dx%d, samples=%d, fbo=%u, texture=%u, status=0x%x)",
+                        labels[i],tw,th,r.info.samples,shutter.fbo[i],shutter.texture[i],status);
     }
     shutter.width=w;shutter.height=h;
     fprintf(stderr,"[shutter] Remastered flight blur %dx%d: trails up to %.0f px at full intensity, %d px tiles\n",w,h,shutter.longest,tile);

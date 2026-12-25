@@ -1,3 +1,0 @@
-# Preserve the vendored SMAA sources byte for byte, including upstream CRLF
-# and table spacing. Project-owned files keep Git's usual whitespace checks.
-third_party/smaa/* -whitespace

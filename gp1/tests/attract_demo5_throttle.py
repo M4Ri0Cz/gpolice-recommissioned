@@ -17,7 +17,7 @@ SNAPSHOT_SHA='26102bf8b21a4cea8b9a8bbe197543568d135b45aa051d421e01116b2903eb64'
 def main():
  ap=argparse.ArgumentParser(description=__doc__)
  ap.add_argument('--snapshot',type=Path,default=ROOT/'local/original-v2.gpn')
- ap.add_argument('--data',type=Path,default=ROOT/'local/oem-v1.19.2-game-data')
+ ap.add_argument('--data',type=Path,default=ROOT/'local/oem-disc')
  ap.add_argument('--samples',type=Path)
  ap.add_argument('--report',type=Path)
  a=ap.parse_args();raw=a.snapshot.read_bytes()

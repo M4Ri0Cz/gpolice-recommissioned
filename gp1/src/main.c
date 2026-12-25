@@ -15,7 +15,7 @@
 #include "app_icon.h"
 #include "crash.h"
 #include "config.h"
-#include "opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include "camera_tools.h"
 #include "keyboard_config.h"
 #include "mouse_menu.h"
@@ -40,7 +40,9 @@ void gp_render_ground_textures(int enabled);
 #include "render/movie_frame.h"
 #include "render/fps_overlay.h"
 #include "render/shadows/native_shadow_live.h"
+#include "render/weapon_fx.h"
 #include "resource_overrides.h"
+#include "presentation_packs.h"
 #ifdef _WIN32
 #include "windows_startup.h"
 #ifdef GP_WINDOWS_STARTUP_PREFLIGHT
@@ -97,6 +99,44 @@ static char *resolve_input_path(const char *path) { return realpath(path,NULL); 
 static int path_is_absolute(const char *path) { return path[0]=='/'; }
 #endif
 static char menu_pack[PATH_MAX],monitor_pack[PATH_MAX],font_pack[PATH_MAX],hud_pack[PATH_MAX];
+/* HD presentation fallback (docs/GRAPHICS-MENU.md#hd-presentation). One line
+ * each time what the HUD or Menus row shows differs from the saved choice. */
+static void presentation_report(const GPConfig *c) {
+    static char reported[2][192];
+    static const char *const shown[2][3]={{"the original HUD","the HD HUD",""},{"Original menus","HD 4:3 menus","Recommissioned menus"}};
+    const int v2=gp_config_int(c,"Native","ConfigVersion")>=2;
+    for(int row=0;row<2;row++) {
+        char line[192]="",why[96]="";
+        if(v2) {
+            const char *style=gp_config_string(c,row?"Frontend":"HUD","Style");
+            const int want=row?(!strcmp(style,"recommissioned")?2:!strcmp(style,"hd-4x3")?1:0):!strcmp(style,"hd");
+            const int got=row?gp_config_menus_shown(c):gp_config_hud_shown(c);
+            if(got!=want&&gp_config_presentation_unavailable(c,row,want,why,sizeof why))
+                snprintf(line,sizeof line,"[%s] Style = %s shows %s: %s",row?"Frontend":"HUD",style,shown[row][got],why);
+        }
+        if(strcmp(line,reported[row])) {
+            if(*line)fprintf(stderr,"[presentation] %s\n",line);
+            snprintf(reported[row],sizeof reported[row],"%s",line);
+        }
+    }
+}
+/* Apply a pack state to the runtime configuration. Schema 1 logs each switch
+ * it turns off; schema 2 reports through presentation_report. */
+static void presentation_settle(GPConfig *c) {
+    static const char *const keys[3][2]={{"HUD","Remastered"},{"Frontend","Enabled"},{"CRT","Enabled"}};
+    int before[3];for(int i=0;i<3;i++)before[i]=gp_config_int(c,keys[i][0],keys[i][1]);
+    gp_config_settle_presentation(c);
+    if(gp_config_int(c,"Native","ConfigVersion")<2) {
+        for(int i=0;i<3;i++)if(before[i]&&!gp_config_int(c,keys[i][0],keys[i][1])) {
+            char why[96]="";gp_config_presentation_unavailable(c,i>0,i?i:1,why,sizeof why);
+            fprintf(stderr,"[presentation] [%s] %s = true cannot be shown here%s%s\n",keys[i][0],keys[i][1],*why?": ":"",why);
+        }
+    }
+    presentation_report(c);
+}
+static void presentation_failed(GPConfig *c,int pack) {
+    gp_config_set_pack(pack,GP_PACK_DAMAGED);presentation_settle(c);
+}
 static int native_graphics_overlay(const gp_render_info *info,gp_render_phase phase) {
     if(gp_frontend_loading_active()){gp_frontend_loading_frame();return 1;}
     /* Observe the actual previous presentation before drawing this frame. */
@@ -146,7 +186,10 @@ static int native_graphics_prepare(void) {
     fprintf(stderr,"[native-render] %s\n",gp_render_error());return -1;
 }
 static int native_graphics_open(void *window) {
-    if(gp_render_open(window)){gp_render_startup(1);gp_render_present();return 0;}
+    if(gp_render_open(window)){
+        if(gp_render_crt_asset_failed()&&gp_config_pack(GP_PACK_MONITOR)==GP_PACK_PRESENT)presentation_failed(&config,GP_PACK_MONITOR);
+        gp_render_startup(1);gp_render_present();return 0;
+    }
     gp_crash_context_failure(gp_render_error());
     fprintf(stderr,"[native-render] %s\n",gp_render_error());return -1;
 }
@@ -186,14 +229,11 @@ static void native_shutdown_on_exit(int status) {
     if(SDL_ThreadID()==native_game_thread){
         if(getenv("GP_RUNTIME_PATH_STATS")){
             extern void gp_native_transform_stats(uint64_t *,uint64_t *,uint64_t *);
-            extern void gp_native_faces_stats(uint64_t *,uint64_t *,uint64_t *);
             uint64_t handled,fallbacks,handovers;
             gp_native_transform_stats(&handled,&fallbacks,&handovers);
             fprintf(stderr,"[windows-paths] native-transform handled=%llu fallback=%llu handover=%llu\n",
                     (unsigned long long)handled,(unsigned long long)fallbacks,(unsigned long long)handovers);
-            gp_native_faces_stats(&handled,&fallbacks,&handovers);
-            fprintf(stderr,"[windows-paths] native-faces handled=%llu declined=%llu handover=%llu\n",
-                    (unsigned long long)handled,(unsigned long long)fallbacks,(unsigned long long)handovers);
+
         }
         gp_bench_shutdown();native_graphics_close();
         fprintf(stderr,"[windows-runtime] native workers and GL context closed before exit=%d\n",status);
@@ -206,8 +246,27 @@ static void mouse_settings_applied(const GPConfig *accepted,void *context) {
     gp_render_bloom_shortcut(gp_sdl_scancode(gp_config_int(&config,"DebugKey","Bloom")),gp_input_bloom_down);
     gp_keyboard_configure(&config);gp_keyboard_config_loaded();
 }
-static int graphics_settings_apply(const GPConfig *next,char *error,size_t size) {
+/* [Graphics] Effects as the level the effects module runs at: 0 original,
+ * 1 low, 2 medium. Medium needs the full renderer; on the legacy renderer the
+ * menu greys it out and a saved medium runs as low, with the reason logged
+ * once per change (docs/WEAPON-EFFECTS.md#setting). */
+static int effects_level(const GPConfig *c) {
+    static int reported=-1;
+    const char *value=gp_config_string(c,"Graphics","Effects");
+    int level=!strcmp(value,"medium")?2:!strcmp(value,"low")?1:0;
+    const int legacy=gp_render_is_legacy();
+    if(level==2&&legacy)level=1;
+    const int state=legacy&&!strcmp(value,"medium");
+    if(state!=reported){
+        if(state)fprintf(stderr,"[effects] Effects = medium needs the full renderer; the legacy renderer runs low\n");
+        reported=state;
+    }
+    return level;
+}
+static int graphics_settings_apply(const GPConfig *requested,char *error,size_t size) {
     int legacy=gp_render_is_legacy();
+    /* A pack that fails to load here falls back like a missing one. */
+    GPConfig settled=*requested;const GPConfig *next=&settled;
     static int resources_dirty;
     const char *filter=gp_config_string(next,"Graphics","TextureFilterMode"),*aa=gp_config_string(next,"Graphics","ModernAA");
     gp_render_options options={.msaa=!strcmp(aa,"msaa")?gp_config_int(next,"Graphics","MSAASamples"):0,
@@ -221,11 +280,23 @@ static int graphics_settings_apply(const GPConfig *next,char *error,size_t size)
                                  gp_config_string(&config,"Graphics","TextureFilteringMode"));
     resources_dirty=style||hud||sampling;
     if(style){
-      if(!gp_frontend_images_select(gp_config_int(next,"Frontend","Enabled"),menu_pack,error,size))return 0;
-      if(gp_config_int(next,"Frontend","Enabled")){if(!gp_menu_fonts_configure(font_pack))return 0;}else gp_menu_fonts_configure(NULL);
-      if(!legacy && !gp_render_crt_select(gp_config_int(next,"CRT","Enabled"))){if(size)snprintf(error,size,"%s",gp_render_error());return 0;}
+      for(;;){
+        const int menus=gp_config_int(next,"Frontend","Enabled");
+        if(!gp_frontend_images_select(menus,menu_pack,error,size)){if(!menus)return 0;presentation_failed(&settled,GP_PACK_MENUS);continue;}
+        if(menus&&!gp_menu_fonts_configure(font_pack)){presentation_failed(&settled,GP_PACK_FONTS);continue;}
+        if(!menus)gp_menu_fonts_configure(NULL);
+        break;
+      }
+      if(!legacy && !gp_render_crt_select(gp_config_int(next,"CRT","Enabled"))){
+        if(!gp_render_crt_asset_failed()){if(size)snprintf(error,size,"%s",gp_render_error());return 0;}
+        presentation_failed(&settled,GP_PACK_MONITOR);
+      }
     }
-    if(hud){if(gp_config_int(next,"HUD","Remastered")){if(!gp_hud_art_configure(hud_pack))return 0;}else gp_hud_art_configure(NULL);gp_render_hud_configure(gp_hud_art_enabled());}
+    if(hud){
+      if(gp_config_int(next,"HUD","Remastered")&&!gp_hud_art_configure(hud_pack))presentation_failed(&settled,GP_PACK_HUD);
+      if(!gp_config_int(next,"HUD","Remastered"))gp_hud_art_configure(NULL);
+      gp_render_hud_configure(gp_hud_art_enabled());
+    }
     if(resources_dirty&&!gp_native_session_refresh(error,size))return 0;
     gp_render_bloom_set_enabled(!legacy && gp_config_int(next,"Bloom","Enabled"));
     gp_render_shutter_enable(!strcmp(gp_config_string(next,"Graphics","BlurMode"),"remastered"));
@@ -240,10 +311,12 @@ static int graphics_settings_apply(const GPConfig *next,char *error,size_t size)
     if(!gp_world_options_configure(&world)||!gp_native_shadow_live_configure(gp_config_int(next,"Shadows","Setting"),gp_config_int(next,"Shadows","DrawDistancePercent"),
        gp_config_int(next,"Shadows","Setting")==1?255:(gp_config_int(next,"Shadows","OpacityPercent")*255+50)/100))return 0;
     if(!gp_native_session_resize(gp_config_int(next,"Display","Width"),gp_config_int(next,"Display","Height")))return 0;
-    gp_hud_text_configure(gp_config_int(next,"HUD","Remastered")&&!gp_hud_art_enabled()&&gp_config_int(next,"HUD","VectorText"),gp_config_int(next,"HUD","TextStrokePercent"));
+    /* Schema 2: the HD HUD is the artwork pack; without it the HUD is wholly original. */
+    gp_hud_text_configure(gp_config_int(next,"Native","ConfigVersion")<2&&!gp_hud_art_enabled()&&gp_config_int(next,"HUD","VectorText"),gp_config_int(next,"HUD","TextStrokePercent"));
     gp_map_text_configure(gp_config_int(next,"HUD","Remastered")&&gp_config_int(next,"HUD","ScaleMap"));
     gp_fps_overlay_configure(gp_config_int(next,"Overlay","ShowFPS"),100,1);
-    config=*next;resources_dirty=0;if(size)*error=0;return 1;
+    gp_weapon_fx_configure(effects_level(next));
+    config=*next;resources_dirty=0;presentation_report(&config);if(size)*error=0;return 1;
 }
 static void add_controller_mappings(const char *file,int optional) {
     if(!file || !*file || (optional && access(file,F_OK)!=0 && errno==ENOENT))return;
@@ -355,34 +428,34 @@ static int run_game(int argc, char **argv) {
         char *program=program_path(argv[0]);
         if(!program){perror("native executable path");return 1;}
         char *slash=(char *)path_last_separator(program);if(slash)*slash=0;
-        int m,font_n;
+        char *const packs[GP_PACK_COUNT]={hud_pack,menu_pack,font_pack,monitor_pack};
+        for(int i=0;i<GP_PACK_COUNT;i++) {
+            int n;
 #ifdef _WIN32
-        m=program_asset_path(monitor_pack,sizeof monitor_pack,program,"..\\assets\\monitor\\GPoliceMonitor.bin");
-        font_n=program_asset_path(font_pack,sizeof font_pack,program,"..\\assets\\fonts\\GPoliceMenuFonts.bin");
+            char relative[PATH_MAX];
+            n=snprintf(relative,sizeof relative,"..\\%s",gp_config_pack_path(i));
+            if(n<0||n>=(int)sizeof relative){free(program);return 64;}
+            for(char *p=relative;*p;p++)if(*p=='/')*p='\\';
+            n=program_asset_path(packs[i],PATH_MAX,program,relative);
 #else
-        m=snprintf(monitor_pack,sizeof monitor_pack,"%s%s..%sassets%smonitor%sGPoliceMonitor.bin",program,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR);
-        font_n=snprintf(font_pack,sizeof font_pack,"%s%s..%sassets%sfonts%sGPoliceMenuFonts.bin",program,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR);
+            n=snprintf(packs[i],PATH_MAX,"%s/../%s",program,gp_config_pack_path(i));
 #endif
-        if(font_n>0&&font_n<(int)sizeof font_pack&&strcmp(gp_config_string(&config,"Frontend","Style"),"original"))gp_menu_fonts_configure(font_pack);
-#ifdef _WIN32
-        int hud_n=program_asset_path(hud_pack,sizeof hud_pack,program,"..\\assets\\hud\\GPoliceHUD.bin");
-#else
-        int hud_n=snprintf(hud_pack,sizeof hud_pack,"%s/../assets/hud/GPoliceHUD.bin",program);
-#endif
+            if(n<0||n>=PATH_MAX){fprintf(stderr,"[native-render] Artwork path is too long\n");free(program);return 64;}
+            /* Grey out and fall back from what is missing (docs/GRAPHICS-MENU.md#hd-presentation). */
+            gp_config_set_pack(i,gp_presentation_probe(i,packs[i]));
+        }
+        free(program);
+        const int hud_wanted=gp_config_int(&config,"Native","ConfigVersion")>=2?!strcmp(gp_config_string(&config,"HUD","Style"),"hd"):gp_config_int(&config,"HUD","Remastered");
+        presentation_settle(&config);
+        /* Schema 1 keeps its earlier rule: the fonts follow [Frontend] Style. */
+        const int fonts=gp_config_int(&config,"Native","ConfigVersion")<2?strcmp(gp_config_string(&config,"Frontend","Style"),"original")&&gp_config_pack(GP_PACK_FONTS)==GP_PACK_PRESENT:gp_config_int(&config,"Frontend","Enabled");
+        if(fonts&&!gp_menu_fonts_configure(font_pack))presentation_failed(&config,GP_PACK_FONTS);
         unsigned hud_intensity=(unsigned)gp_config_int(&config,"HUD","PhosphorIntensity");
         gp_hud_art_set_intensity(hud_intensity);gp_render_hud_intensity(hud_intensity);
-        if(gp_config_int(&config,"HUD","Remastered")&&hud_n>0&&hud_n<(int)sizeof hud_pack)gp_hud_art_configure(hud_pack);
-        else fprintf(stderr,"[hud-phosphor] Disabled by [HUD] Remastered; previous HUD retained\n");
+        if(gp_config_int(&config,"HUD","Remastered")){if(!gp_hud_art_configure(hud_pack))presentation_failed(&config,GP_PACK_HUD);}
+        else if(!hud_wanted)
+            fprintf(stderr,"[hud-phosphor] Disabled by [HUD] Remastered; previous HUD retained\n");
         gp_render_hud_configure(gp_hud_art_enabled());
-        int n;
-#ifdef _WIN32
-        n=program_asset_path(menu_pack,sizeof menu_pack,program,"..\\assets\\menus\\GPoliceMenus.bin");
-#else
-        n=snprintf(menu_pack,sizeof menu_pack,"%s%s..%sassets%smenus%sGPoliceMenus.bin",program,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR,GP_PATH_SEPARATOR);
-#endif
-        free(program);
-        if(m<0||m>=(int)sizeof monitor_pack)return 64;
-        if(n<0||n>=(int)sizeof menu_pack){fprintf(stderr,"[native-render] Artwork path is too long\n");return 64;}
     }
     /* Freeze the launch directory before chdir without resolving a final-file
      * symlink: reads may follow one, but the transactional writer rejects it. */
@@ -508,7 +581,10 @@ static int run_game(int argc, char **argv) {
         gp_native_haze_configure(gp_config_int(&config,"Native","ConfigVersion")<2?2:!strcmp(haze,"original")?1:!strcmp(haze,"atmospheric")?2:0);
         gp_render_haze_original(gp_config_int(&config,"Native","ConfigVersion")>=2&&!strcmp(haze,"original"));
         if(!gp_frontend_images_configure(gp_config_int(&config,"Frontend","Enabled"),menu_pack,error,sizeof error)) {
-            fprintf(stderr,"[native-frontend] %s\n",error);return 64;
+            fprintf(stderr,"[native-frontend] %s\n",error);
+            if(!gp_config_int(&config,"Frontend","Enabled"))return 64;
+            presentation_failed(&config,GP_PACK_MENUS);gp_menu_fonts_configure(NULL);
+            if(!gp_frontend_images_configure(0,menu_pack,error,sizeof error)){fprintf(stderr,"[native-frontend] %s\n",error);return 64;}
         }
         if(!gp_render_crt_configure(!legacy_renderer && gp_config_int(&config,"CRT","Enabled"),monitor_pack)){
             fprintf(stderr,"[native-crt] %s\n",gp_render_error());return 64;
@@ -570,6 +646,7 @@ static int run_game(int argc, char **argv) {
             gp_config_int(&config,"Shadows","Setting")==1?255:(unsigned)(gp_config_int(&config,"Shadows","OpacityPercent")*255+50)/100)){
             fprintf(stderr,"[native-shadow] Invalid native shadow settings\n");return 64;
         }
+        gp_weapon_fx_configure(effects_level(&config));
         if(!gp_frontend_images_attach(&memory)){fprintf(stderr,"[native-frontend] Cannot attach native image resources\n");return 3;}
         if(!gp_native_movie_attach(&memory,gp_config_int(&config,"Movies","ScaleToHeight"))){fprintf(stderr,"[native-movie] Cannot attach native movie output\n");return 3;}
         if(!gp_fps_overlay_configure(gp_config_int(&config,"Overlay","ShowFPS"),100,1))return 64;
@@ -585,7 +662,9 @@ static int run_game(int argc, char **argv) {
     if(config.loaded) {
         gp_controls_configure(&config);
         gp_keyboard_configure(&config);
-        gp_hud_text_configure((gp_config_int(&config,"Native","ConfigVersion")<2||gp_config_int(&config,"HUD","Remastered"))&&!gp_hud_art_enabled()&&gp_config_int(&config,"HUD","VectorText"),gp_config_int(&config,"HUD","TextStrokePercent"));
+        /* Schema 2: the HD HUD is the artwork pack and never pairs vector text
+         * with the original artwork. Schema 1 keeps its separate VectorText. */
+        gp_hud_text_configure(gp_config_int(&config,"Native","ConfigVersion")<2&&!gp_hud_art_enabled()&&gp_config_int(&config,"HUD","VectorText"),gp_config_int(&config,"HUD","TextStrokePercent"));
         gp_map_text_configure((gp_config_int(&config,"Native","ConfigVersion")<2||gp_config_int(&config,"HUD","Remastered"))&&gp_config_int(&config,"HUD","ScaleMap"));
         if(!gp_projection_configure(gp_config_int(&config,"Camera","HorPlus"),gp_config_int(&config,"Camera","FOVScalePercent")))return 64;
         if(gp_config_int(&config,"Native","ConfigVersion")>=2)gp_projection_configure_degrees(gp_config_int(&config,"Camera","FOVDegrees"));

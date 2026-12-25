@@ -10,7 +10,6 @@ import hashlib
 import json
 from pathlib import Path
 import struct
-import sys
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--source', type=Path, required=True)

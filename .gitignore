@@ -11,5 +11,13 @@ __pycache__/
 *.EXE
 *.BIN
 *.bin
+# Tracked although *.bin matches them (18 December 2026): shared/SettingsFont.bin,
+# gp1/src/SettingsTitles.bin and the G-Police packs in gp1/assets (see
+# gp1/.gitignore). They were added with "git add -f" on purpose; the pattern
+# keeps new local copies out. A new .bin file is hidden from "git status": add
+# it with "git add -f PATH", or ask "git check-ignore -v PATH" which rule matches.
 *.SAV
 *.sav
+/gp1/maps
+/gp2/maps
+/Campaign Maps/

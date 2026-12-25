@@ -22,10 +22,49 @@ def checksum(path):
 
 
 
+def check_map_install(setup, work):
+    # No media, builds or real menu changes are needed for the choice matrix.
+    require(not setup.editor_enabled(None, None), "PC-only default")
+    require(not setup.editor_enabled(None, False), "PC-only without editor")
+    require(setup.editor_enabled(True, None), "Both games default")
+    require(setup.editor_enabled(True, True), "Explicit editor with both games")
+    require(not setup.editor_enabled(True, False), "Both games without map tools")
+    try:
+        setup.editor_enabled(None, True)
+    except ValueError as exc:
+        require("both games" in str(exc), "Explain the missing prerequisite")
+    else:
+        raise ValueError("Accepted GPed with the sequel missing")
+    destination = work / "private-data/gpolice-recommissioned"
+    apps = destination.parent / "applications"
+    source = destination / "current/gp2/assets/icons/gped.png"
+    source.parent.mkdir(parents=True)
+    source.write_bytes((Path(__file__).resolve().parents[1] / "assets/icons/gped.png").read_bytes())
+    icon = destination.parent / "icons/hicolor/256x256/apps/gped.png"
+    apps.mkdir(parents=True, exist_ok=True)
+    old = apps / "gpolice-maps.desktop"
+    old.write_text("[Desktop Entry]\nX-GPolice-Setup=true\n")
+    for editor in (True, False):
+        setup.register_editor(destination, editor)
+        require(not old.exists(), "Standalone map shortcut survived setup")
+        entry = apps / "gpolice-editor.desktop"
+        require(entry.is_file()==editor, "Incorrect registration for GPed")
+        if editor:
+            lines = entry.read_text().splitlines()
+            require("Exec=gpolice-editor %f" in lines, "Incorrect editor command")
+            require("Icon="+str(icon) in lines and "StartupWMClass=gped" in lines, "GPed launcher icon")
+            require(icon.read_bytes()==source.read_bytes(), "GPed desktop and window icons differ")
+    custom = apps / "gpolice-editor.desktop"
+    custom.write_text("Existing custom shortcut")
+    setup.register_editor(destination, False)
+    require(custom.read_text()=="Existing custom shortcut", "User shortcut changed")
+
+
 def check_installer(lib, upload, media, work):
     spec = importlib.util.spec_from_file_location("beta_setup", lib / "setup.py")
     setup = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(setup)
+    check_map_install(setup, work)
     source_pc, source_pal = setup.identify(media)
     require(source_pal and not setup.iso_image(source_pc), "Media test needs both complete raw discs")
     inputs = work / "Folder with spaces"
@@ -118,6 +157,18 @@ def verify(upload, media=None):
         require(package.name in (upload / "install-beta-2.sh").read_text(), "Script package selection")
         source = lib / "source"
         second = source / "gp2"
+        expected_icon = Path(__file__).resolve().parents[1] / "assets/icons/gped.png"
+        require(checksum(second/"assets/icons/gped.png")==checksum(expected_icon), "Stale GPed icon in package")
+        require(not (root/"usr/bin/gpolice-maps").exists(), "Retired map launcher")
+        require(not (root/"usr/share/applications/gpolice-maps.desktop").exists(), "Retired shortcut")
+        for name in ("gpolice-editor",):
+            require((root/"usr/bin"/name).is_file(), f"Missing {name}")
+            require(not (root/"usr/share/applications"/(name+".desktop")).exists(),
+                    "Map shortcuts must follow per-user setup")
+        for name in ("native/mission/gped_preview.cpp", "native/mission/gped_preview.cmake",
+                     "editor/graphics.py", "editor/graphics_ui.py", "editor/preview_graphics.py", "editor/custom_maps.py", "editor/custom_browser.py", "editor/custom_ui.py",
+                     "editor/catalogue.py", "examples/gped/relay-shift.gped", "examples/gped/outer-beacon.gped"):
+            require((second/name).is_file(), f"Missing map component {name}")
         entries = [p for p in root.rglob("*") if p.is_file()]
         for p in entries:
             require(not (set(p.parts) & {".git", "__pycache__", "play-saves", "play-runs", "oem-disc", "data-view-v2"}), str(p))

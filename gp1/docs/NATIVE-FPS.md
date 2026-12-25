@@ -152,7 +152,8 @@ an inset viewport, or different logical and drawable dimensions therefore does
 not anchor the label to an obsolete requested resolution. This handling does
 not claim that the game's world viewport has acquired native high resolution.
 
-The vector glyphs come directly from `hud_glyphs.h`, shared with the native HUD module,
+The vector glyphs come directly from `hud_glyphs.h`, shared with the native HUD module
+(since 18 December 2026 [shared/hud_glyphs.h](../../shared/hud_glyphs.h), which the sequel's counter uses too),
 and retain the prior opaque stroke-weight formula. The nominal text cells and
 margin match the prior overlay. At tiny scales or very heavy stroke weights,
 ink may extend slightly outside its nominal cell while staying inside the

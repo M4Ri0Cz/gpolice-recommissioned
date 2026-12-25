@@ -5,6 +5,10 @@
 #include <cstdint>
 #include <vector>
 namespace woj::mission {
+// The weapon whose builder emitted an effect, for [Graphics] Effects = low
+// (remaster_effects.hpp, docs/WEAPON-EFFECTS.md). Engine glows, beacons, EPP,
+// destruction and civilian effects keep none and always draw as the original.
+enum class WeaponFx : std::uint8_t { none, cannon, laser, explosive, trail, muzzle };
 struct CraftGlow {
     int model=0,minimum=0,maximum=0;
     unsigned attachment=0;
@@ -64,6 +68,33 @@ struct MeshEffect {
     std::vector<int> orbit_frames;
     int orbit_period=0,orbit_blank=0;
     int longitudinal_scale=0; // mode0x04000000 keeps its forward extent as width expands
+    // Presentation only (Effects = low): which weapon emitted it and a serial
+    // that seeds its remastered form. Never read by the simulation.
+    WeaponFx weapon_fx=WeaponFx::none;
+    std::uint32_t fx_serial=0;
+    // A bomb's blast (bombs 11 and 12: 1, the 500 kg spec; bomb 2: 2, the
+    // 1000 kg spec): its remastered aftermath (docs/WEAPON-EFFECTS.md#blasts).
+    std::uint8_t bomb_blast=0;
+    // A cannon or laser world contact's spike, haze dome and thrown bits
+    // (Effects = low and medium) are drawn on the surface, where the hit's
+    // mark lies, not at the contact or where the original scattered the spike
+    // (docs/MARKS-DESIGN.md#spike-on-surface). The surface is looked for from
+    // `surface_from` along `surface_path` (the round's direction of travel),
+    // and the effect is moved by the found point less `surface_ref`. The
+    // layers of one hit share `surface_key`. Presentation only.
+    bool on_surface=false;
+    Vec3 surface_from{},surface_ref{};
+    float surface_path[3]{};
+    std::uint32_t surface_key=0;
+    // A missile's blast on a wall or street (Effects = low and medium): its
+    // fire layers are drawn where the original draws them, but the explosion
+    // their remastered form starts (embers and the glow left in the air)
+    // stands over the missile's scorch. The surface is looked for as for an
+    // on_surface effect, against `surface_normal`; the renderer puts the
+    // point found in `blast_at` of the copy it draws
+    // (docs/MARKS-DESIGN.md#missile-scorch). Presentation only.
+    bool surface_blast=false;
+    Vec3 surface_normal{},blast_at{};
     int frame(unsigned age) const {
         if(frames.empty())return model;
         const auto phase=(std::uint64_t(age)*cycles)%unsigned(std::max(1,duration));
@@ -105,6 +136,19 @@ struct MeshEffect {
         return value<256 ? int(value) : 255;
     }
 };
+// The size (RemasterEffects::spawn_explosion's) of the explosion the
+// remastered effects start for a fireball (SHP 4942-4956) or fire cloud
+// (4957-4969) first drawn at start_scale (Q8): 1.25 times the half-width of
+// the first game's sprite it is drawn as. 0 for any other shape. The marks
+// size a missile's scorch from it (docs/MARKS-DESIGN.md#missile-scorch).
+inline float explosion_size(int model,int start_scale) {
+    constexpr float SPRITE_HALF=3323.f;
+    float size=0;
+    if(model>=4957 && model<=4969)size=2973.f/SPRITE_HALF;        // GpExp01_2
+    else if(model>=4942 && model<=4956)size=2272.f/SPRITE_HALF;   // GpExp2
+    else return 0;
+    return SPRITE_HALF*size*(float(start_scale)/256.f)*1.25f;
+}
 template<class Random> void choose_fire_animation(MeshEffect& e,bool& alternate,Random&& effect_random) {
     // 8005d9b0 mutates the caller's table; subsequent unchanged packets
     // retain it. The two tests can switch to the alternate and back.

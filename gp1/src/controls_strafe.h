@@ -17,4 +17,12 @@ uint32_t gp_controls_strafe_roll(uint32_t player,uint32_t base_roll);
 int gp_controls_strafe_lean(void);
 int gp_controls_strafe_record_direction(void);
 void gp_controls_strafe_replay_direction(int direction);
+/* Milliseconds already counted towards the slide's next 20 ms update, or NONE
+ * when nothing of a slide is left: a pause, a stopped clock, a lost focus, the
+ * free camera or the opening sequence clears it. Playback can reach the end of
+ * the opening a step later than the flight did, so it takes the timer from the
+ * recording, before the direction. */
+enum { GP_STRAFE_TIMER_END=20, GP_STRAFE_TIMER_NONE=255 };
+unsigned gp_controls_strafe_record_timer(void);
+void gp_controls_strafe_replay_timer(unsigned timer);
 #endif

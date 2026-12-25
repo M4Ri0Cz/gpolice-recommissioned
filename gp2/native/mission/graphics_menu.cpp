@@ -8,7 +8,7 @@ using namespace display;
 namespace {
 using Row=GraphicsMenu::Row;
 constexpr const char* labels[]={"Preset","Window Mode","Resolution","Blur Mode","Blur Intensity","Field of View","V-Sync","Anti-Aliasing","Texture Filtering",
-    "Gamma Correction","View Depth","Bloom","Bloom Intensity","Shadows","Shadow Opacity","Haze",
+    "Gamma Correction","View Depth","Bloom","Bloom Intensity","Shadows","Shadow Opacity","Haze","Effects",
     "Traffic Density","HUD","Menus","Orbital Detail","Unlocked Draw Distance","Display FPS","Cancel","OK"};
 constexpr const char* presets[]={"Original","Low","Medium","High","Extreme"};
 constexpr const char* filters[]={"Original","Bilinear","Bilinear (Sharp)","Trilinear","Anisotropic 2x","Anisotropic 4x"};
@@ -18,6 +18,7 @@ constexpr const char* aa_names[]={"Off","SMAA","MSAA 2x","MSAA 4x"};
 // INI 1 shows as Low (docs/GRAPHICS-SETUP.md).
 constexpr const char* shadow_names[]={"Off","Low","Medium","High","Extreme"};
 constexpr const char* haze_names[]={"Original","Off","Atmospheric"};
+constexpr const char* effects_names[]={"Original","Low","Medium"};
 constexpr const char* traffic_names[]={"Original","Half Density","One Sixth Density"};
 constexpr const char* menu_names[]={"Original","HD 4:3","Recommissioned"};
 
@@ -37,6 +38,8 @@ void apply_preset(Settings& s,int p,const GraphicsMenu::Support& caps) {
     if(caps.post)s.bloom=p>=2;
     if(caps.shadows)s.shadows=p?p+1:0;
     s.haze=p>=3 && caps.haze?Haze::atmospheric:Haze::original;
+    // The first game's presets: Original, Low, then Medium (Low without post-processing).
+    s.effects=p==0?Effects::original:p>=2 && caps.post?Effects::medium:Effects::low;
     s.traffic_density=TrafficDensity::high;
     s.hd_instruments=s.hd_hud_fonts=s.hd_menu_fonts=s.full_detail=p!=0;
     s.crt=p!=0 && caps.post;
@@ -44,7 +47,7 @@ void apply_preset(Settings& s,int p,const GraphicsMenu::Support& caps) {
 int shadow_index(int setting) {return setting==0?0:std::max(1,setting-1);}
 auto quality(const Settings& s) {
     return std::make_tuple(s.antialiasing,s.filtering,s.view_depth,s.unlocked_draw_distance,s.bloom,
-        shadow_index(s.shadows),s.haze,s.traffic_density,s.hd_instruments,s.hd_hud_fonts,s.hd_menu_fonts,s.crt,s.full_detail);
+        shadow_index(s.shadows),s.haze,s.effects,s.traffic_density,s.hd_instruments,s.hd_hud_fonts,s.hd_menu_fonts,s.crt,s.full_detail);
 }
 int preset_index(const Settings& s,const GraphicsMenu::Support& caps) {
     for(int p=0;p<5;++p) {
@@ -89,6 +92,7 @@ int GraphicsMenu::index(Row row) const {
     case shadows:return shadow_index(s.shadows);
     case opacity:return s.shadow_opacity;
     case haze:return s.haze==Haze::original?0:s.haze==Haze::off?1:2;
+    case effects:return int(s.effects);
     case traffic:return 2-int(s.traffic_density);
     case hud:return s.hd_instruments==s.hd_hud_fonts?int(s.hd_instruments):-1;
     case menus:return s.crt?(s.hd_menu_fonts?2:-1):int(s.hd_menu_fonts);
@@ -109,7 +113,7 @@ int GraphicsMenu::maximum(Row row) const {
     case gamma:return 14;
     case intensity:case opacity:return 100;
     case blur_intensity:return max_blur_intensity;
-    case blur:case haze:case traffic:case menus:return 2;
+    case blur:case haze:case effects:case traffic:case menus:return 2;
     default:return 1;
     }
 }
@@ -119,16 +123,29 @@ bool GraphicsMenu::enabled(Row row) const {
     if(row==blur_intensity)return support.post && candidate.blur_mode==BlurMode::remastered;
     if(row==shadows || row==opacity)return support.shadows && (row==shadows || candidate.shadows!=0);
     if(row==aa)return support.post || support.msaa2 || support.msaa4;
+    // HD presentation: a row whose HD choice cannot be shown is greyed out.
+    if(row==hud || row==menus)return presentation::unavailable(support.state(),row==menus,1).empty();
     return row!=depth || !candidate.unlocked_draw_distance;
 }
 bool GraphicsMenu::available(Row row,int choice) const {
     if(row==aa && choice>0)return choice==1?support.post:choice==2?support.msaa2:support.msaa4;
     if(row==filtering && choice>=4)return support.anisotropy>=(choice==4?2:4);
     if(row==haze && choice==2)return support.haze;
+    // Medium effects' glare and cast light: OpenGL 3.0 post-processing.
+    if(row==effects && choice==2)return support.post;
     // Remastered flight blur records motion vectors: OpenGL 3.0 post-processing.
     if(row==blur && choice==2)return support.post;
-    if(row==menus && (choice==2 || (choice<0 && candidate.crt)))return support.post;
+    if(row==hud && (choice==1 || (choice<0 && candidate.hd_hud_fonts)))return support.fonts.empty();
+    if(row==menus && choice<0 && candidate.crt)return support.post && support.monitor.empty();
+    if(row==menus && choice>0)return presentation::unavailable(support.state(),true,choice).empty();
     return true;
+}
+std::string GraphicsMenu::hint(Row row) const {
+    if(row!=hud && row!=menus)return {};
+    const auto state=support.state();
+    for(int choice=1;choice<=(row==menus?2:1);++choice)
+        if(auto why=presentation::unavailable(state,row==menus,choice);!why.empty())return why;
+    return {};
 }
 int GraphicsMenu::next(Row row,int direction) const {
     if(!enabled(row) || !direction || row>=cancel)return -1;
@@ -168,6 +185,7 @@ void GraphicsMenu::select(Row row,int i) {
     case shadows:s.shadows=i?i+1:0;break;
     case opacity:s.shadow_opacity=i;break;
     case haze:s.haze=i==0?Haze::original:i==1?Haze::off:Haze::atmospheric;break;
+    case effects:s.effects=Effects(i);break;
     case traffic:s.traffic_density=TrafficDensity(2-i);break;
     case hud:s.hd_instruments=s.hd_hud_fonts=i;break;
     case menus:s.hd_menu_fonts=i!=0;s.crt=i==2;break;
@@ -193,6 +211,7 @@ std::string GraphicsMenu::value(Row row) const {
     case blur_intensity:case intensity:case opacity:return std::to_string(i)+"%";
     case shadows:return shadow_names[i];
     case haze:return haze_names[i];
+    case effects:return effects_names[i];
     case traffic:return traffic_names[i];
     case hud:return i<0?(candidate.hd_instruments?"HD + Original Text":"Original + HD Text"):i?"HD":"Original";
     case menus:return i<0?"Original + CRT":menu_names[i];
@@ -216,7 +235,7 @@ std::vector<Change> GraphicsMenu::changes() const {
     changed(&Settings::gamma,edits.gamma);changed(&Settings::view_depth,edits.view_depth);
     changed(&Settings::bloom,edits.bloom);changed(&Settings::bloom_strength,edits.bloom_strength);
     changed(&Settings::shadows,edits.shadows);changed(&Settings::shadow_opacity,edits.shadow_opacity);
-    changed(&Settings::haze,edits.haze);changed(&Settings::traffic_density,edits.traffic_density);
+    changed(&Settings::haze,edits.haze);changed(&Settings::effects,edits.effects);changed(&Settings::traffic_density,edits.traffic_density);
     changed(&Settings::hd_instruments,edits.hd_instruments);changed(&Settings::crt,edits.crt);
     changed(&Settings::full_detail,edits.full_detail);changed(&Settings::unlocked_draw_distance,edits.unlocked_draw_distance);
     changed(&Settings::show_fps,edits.show_fps);

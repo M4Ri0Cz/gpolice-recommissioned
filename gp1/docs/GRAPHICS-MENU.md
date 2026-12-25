@@ -1,5 +1,15 @@
 # Graphics Setup
 
+**18 December 2026 · HD presentation by default, greyed out where it cannot be shown (not yet play-tested).** The HD HUD, the CRT monitor and the recommissioned menu pictures remain the defaults of a new installation, the shipped settings file and the Low to Extreme presets. At start-up the game now checks the four files they need. When one is missing or damaged, the **HUD** or **Menus** choice that needs it is greyed out, a short line at the foot of the page says why while that row is highlighted, and the game shows what choosing the next lower style would show, with one log line. **Recommissioned** still needs the OpenGL 3.0+ renderer. Your saved choice is kept and comes back when the file is restored. With every file present nothing on screen changes. This also ends the mixed HUD: HD with its pack missing drew the original HUD with thin vector lettering over it. *In a build from this repository* the HUD and menu font packs are not included, so HUD and Menus show the original styles; see [HD presentation](#hd-presentation).
+
+**15 December 2026 · Effects: missiles in flight.** At **Low** every missile now leaves a thread that lingers along its path, sheds sparks, has a wide halo around its flame and bolt, and the lens flare discs are drawn smooth; at **Medium** its flame and bolt head also carry the glare and it lights the walls and ground it passes. The Rockets' pink engine glow is a mesh too. The row, its three values, its help line, the presets and the greyed-out Medium on the legacy renderer are unchanged, and **Original** still draws the original effects. [What they look like](WEAPON-EFFECTS.md#flight)
+
+**13 December 2026 · Effects covers three more weapons (installed on 14 December 2026 at 09:08).** At **Low** and **Medium** the row now also draws the hypervelocity, Firestreak and Starburst missiles (MIS-HYP, MIS-FIRE, MIS-STAR) as 3D shapes. The row, its three values, its help line, the presets and the greyed-out Medium on the legacy renderer are unchanged, and **Original** still draws the original effects. [What they look like](WEAPON-EFFECTS.md)
+
+**13 December 2026 · Effects: Original, Low, Medium.** The row directly below Animated Textures is now **Effects**. **Original** draws the original effects. **Low** draws the fire of Mission 1's weapons (Cannon, Rockets, IR missile) as animated 3D shapes in the original colours, stronger than the original's, with sparks, embers, hot spots and a missile trail. **Medium** adds a wide glare around the hottest parts and light cast on the surroundings. It is saved as `[Graphics] Effects = original|low|medium` and applies at once when the page is accepted, also during a mission. Low works on every renderer. **Medium needs the full renderer: on the legacy renderer it is greyed out and skipped**, and a settings file that says `medium` runs as Low there, with a log line. The Original preset sets Original, the Low preset Low, and Medium, High and Extreme set Medium (Low on the legacy renderer). Its help line reads “Low draws weapon fire as animated 3D shapes with sparks and trails. Medium adds glare and cast light.” The earlier key `WeaponEffects` is still read. Built and checked on 13 December 2026 in scripted flights and installed in both players at 17:56 that day; committed on 14 December 2026; not yet play-tested. [Effects](WEAPON-EFFECTS.md#setting)
+
+**13 December 2026 · Weapon Effects** *(the first form of the row above, in the players installed at 14:08; renamed and extended the same day)*. A new row directly below Animated Textures chooses how weapon fire is drawn: **Original**, or **Remastered**, which draws the fire of Mission 1's weapons (Cannon, Rockets, IR missile) as animated 3D shapes in the original colours. It is saved as `[Graphics] WeaponEffects = original|remastered` and applies at once when the page is accepted, also during a mission. Every renderer and OpenGL version can draw it, so the row is never greyed out. The Original preset sets Original; Low, Medium, High and Extreme set Remastered. Its help line reads “Remastered draws weapon fire as animated 3D shapes in the original colours.” Installed in both players at 14:08 on 13 December 2026; committed on 14 December 2026. [Weapon effects](WEAPON-EFFECTS.md#setting)
+
 **13 December 2026 · Blur Mode defaults to Remastered.** A settings file without a `BlurMode` line now gets **Remastered (Beta)**, as Weapons of Justice already did. The row, its choices and its greying out below OpenGL 3.0 and on the legacy renderer are unchanged, and presets still keep it. [Flight blur (reference)](HISTORICAL-REFERENCES.md#ref-352266561480)
 
 **11 December 2026 · Blur Intensity.** A slider directly below Blur Mode sets the length of Remastered's trails from 10 % to 100 %, saved as `[Graphics] BlurIntensity` (default 100). 100 % is the strongest: twice the 10 December 2026 blur, which is now 50 %. Its help line reads “Remastered trail length; 100% is strongest. Remembered while Blur Mode is Off.” It is greyed out, keeping its value, while Blur Mode is Off and on the legacy renderer. The Preset help now reads “Preserves resolution, blur, FOV, V-Sync, gamma, intensity and opacity sliders.” Presets do not change it. [How it works (reference)](HISTORICAL-REFERENCES.md#ref-62a9d476667a)
@@ -94,8 +104,10 @@ Changing them does not turn a matching quality preset into Custom.
 | Traffic Density | Low, Medium, High | High |
 | Lensflare | Off/On | On |
 | Animated Textures | Low, Normal, High, Extreme | Extreme |
-| HUD | Original, HD | HD |
-| Menus | Original, HD 4:3, Recommissioned | Recommissioned |
+| [Effects](WEAPON-EFFECTS.md#setting) | Since 13 December 2026: Original, Low or Medium. Low on every renderer; Medium greyed out on the legacy renderer. Applies at once. | Medium |
+| Full Detail | Off or On | On in Medium |
+| HUD | Original, HD. *Since 18 December 2026* HD is greyed out without its pack ([HD presentation](#hd-presentation)). | HD |
+| Menus | Original, HD 4:3, Recommissioned. *Since 18 December 2026* each is greyed out without its packs, and Recommissioned also on the legacy renderer, as before ([HD presentation](#hd-presentation)). | Recommissioned |
 | Unlocked Draw Distance | Off/On; not recommended | Off |
 | Display FPS | Off/On; gameplay only, fixed pixel size | On |
 
@@ -142,7 +154,8 @@ For frame times on the Mint GTX 1660 SUPER at 3840 × 2160, including forward fl
 | Shadows | Original | Low | Medium | High | Extreme |
 | Haze | Original | Original | Original | Atmospheric | Atmospheric |
 | HUD | Original | HD | HD | HD | HD |
-| Menus | Original | Recommissioned | Recommissioned | Recommissioned | Recommissioned |
+| Menus | Original | Recommissioned (HD 4:3 on the legacy renderer) | Recommissioned (HD 4:3 on the legacy renderer) | Recommissioned (HD 4:3 on the legacy renderer) | Recommissioned (HD 4:3 on the legacy renderer) |
+| Effects *(13 December 2026)* | Original | Low | Medium (Low on the legacy renderer) | Medium (Low on the legacy renderer) | Medium (Low on the legacy renderer) |
 
 Every preset has High traffic, lensflare On, Extreme animated textures and
 unlocked distance Off. Low intentionally inherits High traffic and Extreme
@@ -162,6 +175,50 @@ The white counter appears only in gameplay with the HUD visible; menus, pause,
 loading and movies suppress it. Its nominal text cells are 24 physical drawable
 pixels high with an 8-pixel inset, independent of game resolution, window scaling
 or HUD style. See [FPS ownership and validation](NATIVE-FPS.md).
+
+<a id="hd-presentation"></a>
+
+## HD presentation · 18 December 2026
+
+The **HUD** and **Menus** rows choose how the game looks around the flight: HD and Recommissioned give the high-resolution HUD, the CRT monitor in the headquarters room and the recommissioned menu pictures and lettering. They are the defaults everywhere except where the original look is the point. The shipped [settings template](../config/GPoliceNative.ini) has `[HUD] Style = hd` and `[Frontend] Style = recommissioned`. A first run without a settings file writes Medium, which sets the same. The Low, Medium, High and Extreme presets all set HD and Recommissioned. The Original preset sets Original and Original, and so does the USB profile [GPoliceLegacy.ini](../config/GPoliceLegacy.ini), the ThinkPad T43's low-cost original look. On the legacy renderer the four presets set HD 4:3 in place of Recommissioned, as they did before this change: the monitor room is drawn by OpenGL 3.0 shader programs (`#version 130`) that the fixed-function legacy renderer has no way to run.
+
+Each HD choice needs files that the game finds beside its own folder, and Recommissioned needs the modern renderer:
+
+| Choice | Needs | Line shown under the list when it is missing | Shown instead |
+| --- | --- | --- | --- |
+| HUD → HD | `assets/hud/GPoliceHUD.bin` | HUD pack missing: assets/hud/GPoliceHUD.bin | The original HUD |
+| Menus → HD 4:3 | `assets/menus/GPoliceMenus.bin` and `assets/fonts/GPoliceMenuFonts.bin` | Menu pack missing: assets/menus/GPoliceMenus.bin, or Menu font pack missing: assets/fonts/GPoliceMenuFonts.bin | Original menus |
+| Menus → Recommissioned | Both of those, `assets/monitor/GPoliceMonitor.bin` and the OpenGL 3.0+ renderer | Monitor pack missing: assets/monitor/GPoliceMonitor.bin, or Recommissioned needs the OpenGL 3.0+ renderer | HD 4:3, or Original menus when HD 4:3 cannot be shown either |
+
+A file that is present but unreadable or the wrong shape reads "damaged" in place of "missing". `GP_HUD_PHOSPHOR=0`, the older start-up switch, reads "HUD pack switched off by GP_HUD_PHOSPHOR=0". The legacy renderer here means `[Native] Renderer = legacy`, an `OpenGLVersion` below 3.0, or the automatic fall-back to the legacy renderer when OpenGL 3.2 cannot start. The animated room, `assets/monitor/GPoliceMonitor.motion`, is not needed: without it the room is still, as before.
+
+**In a build from this repository.** [prepare-presentation.sh](../scripts/prepare-presentation.sh), which `scripts/prepare-dev.sh` runs, makes the menu pack, the monitor pack and the animated room. The HUD pack and the menu font pack are made from the game's own artwork and are not in this repository, so such a build greys out **HUD** and the whole **Menus** row and shows the original HUD and menus, with these log lines:
+
+```text
+[presentation] [HUD] Style = hd shows the original HUD: HUD pack missing: assets/hud/GPoliceHUD.bin
+[presentation] [Frontend] Style = recommissioned shows Original menus: Menu font pack missing: assets/fonts/GPoliceMenuFonts.bin
+```
+
+With your own copies of the two packs in `assets/hud/` and `assets/fonts/`, the HD HUD and the CRT room appear. Until 18 December 2026 a new profile here showed the CRT room with the HD pictures and the original lettering inside the monitor ([build guide](../BUILDING.md#menu-artwork-and-crt)).
+
+**In Graphics Setup.** When even the first HD choice of a row cannot be shown (HD for the HUD, HD 4:3 for the menus), the whole row is greyed out like the other unavailable rows. When only Recommissioned cannot be shown, the row stays active and Left and Right skip it, as on the legacy renderer before. A saved choice that cannot be shown stays in the row in the dim colour. While the HUD or Menus row is highlighted, by keyboard, controller or pointer, the line from the table appears in dim lettering between **Cancel** and **OK**, where "Restart to apply MSAA" appears on the legacy renderer.
+
+**Your choice is kept.** `[HUD] Style` and `[Frontend] Style` stay as you set them. The game works out what to show each time it starts or accepts the page, and Graphics Setup saves only the rows you change, so saving another setting keeps `hd` or `recommissioned`. Choosing a preset still writes the HD choices. When the file comes back, or the game runs on a system that can show Recommissioned, the next start shows it again. Older profiles with `ConfigVersion = 1` have no styles; their `[HUD] Remastered`, `[Frontend] Enabled` and `[CRT] Enabled` switches are turned off for the session in the same order, and the CRT always goes with the menu pictures, so the original menus never appear inside the monitor.
+
+**The log.** One line for each row that shows less than its saved choice, written again only when that changes, for example after a save:
+
+```text
+[presentation] [HUD] Style = hd shows the original HUD: HUD pack missing: assets/hud/GPoliceHUD.bin
+[presentation] [Frontend] Style = recommissioned shows HD 4:3 menus: Recommissioned needs the OpenGL 3.0+ renderer
+```
+
+A schema-1 profile logs `[presentation] [HUD] Remastered = true cannot be shown here: …` and the same for the two menu switches.
+
+**What changed for a missing file.** Before this change, HD with the HUD pack missing drew the original HUD with the thin vector lettering of `[HUD] VectorText` laid over it. Recommissioned with the monitor pack missing stopped the game when the renderer opened, and with the menu pack missing at start-up. With the menu font pack missing it showed the monitor with the HD pictures and the original low-resolution lettering. Each now shows a whole existing style. In a schema-2 profile the vector lettering is never drawn over the original HUD; schema-1 profiles keep their own `VectorText` switch.
+
+**How it works.** [presentation_packs.c](../src/presentation_packs.c) checks each file once at start-up, after the settings and the renderer choice are known: that it exists, its header, and that its table of contents adds up to exactly the file's length, without reading the pictures. [config.c](../src/config.c) holds the four states, writes the reasons and turns the saved styles into the runtime switches `[HUD] Remastered`, `[Frontend] Enabled` and `[CRT] Enabled`, stepping Recommissioned down to HD 4:3 and then Original. [graphics_settings.c](../src/graphics_settings.c) greys the choices and supplies the line; [graphics_menu.c](../src/graphics_menu.c) draws it. [main.c](../src/main.c) probes the files and writes the log. When a loader rejects a file that passed the check (the menu and monitor loaders compare picture checksums), main.c marks it damaged and falls back at that moment. The monitor loader in [crt_renderer.inc](../src/render/crt_renderer.inc) now turns the CRT off instead of failing the renderer. A file replaced while the game runs is checked again at the next start.
+
+**Graphics-feature rule.** Point 2 of the [optimisation and graphics-feature rule](DEVELOPMENT.md#optimisation-rule) applies: a choice the system cannot show is greyed out, the game runs with what a player would get by choosing there, and the log says why. No substitute look is drawn: every fallback is one of the three existing styles. With every file present the pictures are unchanged: before-and-after captures of the main menu in the monitor, the mission's first frame without the city and the flying HUD are identical, apart from the menu's pulsing highlight, which differs between any two runs of one player. Each fallback matches the style it falls to. [Checks and captures](DEVELOPMENT.md#hd-presentation-default-20261218) · CTest `native-hd-presentation` ([TESTING.md](TESTING.md#hd-presentation))
 
 ## Rendering and resource ownership
 

@@ -2,13 +2,9 @@
 /build*/
 generated/
 local/
+# The pinned framework and kit are local inputs. SMAA moved to the top-level
+# shared/smaa on 17 December 2026.
 third_party/*
-!third_party/smaa/
-third_party/smaa/*
-!third_party/smaa/SMAA.hlsl
-!third_party/smaa/AreaTex.h
-!third_party/smaa/SearchTex.h
-!third_party/smaa/LICENSE.txt
 *.core
 core
 __pycache__/
@@ -49,6 +45,21 @@ evidence/overlap-original-*/
 /src/render/bloom_plain_catalog.h
 /src/render/smoke_catalog.h
 /src/render/cockpit_lit_catalog.h
+/src/render/weapon_fx_catalog.h
+# Tracked although a pattern here matches them (18 December 2026). These files
+# were added with "git add -f" on purpose; the patterns keep new local copies
+# out. A new file in these places is hidden from "git status": add it with
+# "git add -f PATH", or ask "git check-ignore -v PATH" which rule matches.
+#  - evidence/: the curated evidence files (JSON, text and reports). The
+#    private patterns above (cpu/, *.png, *disassembly.txt, ...) stay private.
+#  - outputs/: the HUD phosphor review package.
+#  - assets: audio/GP1Audio0-7.bin, fonts/GPoliceMenuFonts.bin,
+#    fonts/ui/*.ttf and GraphicsInterface.bin, hud/GPoliceHUD.bin,
+#    menus/GPoliceMenus.bin, monitor/GPoliceMonitor.bin and .motion.
+#  - the generated tables and fixtures listed above (config/native-default.cfg,
+#    tests/fixtures/original_billboard.h, tests/bloom_catalog_fixture.h, the
+#    src/render catalogues and shadow tables) and src/demo_shape_ids.inc:
+#    the build reads them, and contributors regenerate them from their disc.
 /evidence/*
 !/evidence/pcrecomp-commit.txt
 /assets/**/*.bin
@@ -81,3 +92,5 @@ evidence/overlap-original-*/
 
 !/evidence/lifted-native-handoffs.json
 /src/demo_shape_ids.inc
+/assets/monitor/GPoliceMonitor.motion
+/assets/menus/.pack.*/

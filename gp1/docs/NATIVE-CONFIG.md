@@ -1,13 +1,43 @@
 # G-Police: Recommissioned directory settings
 
+**13 December 2026 · Effects:** `[Graphics] Effects = original|low|medium` chooses how weapon fire is
+drawn. `low` draws it as animated 3D shapes with sparks, embers and a missile trail, on every renderer;
+`medium` adds glare and cast light and needs the full renderer. The default is `medium`; the Legacy
+template, which is the Original preset, has `original`. On the legacy renderer (`Renderer = legacy`, an
+`OpenGLVersion` below 3.0, or the automatic fallback) a saved `medium` is kept in the file, runs as
+`low`, and the game logs `[effects] Effects = medium needs the full renderer; the legacy renderer runs
+low`. A settings file without the key reads the earlier `WeaponEffects` key if it has one (`original`
+stays `original`, `remastered` becomes `medium`); otherwise it reads as `original` if it names
+`Preset = original` and as `medium` if not; in both cases `medium` becomes `low` on the legacy
+renderer. The file is not rewritten until Graphics Setup is next saved, and `WeaponEffects` is never
+written again: the startup report lists it as `retired`. The choice applies at once from Graphics
+Setup. Two environment variables exist for diagnosis only and write no setting:
+`GP_WEAPON_FX_TRACE=1|2|3` and `GP_WEAPON_FX_DETAIL=0|1|2`. Since the work on MIS-HYP, MIS-FIRE and
+MIS-STAR of 13 December 2026 (installed on 14 December 2026) the trace also takes `4`, which names the shapes
+the effect catalogue does not hold. That work adds no setting and no key.
+The work on missiles in flight of 15 December 2026 (trail, travelling light, lens flare)
+adds none either; the trace's total gained `missiles=` and
+`flares=` and is printed every 250 effects at level 2 and above.
+[Effects](WEAPON-EFFECTS.md#setting) · [Diagnostics](WEAPON-EFFECTS.md#diagnostics)
+
+**13 December 2026 · Weapon Effects** *(the key's first name, written by the players installed at
+14:08; replaced the same day by `Effects`, above, and still read)***:** `[Graphics] WeaponEffects = original|remastered` chooses how
+weapon fire is drawn. The default is `remastered`; the Legacy template, which is the Original preset,
+has `original`. A settings file written before the key existed reads as `original` if it names
+`Preset = original` and as `remastered` otherwise, and is not rewritten until Graphics Setup is next
+saved. The choice applies at once from Graphics Setup. Two environment variables exist for diagnosis
+only and write no setting: `GP_WEAPON_FX_TRACE=1|2|3` and `GP_WEAPON_FX_DETAIL=0|1|2`.
+[Weapon effects](WEAPON-EFFECTS.md#setting) · [Diagnostics](WEAPON-EFFECTS.md#diagnostics)
+
 **9 December 2026 · benchmark only:** `GP_BENCH_STEP_MS` (unset by default; a whole number of
 milliseconds from 1 to 100) gives the game a fixed clock for repeatable benchmark flights. It has
 no INI key, writes no setting and is experimental; leave it unset for play. The route commands
 `until-no-world` and `until-world` wait for the mission start. [Benchmark settings (reference)](HISTORICAL-REFERENCES.md#ref-7be603d867d6)
 · [Fixed clock](BENCH-DETERMINISM-20261209.md#fixed-clock)
-*(11 December 2026: `GP_BENCH_PACE_MS`, with the fixed clock, also holds each gameplay frame to a
-fixed wall-clock pace, for comparing guest memory between builds of different speed. Benchmark
-only. [Pace](BENCH-DETERMINISM-20261209.md#fixed-clock))*
+With a fixed game clock, `GP_BENCH_PACE_MS` targets a nominal presentation
+interval of 1–1,000 whole milliseconds. It defaults to off and has no INI
+key. A late wake can shorten the next interval. Use it only for
+[benchmark state comparisons](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing).
 
 The [Control Setup guide](CONTROL-SETUP.md) describes the active binding sections, existing CFG import, atomic saves and current defaults. The earlier shortcut assignments in this document are historical.
 
@@ -414,6 +444,73 @@ menus keep its value. When the game is launched from the Applications entry or
 to `attract-logs` beside the INI in use, and `GP_ATTRACT_LOG_DIR` overrides both.
 Each demo writes 1–3 MB at a fast GPU's frame rate, and less at lower rates. Set the key back to `false` once the logs have
 been collected. See [the log's contents and use (reference)](HISTORICAL-REFERENCES.md#ref-da981d3e2ca0).
+
+<a id="trace-switches"></a>
+## Diagnostic trace switches — 18 December 2026
+
+Four environment variables make the native player write extra diagnostics: `GP_CONTROLS_LOG`, `GP_HUD_LAYOUT_TRACE`, `GP_MENU_FONT_TRACE` and `GP_RESOURCE_TRACE`. None of them changes what the game does, draws or saves. Each only adds text to a file or to the game's error output. They have no INI key and no menu row, and they are for a developer following one subsystem.
+
+The switches were already in the source and nothing documented them. The 18 December 2026 tidy audit found them (finding G1S-07, [record](DEVELOPMENT.md#trace-switches-20261218)). They were kept and documented, not removed, because they are the only tracing these four subsystems have. This section was written from the source. No flight was run for it, so the line formats below are those of the `fprintf` calls and were not compared with captured output.
+
+**Turning them on and off.** The two kinds of switch behave differently.
+
+- `GP_CONTROLS_LOG` takes a file path and needs a non-empty value.
+- The other three are on whenever the variable exists in the game's environment, whatever its value. `GP_RESOURCE_TRACE=1`, `GP_RESOURCE_TRACE=0` and an empty value all turn the trace on. To turn one off, remove the variable (`unset GP_RESOURCE_TRACE`, or start the game with `env -u GP_RESOURCE_TRACE`). This differs from switches such as `GP_COCKPIT_EXTENSION`, where `0` means off.
+
+**Where the output goes.** `scripts/play_native.py`, and so the Applications entry, passes these variables to the game and writes the game's error output to `run.log` in that launch's `local/play-runs/<time>-…/` directory. A direct launch of the player prints it on the terminal. `scripts/bench_shadows.py` removes every `GP_` variable of the calling shell, so pass a switch to a benchmark flight with `--env` ([how](TESTING.md#developer-switches-in-benchmark-flights--9-december-2026)).
+
+For example, on a prepared checkout:
+
+```bash
+GP_RESOURCE_TRACE=1 GP_MENU_FONT_TRACE=1 python3 scripts/play_native.py
+grep -E '\[resource-trace\]|OEM acquire failed|\[menu-font-match\]' local/play-runs/<time>-…/run.log
+```
+
+### `GP_CONTROLS_LOG=/absolute/file`: camera and input samples
+
+`gp_controls_init` in `src/controls.c` reads this variable once, at startup, and opens the file for appending, so earlier lines are kept. If the file cannot be opened, no log is written and nothing reports it.
+
+**It only works with an imported controls profile.** The function reads the variable after it has loaded `.native-controls.ini` from the native save folder, the profile that `scripts/import_mod_controls.py` writes ([mod controls](MOD-CONTROLS.md)). When the save folder has no such file, the function returns before it reaches the variable and the switch does nothing. An installation that takes its mouse settings only from the INI therefore gets no controls log.
+
+`gp_controls_apply` writes two kinds of line and flushes the file after each:
+
+- `camera t=… active=… hud=… speed=… fov=… position=x,y,z heading=… pitch=…` is written each time the [camera tools](CAMERA-TOOLS.md) take the input of a control sample. `t` is the game's clock in milliseconds. `heading` and `pitch` are the original game's 16-bit view angles.
+- `input t=… active=… skip=… valid=… raw=dx,dy buttons=… wheel=… mask=… step=yaw,pitch heading=… pitch=…` is written for a control sample that has mouse motion, a wheel step, a pressed mouse button or any of the low fourteen control bits set. It is also written for every sample while the adapter's `active` flag is 0. `raw` is the mouse movement of that sample, `mask` the control bits in hexadecimal, and `step` the yaw and pitch change applied.
+
+The file grows with every such sample. Remove the variable when the log has been collected.
+
+### `GP_HUD_LAYOUT_TRACE`: where each HUD group was placed
+
+`hud_layout_finish` in `src/render/hud_layout.inc` checks this variable each time a HUD group finishes its layout. If the group drew anything, it prints one line:
+
+`[hud-layout] group=N bounds=x0,y0,x1,y1 scale=… shift=dx,dy digits=scale,dx,dy packets=N`
+
+- `group` is the group's number in `gp_hud_layout_group` (`src/render/native_render.h`): 1 radar, 2 heading, 3 shield, 4 altitude, 5 weapons.
+- `bounds` is the box around everything the group drew, before the layout moves it.
+- `scale` and `shift` are what the layout applies to the group.
+- `digits` is the separate scale and shift of the shield group's number.
+- `packets` is the number of draw calls captured for the group.
+
+A line is printed for every group on every layout, so the output is large. Use it for a short run.
+
+### `GP_MENU_FONT_TRACE`: which small textures got a replacement menu face
+
+`gp_engine_texture_register` in `src/render/engine_texture.c` checks this variable after it has decoded a texture of 64 × 64 pixels or smaller, and prints:
+
+`[menu-font-match] handle=N dims=WxH replacement=0|1`
+
+`replacement=1` means the decoded image matched one of the replacement menu font faces (`menu_font_match`), and `0` that it did not. A texture that is already current in the cache is not decoded again and prints nothing, so a line appears when a texture is first registered or has changed.
+
+### `GP_RESOURCE_TRACE`: texture registrations, resets and mode changes
+
+This switch prints from four places. Three use the prefix `[resource-trace]` and the fourth uses `[native-render]`, so search for both.
+
+- `[resource-trace] registered handle=… index=…`: after each successful texture registration (`gp_native_session_register_texture` in `src/render/native_session.c`). `index` is the registration owner's last index after the registration.
+- `[resource-trace] reset count=… evict_images=…`: at each resource reset (`reset_resources` in the same file), with the registration owner's last index before the reset and whether images are evicted.
+- `[resource-trace] mode event=… game=… pending=…`: at each display mode event (`gp_native_session_mode_event`). `event` is the address of the original call that asked for the mode: `00457e33` on mission entry and `0042848e` on return to the menu. `game` says whether game dimensions are selected, and `pending` whether a game image reset is waiting.
+- `[native-render] OEM acquire failed: handle=… cell=… result=… loader_pin=…`: when the original game's loader does not return a resident block for a resource (`acquire` in `src/render/oem_resources.c`). The failure is recorded either way, as `OEM resource loader did not return a resident block`; the switch adds the handle and the loader's result.
+
+**Limits.** No test covers these switches. Each `getenv` call is made where the line would be printed, so the three always-checked switches cost one environment lookup per layout, decode, registration, reset or mode event, whether they are set or not. That was already so before this section was written.
 
 ## Phosphor HUD
 

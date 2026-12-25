@@ -18,13 +18,25 @@ from world_assets import u16, u32
 from presentation_assets import decode_texture
 
 from libraries import read as library_settings
+from desktop_io import executable
 
-prefs=library_settings()
+installed=(ROOT.parent / "installed.json").is_file()
+if installed:
+    DEFAULT_CUE=ROOT.parent / "media/Weapons of Justice.cue"
+prefs={} if installed else library_settings()
 DEFAULT_PC_ROOT=ROOT.parent / "gp1"
+
+def default_pc_data(root):
+    """G-Police's disc folder: local/oem-disc, which packages and contributor checkouts use,
+    else the older checkout folder local/oem-v1.19.2-game-data (18 December 2026)."""
+    disc=root/"local/oem-disc"
+    older=root/"local/oem-v1.19.2-game-data"
+    return older if not disc.is_dir() and older.is_dir() else disc
+
 PC_ROOT=Path(os.environ.get("GPED_GP1_ROOT") or prefs.get("gp1_root") or DEFAULT_PC_ROOT).resolve()
-PC_DATA=Path(os.environ.get("GPED_GP1_DATA") or prefs.get("gp1_data") or PC_ROOT/"local/oem-v1.19.2-game-data").resolve()
+PC_DATA=Path(os.environ.get("GPED_GP1_DATA") or prefs.get("gp1_data") or default_pc_data(PC_ROOT)).resolve()
 CUE=Path(os.environ.get("WOJ_CUE") or prefs.get("gp2_cue") or DEFAULT_CUE).resolve()
-GP2_BINARY=Path(os.environ.get("WOJ_NATIVE_BINARY") or prefs.get("gp2_binary") or ROOT/"build/woj-native-mission").resolve()
+GP2_BINARY=Path(os.environ.get("WOJ_NATIVE_BINARY") or prefs.get("gp2_binary") or executable(ROOT,"woj-native-mission")).resolve()
 CELL = 131072
 
 

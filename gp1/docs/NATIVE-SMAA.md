@@ -7,15 +7,27 @@ colour texture and returns a single-sample framebuffer for presentation.
 Frontend/menu frames continue to use no anti-aliasing. SMAA is distinct from
 the user's selected 2× MSAA mode and is never substituted for it.
 
-The source shader and lookup textures in `third_party/smaa/` are copied from
+The source shader and lookup textures in the top-level
+[`shared/smaa/`](../../shared/smaa) are copied from
 [`iryoku/smaa`](https://github.com/iryoku/smaa) at commit
 `71c806a838bdd7d517df19192a20f0c61b3ca29d`. The original MIT licence is
-retained as `third_party/smaa/LICENSE.txt`. `SMAA.hlsl` contains its GLSL 3
+retained as [`shared/smaa/LICENSE.txt`](../../shared/smaa/LICENSE.txt). `SMAA.hlsl` contains its GLSL 3
 compatibility path; `AreaTex.h` and `SearchTex.h` supply the original lookup
-data. `src/render/native_smaa_shader.inc` embeds the shader text for a native
-build without a runtime data-file dependency. Run
-`python3 scripts/embed_smaa.py --check` to verify the embedded copy. The two
-non-ASCII comment bytes were converted to `?`; all shader code is unchanged.
+data. [`shared/smaa_shader.inc`](../../shared/smaa_shader.inc) holds the shader text as one C string
+literal, and `src/render/native_smaa.c` includes it as the initialiser of
+`gp_smaa_shader_source`, so a native build has no runtime data-file dependency.
+Weapons of Justice includes the same literal for its own shader string. From the
+checkout root, `python3 shared/embed-smaa.py` regenerates it and
+`python3 shared/embed-smaa.py --check` verifies it; CTest runs the check as
+`smaa-shader-embed`. The two non-ASCII comment bytes were converted to `?`; all
+shader code is unchanged.
+
+*Until 17 December 2026* each game vendored its own byte-identical copy (here
+`third_party/smaa/`) and embedded it with its own script (here
+`scripts/embed_smaa.py`, writing `src/render/native_smaa_shader.inc`). The
+shared copy replaced both; the shader string the player compiles is the same
+text, and the players built before and after are byte-identical
+([record](DEVELOPMENT.md#shared-folder-20261217), [shared folder](../../shared/README.md)).
 
 `gp_smaa_open`, `gp_smaa_apply`, and `gp_smaa_close` require a current OpenGL
 3.3 core context. `apply` takes the resolved RGB8/RGBA8 colour texture and

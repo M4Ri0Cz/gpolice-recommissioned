@@ -90,7 +90,7 @@ def main():
                         '-l:libSDL2-2.0.so.0','-l:libSDL2_ttf-2.0.so.0','-lpthread','-lm','-lz','-o',str(exe)],check=True)
         levels = np.array([int(v) for v in re.findall(r'-?\d+', (here/'src/audio_levels.inc').read_text().split('*/')[1])])
         fixture = scratch/'cases.bin'
-        prepare_inputs(base/'local/oem-v1.19.2-game-data',here/'assets/audio',json.loads(args.manifest.read_text()),
+        prepare_inputs(base/'local/oem-disc',here/'assets/audio',json.loads(args.manifest.read_text()),
                        json.loads((base/'evidence/audio-source-inventory-20261103.json').read_text()),levels,fixture)
         env = dict(os.environ,HOME=str(scratch),XDG_CONFIG_HOME=str(scratch/'config'),SDL_AUDIODRIVER='dummy',SDL_VIDEODRIVER='dummy')
         for candidate, present in [(here/'build/gpolice-native',True),(exe,False)]:

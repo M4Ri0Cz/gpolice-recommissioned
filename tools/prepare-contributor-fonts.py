@@ -7,13 +7,17 @@ import shutil
 from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
-common = root / "gp2/native/common"
+# Since 17 December 2026 both games read the settings body face from the
+# top-level shared/ folder and G-Police keeps its titles in gp1/src.
+shared = root / "shared"
+titles_dir = root / "gp1/src"
 fonts = root / "gp2/assets/fonts"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("font", type=Path, help="TrueType font to use for missing faces")
+parser.add_argument("--gp1-only", action="store_true", help="Prepare shared settings and GP1 titles without writing GP2 fonts")
 args = parser.parse_args()
 face = ImageFont.truetype(str(args.font), 48)
-body = common / "SettingsFont.bin"
+body = shared / "SettingsFont.bin"
 if not body.exists():
     atlas = Image.new("L", (1024, 432))
     draw = ImageDraw.Draw(atlas)
@@ -25,7 +29,7 @@ if not body.exists():
         widths.append(min(16, max(1, round(face.getlength(char) / 4))))
     body.write_bytes(b"GPUIF002" + widths + atlas.tobytes())
 
-titles = common / "SettingsTitles.bin"
+titles = titles_dir / "SettingsTitles.bin"
 if not titles.exists():
     face = ImageFont.truetype(str(args.font), 88)
     atlas = Image.new("LA", (1024, 384))
@@ -41,8 +45,9 @@ if not titles.exists():
         widths.append(width)
     titles.write_bytes(b"GPTITLE1" + widths + atlas.tobytes())
 
-for name in ("GPMapKim", "GPHudMaz", "GPHUDSegmentDigits", "GPBriefingWide",
-             "GPInterfaceCondensed", "GPAngularTest", "GPMissionHeading"):
-    target = fonts / (name + ".ttf")
-    if not target.exists():
-        shutil.copyfile(args.font, target)
+if not args.gp1_only:
+    for name in ("GPMapKim", "GPHudMaz", "GPHUDSegmentDigits", "GPBriefingWide",
+                 "GPInterfaceCondensed", "GPAngularTest", "GPMissionHeading"):
+        target = fonts / (name + ".ttf")
+        if not target.exists():
+            shutil.copyfile(args.font, target)

@@ -28,6 +28,7 @@ uint32_t gp_render_texture_rgba(int width,int height,const uint8_t *rgba,size_t 
 }
 int gp_render_texture_hud(uint32_t t,unsigned w,unsigned h,unsigned p,int a){(void)t;(void)w;(void)h;(void)p;(void)a;return 1;}
 int gp_render_texture_diffuse_smoke(uint32_t t,int e){(void)t;(void)e;return 1;}
+int gp_render_texture_tag(uint32_t t,unsigned tag){(void)t;(void)tag;return 1;}
 int gp_render_texture_release(uint32_t texture){assert(texture>=10&&texture<next_texture);releases++;return 1;}
 const char *gp_render_error(void){return "test upload error";}
 int main(void){

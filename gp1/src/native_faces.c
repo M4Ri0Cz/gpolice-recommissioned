@@ -63,7 +63,6 @@
 
 int gp_native_faces_enabled(void);
 int gp_native_faces_489434(void);
-void gp_native_faces_stats(uint64_t *handled, uint64_t *declined, uint64_t *handovers);
 
 void sub_0047F8B8(void);
 void sub_004D4988(void);
@@ -108,9 +107,6 @@ int gp_native_faces_enabled(void) {
             fprintf(stderr, "[native-faces] textured faces take the checked decoder (GP_DIRECT_FACES=0)\n");
     }
     return nf.enabled;
-}
-void gp_native_faces_stats(uint64_t *handled, uint64_t *declined, uint64_t *handovers) {
-    *handled = nf.handled, *declined = nf.declined, *handovers = nf.handovers;
 }
 static void report_stats(void) {
     uint64_t total = nf.handled + nf.declined + nf.handovers;

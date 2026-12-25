@@ -2,7 +2,7 @@
 #ifdef _WIN32
 #include "windows_startup.h"
 #endif
-#include "common/readonly_file.h"
+#include "../../shared/readonly_file.h"
 #include "win32hle.h"
 #include "host.h"
 #include <limits.h>

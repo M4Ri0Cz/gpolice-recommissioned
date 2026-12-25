@@ -52,7 +52,17 @@ static struct {
     uint64_t scene_generation;
     unsigned frames;
     int sources,rect[4];float minx,miny,maxx,maxy;
+    /* Sources that drive the bloom past its ordinary range (glare, below). */
+    int glare;float glare_minx,glare_miny,glare_maxx,glare_maxy;
 } bloom;
+/* Medium effects (docs/WEAPON-EFFECTS.md#glare). Ordinary emitters write at
+ * most 1 a channel. A hot effect layer writes GP_RENDER_FX_GLARE_GAIN times
+ * its colour; what stands above the threshold feeds a second halo, blurred
+ * much wider than the standard one and added after it. Off, or with no such
+ * layer in the frame, the bloom is exactly what it was. */
+static int fx_glare_enabled;
+static const float glare_threshold=1.25f,glare_gain=.4f,glare_cap=.32f;
+void gp_render_fx_glare_enable(int enabled){fx_glare_enabled=!!enabled;}
 static void bloom_close(void){
     if(gl_DeleteTextures){gl_DeleteTextures(1,&bloom.emission);gl_DeleteTextures(2,bloom.work);}
     if(gl_DeleteRenderbuffers)gl_DeleteRenderbuffers(1,&bloom.ms);
@@ -103,15 +113,24 @@ static void bloom_note(const gp_render_material *m,uint32_t texture,const gp_ren
     if(!peak||(!alpha&&m->blend!=GP_BLEND_ONE_ONE&&m->blend!=GP_BLEND_OFF))return;
     bloom.sources=1;
     for(size_t i=0;i<n;i++){bloom.minx=fminf(bloom.minx,v[i].x);bloom.maxx=fmaxf(bloom.maxx,v[i].x);bloom.miny=fminf(bloom.miny,v[i].y);bloom.maxy=fmaxf(bloom.maxy,v[i].y);}
+    if(fx_glare_enabled&&!bloom.ui&&!im&&m->emission_gain>1){
+        bloom.glare=1;
+        for(size_t i=0;i<n;i++){
+            bloom.glare_minx=fminf(bloom.glare_minx,v[i].x);bloom.glare_maxx=fmaxf(bloom.glare_maxx,v[i].x);
+            bloom.glare_miny=fminf(bloom.glare_miny,v[i].y);bloom.glare_maxy=fmaxf(bloom.glare_maxy,v[i].y);
+        }
+    }
 }
-static void bloom_texture(GLuint *texture,int w,int h){
-    gl_GenTextures(1,texture);gl_BindTexture(GL_TEXTURE_2D,*texture);
+static int bloom_texture(GLuint *texture,int w,int h){
+    if(!new_texture_name(texture,"bloom target"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,*texture);
     /* RGB floating storage: source alpha still supplies blend factors. */
     gl_TexImage2D(GL_TEXTURE_2D,0,GL_R11F_G11F_B10F,w,h,0,GL_RGB,GL_FLOAT,NULL);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    return 1;
 }
 /* Keep the filter and conservative scissor on the same footprint. */
 static float bloom_radius(void){return 1.4f*fmaxf(.5f,r.info.height/1080.f);}
@@ -120,12 +139,16 @@ static int bloom_prepare(void){
     if(bloom.program&&w==bloom.width&&h==bloom.height&&s==bloom.samples)return 1;
     bloom_close();
     const char *vs="#version 130\nout vec2 uv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p*2.-1.,0,1);}";
-    const char *fs="#version 130\nin vec2 uv;out vec4 colour;uniform sampler2D source,near_image;uniform vec2 step_size;uniform vec4 bounds;uniform int mode;uniform float gain;"
+    const char *fs="#version 130\nin vec2 uv;out vec4 colour;uniform sampler2D source,near_image;uniform vec2 step_size;uniform vec4 bounds;uniform int mode;uniform float gain,near_limit;"
       "vec3 tap(vec2 p){return texture(source,clamp(p,bounds.xy,bounds.zw)).rgb;}"
+      /* Glare: the part of an emission above `gain`, in its own hue. */
+      "vec3 hot(vec2 p){vec3 e=tap(p);float k=max(e.r,max(e.g,e.b));return e*max(1.-gain/max(k,1e-4),0.);}"
       "void main(){vec3 c;"
       "if(mode==0){c=(tap(uv+vec2(-step_size.x,-step_size.y))+tap(uv+vec2(step_size.x,-step_size.y))+tap(uv+vec2(-step_size.x,step_size.y))+tap(uv+step_size))*.25;}"
       "else if(mode==1){c=tap(uv)*.227027;c+=(tap(uv+step_size*1.384615)+tap(uv-step_size*1.384615))*.316216;c+=(tap(uv+step_size*3.230769)+tap(uv-step_size*3.230769))*.070270;}"
       "else if(mode==2){c=min(tap(uv)*gain,vec3(.20));}"
+      "else if(mode==4){c=tap(uv)*gain;float k=max(c.r,max(c.g,c.b));if(k>near_limit)c*=near_limit/k;}"
+      "else if(mode==5){c=hot(uv)*.227027;c+=(hot(uv+step_size*1.384615)+hot(uv-step_size*1.384615))*.316216;c+=(hot(uv+step_size*3.230769)+hot(uv-step_size*3.230769))*.070270;}"
       "else c=tap(uv);colour=vec4(c,1);}";
     GLuint v=shader(GL_VERTEX_SHADER,vs),f=shader(GL_FRAGMENT_SHADER,fs);
     if(!v||!f){if(v)gl_DeleteShader(v);if(f)gl_DeleteShader(f);return 0;}
@@ -133,14 +156,17 @@ static int bloom_prepare(void){
     gl_DeleteShader(v);gl_DeleteShader(f);GLint linked=0;gl_GetProgramiv(bloom.program,GL_LINK_STATUS,&linked);if(!linked)return fail("Bloom shader link failed");
     gl_UseProgram(bloom.program);gl_Uniform1i(gl_GetUniformLocation(bloom.program,"source"),0);gl_Uniform1i(gl_GetUniformLocation(bloom.program,"near_image"),1);
     bloom.step=gl_GetUniformLocation(bloom.program,"step_size");bloom.mode=gl_GetUniformLocation(bloom.program,"mode");bloom.gain=gl_GetUniformLocation(bloom.program,"gain");bloom.bounds=gl_GetUniformLocation(bloom.program,"bounds");
+    gl_Uniform1f(gl_GetUniformLocation(bloom.program,"near_limit"),glare_cap);
     gl_GenVertexArrays(1,&bloom.vao);
-    gl_ActiveTexture(GL_TEXTURE0);bloom_texture(&bloom.emission,w,h);
+    gl_ActiveTexture(GL_TEXTURE0);
+    if(!bloom_texture(&bloom.emission,w,h))return 0;
     gl_GenFramebuffers(1,&bloom.resolve);gl_BindFramebuffer(GL_FRAMEBUFFER,bloom.resolve);
     gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,bloom.emission,0);
     if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Bloom resolve unavailable");
     gl_GenFramebuffers(2,bloom.fbo);
     for(int i=0;i<2;i++){
-        bloom_texture(&bloom.work[i],(w+1)/2,(h+1)/2);gl_BindFramebuffer(GL_FRAMEBUFFER,bloom.fbo[i]);
+        if(!bloom_texture(&bloom.work[i],(w+1)/2,(h+1)/2))return 0;
+        gl_BindFramebuffer(GL_FRAMEBUFFER,bloom.fbo[i]);
         gl_FramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,bloom.work[i],0);
         if(gl_CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return fail("Bloom blur target unavailable");
     }
@@ -178,6 +204,7 @@ static int bloom_begin_mode(int ui){
         const GLenum emission=GL_COLOR_ATTACHMENT1;gl_DrawBuffers(1,&emission);
         gl_ClearColor(0,0,0,0);gl_Clear(GL_COLOR_BUFFER_BIT);
         bloom.sources=0;bloom.minx=r.info.logical_width;bloom.miny=r.info.logical_height;bloom.maxx=bloom.maxy=0;
+        bloom.glare=0;bloom.glare_minx=r.info.logical_width;bloom.glare_miny=r.info.logical_height;bloom.glare_maxx=bloom.glare_maxy=0;
         bloom.active=1;bloom.view=!ui&&getenv("GP_BLOOM_VIEW")&&!strcmp(getenv("GP_BLOOM_VIEW"),"1");
     }
     const GLenum colour=GL_COLOR_ATTACHMENT0;gl_DrawBuffers(1,&colour);
@@ -232,6 +259,40 @@ static void bloom_capture(const char *name,GLuint framebuffer){
         }
     }
 }
+/* The wide glare of the medium effects: three blurs of growing reach over the
+ * emission above the threshold, at half resolution inside the hot layers'
+ * own rectangle, then one added composite. The margin holds the whole reach,
+ * so the blur is zero at the rectangle's edge and a tap clamped there adds
+ * nothing. */
+static void bloom_glare(target *scene){
+    const float radius=bloom_radius(),steps[]={radius,radius*2.4f,radius*6.f};
+    float reach=4.f;
+    for(int i=0;i<3;i++)reach+=3.231f*steps[i];
+    const int margin=(int)ceilf(reach),bottom=r.info.drawable_height-r.info.y-r.info.height;
+    const float sx=(float)r.info.width/r.info.logical_width,sy=(float)r.info.height/r.info.logical_height;
+    int rect[4],standard[4];
+    rect[0]=(int)fmaxf(r.info.x,floorf(r.info.x+bloom.glare_minx*sx)-margin);
+    rect[2]=(int)fminf(r.info.x+r.info.width,ceilf(r.info.x+bloom.glare_maxx*sx)+margin);
+    rect[1]=(int)fmaxf(bottom,floorf(r.info.drawable_height-r.info.y-bloom.glare_maxy*sy)-margin);
+    rect[3]=(int)fminf(bottom+r.info.height,ceilf(r.info.drawable_height-r.info.y-bloom.glare_miny*sy)+margin);
+    if(rect[2]-rect[0]<4||rect[3]-rect[1]<4)return;
+    memcpy(standard,bloom.rect,sizeof standard);memcpy(bloom.rect,rect,sizeof rect);
+    gl_Disable(GL_BLEND);
+    /* The emission is whole; the work targets hold this frame only inside the rectangle. */
+    gl_Uniform4f(bloom.bounds,0,0,1,1);gl_Uniform1f(bloom.gain,glare_threshold);
+    bloom_pass(bloom.fbo[0],bloom.emission,5,steps[0]/bloom.width,0,0);
+    gl_Uniform4f(bloom.bounds,(rect[0]+1.f)/bloom.width,(rect[1]+1.f)/bloom.height,(rect[2]-1.f)/bloom.width,(rect[3]-1.f)/bloom.height);
+    bloom_pass(bloom.fbo[1],bloom.work[0],1,0,steps[0]/bloom.height,0);
+    for(int i=1;i<3;i++){
+        bloom_pass(bloom.fbo[0],bloom.work[1],1,steps[i]/bloom.width,0,0);
+        bloom_pass(bloom.fbo[1],bloom.work[0],1,0,steps[i]/bloom.height,0);
+    }
+    gl_Enable(GL_BLEND);gl_BlendFunc(GL_ONE,GL_ONE);
+    gl_Enable(GL_SCISSOR_TEST);gl_Scissor(rect[0],rect[1],rect[2]-rect[0],rect[3]-rect[1]);
+    gl_Uniform1f(bloom.gain,glare_gain*r.options.bloom_strength/100.f);
+    bloom_pass(scene->framebuffer,bloom.work[1],4,0,0,1);
+    memcpy(bloom.rect,standard,sizeof standard);
+}
 static int bloom_composite(void){
     if(!bloom.active)return 1;
     if(!owner()||!flush_draws())return 0;
@@ -273,6 +334,7 @@ static int bloom_composite(void){
     /* Existing HUD phosphor and CRT glow remain the tight inner treatment. */
     gl_Uniform1f(bloom.gain,r.options.bloom_strength/100.f);
     bloom_pass(scene->framebuffer,bloom.view?bloom.emission:bloom.work[1],bloom.view?3:2,0,0,1);
+    if(bloom.glare&&!bloom.ui&&!bloom.view)bloom_glare(scene);
     if(!bloom.ui)bloom_capture("world-after",scene->framebuffer);
     gl_BindFramebuffer(GL_FRAMEBUFFER,scene->framebuffer);
     gl_Disable(GL_SCISSOR_TEST);gl_Viewport(r.info.x,r.info.drawable_height-r.info.y-r.info.height,r.info.width,r.info.height);
@@ -309,7 +371,9 @@ int gp_render_texture_emission(uint32_t handle,float gain,const uint8_t *mask,si
     if((mask&&bytes!=(size_t)im->width*im->height)||(!mask&&bytes))return fail("Invalid emission mask dimensions");
     GLuint object=0;
     if(mask){
-        gl_ActiveTexture(GL_TEXTURE0);gl_GenTextures(1,&object);gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
+        gl_ActiveTexture(GL_TEXTURE0);
+        if(!new_texture_name(&object,"emission mask"))return 0;
+        gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
         gl_TexImage2D(GL_TEXTURE_2D,0,GL_R8,im->width,im->height,0,GL_RED,GL_UNSIGNED_BYTE,mask);
         gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
         gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);

@@ -1,5 +1,7 @@
 # Original effects and a faithful native replacement — 2026-11-05
 
+**Status, 13 December 2026:** this study is kept as written. Its replacement proposal has been superseded for the weapons of Mission 1 by [Remastered effects](WEAPON-EFFECTS.md), which replaces the picture of each original effect shape when the engine draws it and measures the originals in game ([measurements](WEAPON-EFFECTS.md#sizes)). The study's descriptions of the original assets still apply.
+
 Follow-up, 7 November: the [Animated Textures assessment](ANIMATED-TEXTURES-20261107.md)
 now maps EXPLPC choices to the original detail tiers and identifies a native
 capability mismatch that forces Low selection. The earlier unassigned-tier

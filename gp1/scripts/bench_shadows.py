@@ -15,7 +15,7 @@ written by GP_FRAME_LOG. Nothing reads or writes build/GPoliceNative.ini.
 See docs/SHADOW-BATCHING-20261208.md for the method and recorded results.
 """
 from pathlib import Path
-import argparse, configparser, csv, hashlib, json, os, statistics, subprocess, sys, time
+import argparse, configparser, csv, hashlib, json, os, re, statistics, subprocess, sys, time
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parent
@@ -76,6 +76,29 @@ def write_ini(path, mode, size, extra):
     with path.open('w') as f:
         c.write(f)
     return opts
+
+
+def reported_pace(text):
+    # Accept the original and revised player diagnostics for baseline comparisons.
+    match = re.search(r'^\[bench\] wall-clock pace: (?:each gameplay frame presented )?(\d+) ms\b', text, re.M)
+    return int(match.group(1)) if match else 0
+
+
+def check_pace(record):
+    requested = record['environment'].get('GP_BENCH_PACE_MS')
+    if not requested:
+        return
+    try:
+        expected = int(requested)
+    except ValueError:
+        expected = None
+    if not record['fixed_step_active'] or not record['pace_ms'] or record['pace_ms'] != expected:
+        record['problems'].append(f'player did not confirm STEP and GP_BENCH_PACE_MS={requested}')
+
+
+def paced(record):
+    # Old records only stored the environment. Exclude unconfirmed requests too.
+    return bool(record.get('pace_ms') or record.get('environment', {}).get('GP_BENCH_PACE_MS'))
 
 
 def run(out, binary, bits, mode, label, size, route, parts, extra, timeout, trace=False, profiler=None, step_ms=None,
@@ -148,8 +171,10 @@ def run(out, binary, bits, mode, label, size, route, parts, extra, timeout, trac
     record['step_ms'] = step_ms or 0
     record['cpus'] = cpus or ''
     record['fixed_step_active'] = '[bench] fixed time step:' in text
+    record['pace_ms'] = reported_pace(text)
     record['sections'] = summarise_frames(out / 'frames.csv')
     record['problems'] = section_problems(record['sections'])
+    check_pace(record)
     record['finished'] = time.strftime('%Y-%m-%dT%H:%M:%S%z')
     (out / 'result.json').write_text(json.dumps(record, indent=2) + '\n')
     timed = [k for k in record['sections'] if k not in UNTIMED]
@@ -161,6 +186,9 @@ def run(out, binary, bits, mode, label, size, route, parts, extra, timeout, trac
         print(f'{out.name}: {problem}', flush=True)
     if mode != 'off' and 'gpu-stencil' not in record['shadow_backend']:
         ok = False
+    if paced(record):
+        print(out.name, 'ok' if ok else 'FAILED', f"pace={record['pace_ms']} ms (not for timing)", flush=True)
+        return ok
     print(out.name, 'ok' if ok else 'FAILED', ' '.join(
         f"{k}={v['fps']:.1f}" for k, v in record['sections'].items() if k in ('city-turn', 'city-ahead', 'ground', 'traffic')),
         flush=True)
@@ -271,6 +299,9 @@ def summary(base, after_load=False):
     results = []
     for p in sorted(base.glob('*/result.json')):
         r = json.loads(p.read_text())
+        if paced(r):
+            print(f'{p.parent.name}: skipping paced flight in throughput summary')
+            continue
         if after_load:
             r['sections'] = summarise_frames(p.parent / 'frames.csv', after_load=True)
         results.append(r)
@@ -309,12 +340,14 @@ def summary(base, after_load=False):
 
 def ini_settings(items):
     """--ini SECTION.KEY=VALUE overrides for the flight's private INI, applied
-    after the shadow mode (for example Graphics.TrafficDensity=low)."""
+    after the shadow mode (for example Graphics.TrafficDensity=low). An option
+    name may hold underscores, as the [Keyboard] section's do
+    (Keyboard.Hover_Down=KEY_X)."""
     settings = {}
     for item in items:
         key, sep, value = item.partition('=')
         section, dot, option = key.partition('.')
-        if not sep or not dot or not section.isalnum() or not option.isalnum():
+        if not sep or not dot or not section.isalnum() or not option.replace('_', '').isalnum():
             raise SystemExit(f'expected SECTION.KEY=VALUE, got {item!r}')
         settings[key] = value
     return settings

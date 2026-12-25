@@ -1,10 +1,10 @@
 /* Renderer-owned GPU composition, included after the ordinary draw helpers.
  * The retained scene target is never modified by CRT or screen-space text. */
 #include "crt_shaders.inc"
-#include "hud_glyphs.h"
+#include "../../../shared/hud_glyphs.h"
 typedef struct {GLuint framebuffer,texture;int width,height;} crt_target;
 static struct {
-    int enabled,valid,dirty,output_valid,output_changed;
+    int enabled,valid,dirty,output_valid,output_changed,asset_failed;
     char asset[4096];
     GLuint program,blur_program,vao,room;
     GLint source_rect,screen_rect,scene_rect,output_size,environment,has_motion,lamp_gain;
@@ -24,7 +24,9 @@ static void crt_drop(crt_target *t){
 }
 static int crt_allocate(crt_target *t,int width,int height,int linear_light){
     if(t->framebuffer&&t->width==width&&t->height==height)return 1;
-    crt_drop(t);gl_GenTextures(1,&t->texture);gl_BindTexture(GL_TEXTURE_2D,t->texture);
+    crt_drop(t);
+    if(!new_texture_name(&t->texture,"CRT target"))return 0;
+    gl_BindTexture(GL_TEXTURE_2D,t->texture);
     gl_TexImage2D(GL_TEXTURE_2D,0,linear_light?GL_RGBA16F:GL_RGB8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -54,7 +56,7 @@ bad:
 int gp_render_crt_configure(int enabled,const char *path){
     if(r.context)return fail("Configure CRT before opening the renderer");
     if(enabled&&(!path||strlen(path)>=sizeof crt.asset))return fail("Invalid CRT asset path");
-    crt.enabled=!!enabled;crt.asset[0]=0;
+    crt.enabled=!!enabled;crt.asset[0]=0;crt.asset_failed=0;
     if(path&&strlen(path)<sizeof crt.asset)snprintf(crt.asset,sizeof crt.asset,"%s",path);
     memset(&crt.state,0,sizeof crt.state);crt.valid=crt.dirty=0;
     crt.output_valid=crt.output_changed=0;crt.overlay[0]=crt.rendered_overlay[0]=0;
@@ -71,8 +73,12 @@ static GLuint crt_program(const char *fragment){
 }
 static int crt_open(void){
     if(!crt.enabled)return 1;
-    uint8_t *data=crt_read_asset(crt.asset);if(!data)return 0;
-    gl_GenTextures(1,&crt.room);gl_ActiveTexture(GL_TEXTURE0);gl_BindTexture(GL_TEXTURE_2D,crt.room);
+    /* A monitor pack that passed the start-up check but fails here (a pixel
+     * checksum, or a file changed since) turns the CRT off instead of stopping
+     * the game; main.c then shows HD 4:3 (docs/GRAPHICS-MENU.md#hd-presentation). */
+    uint8_t *data=crt_read_asset(crt.asset);if(!data){crt.enabled=0;crt.asset_failed=1;return 1;}
+    if(!new_texture_name(&crt.room,"CRT room")){free(data);return 0;}
+    gl_ActiveTexture(GL_TEXTURE0);gl_BindTexture(GL_TEXTURE_2D,crt.room);
     gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
     gl_TexImage2D(GL_TEXTURE_2D,0,GL_RGB8,2773,1191,0,GL_RGB,GL_UNSIGNED_BYTE,data);free(data);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
@@ -117,6 +123,7 @@ static void crt_close(void){
     SDL_AtomicSet(&crt.movie_input,0);SDL_AtomicSet(&crt.short_transition,0);
 }
 int gp_render_crt_enabled(void){return crt.enabled;}
+int gp_render_crt_asset_failed(void){return crt.asset_failed;}
 void gp_render_crt_content(gp_crt_mode mode){
     if(!crt.enabled||startup_black())return;
     if(mode<GP_CRT_MENU||mode>GP_CRT_GAME)return;
@@ -243,6 +250,6 @@ static int crt_compose(int source_changed){
 
 int gp_render_crt_select(int enabled){
  if(!owner()||r.frame_open)return fail("CRT style change requires a completed frame");
- if(enabled&&!crt.program){crt.enabled=1;if(!crt_open()){crt.enabled=0;return 0;}}
+ if(enabled&&!crt.program){crt.enabled=1;if(!crt_open()){crt.enabled=0;return 0;}if(!crt.enabled)return 0;}
  crt.enabled=!!enabled;crt.dirty=1;crt.output_valid=0;memset(&crt.state,0,sizeof crt.state);return 1;
 }

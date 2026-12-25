@@ -17,6 +17,11 @@ unsigned gp_demo_tools_count(void);
 const char *gp_demo_tools_name(unsigned index);
 unsigned gp_demo_tools_mission(unsigned index);
 const char *gp_demo_tools_status(void);
+/* The on-screen sign for a recording that has just started, stopped or failed
+ * to start: the status text for GP_DEMO_SIGN_MS after the event, otherwise NULL.
+ * `now` is hle_ticks_ms(), which neither pause nor time-stop holds. */
+#define GP_DEMO_SIGN_MS 2500u
+const char *gp_demo_tools_sign(uint32_t now);
 int gp_demo_tools_mode(void); /* 0 idle, 1 recording, 2 native playback */
 int gp_demo_tools_record_start(void);
 int gp_demo_tools_play_start(unsigned index);

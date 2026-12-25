@@ -2,7 +2,7 @@
 #include "bindings.h"
 #include "demo_tools.h"
 #include "render/native_render.h"
-#include "render/hud_glyphs.h"
+#include "../../shared/hud_glyphs.h"
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>

@@ -100,25 +100,3 @@ int gp_shadow_project(const double source[][3], size_t count,
     memcpy(xy, temporary, count*sizeof temporary[0]);
     return 1;
 }
-
-int gp_shadow_triangle(const int16_t xy[][2], size_t vertex_count,
-                       const uint16_t triangle[3], uint16_t output[3])
-{
-    uint16_t a, b, c;
-    int64_t abx, aby, acx, acy, area;
-    if (!xy || !triangle || !output || vertex_count == 0 ||
-        vertex_count > GP_SHADOW_MAX_VERTICES) return 0;
-    a = triangle[0]; b = triangle[1]; c = triangle[2];
-    if (a >= vertex_count || b >= vertex_count || c >= vertex_count ||
-        a == b || b == c || c == a) return 0;
-    abx = (int64_t)xy[b][0] - xy[a][0];
-    aby = (int64_t)xy[b][1] - xy[a][1];
-    acx = (int64_t)xy[c][0] - xy[a][0];
-    acy = (int64_t)xy[c][1] - xy[a][1];
-    area = abx*acy - aby*acx;
-    if (area == 0) return 0;
-    output[0] = a;
-    output[1] = area > 0 ? b : c;
-    output[2] = area > 0 ? c : b;
-    return 1;
-}

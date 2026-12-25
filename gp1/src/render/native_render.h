@@ -2,7 +2,7 @@
 #define GP_NATIVE_RENDER_H
 #include <stddef.h>
 #include <stdint.h>
-#include "crt_presentation.h"
+#include "../../../shared/crt_presentation.h"
 #include "haze_model.h"
 
 typedef enum { GP_RENDER_GAME, GP_RENDER_FRONTEND } gp_render_phase;
@@ -10,8 +10,11 @@ typedef enum { GP_RENDER_OPAQUE, GP_RENDER_CUTOUT, GP_RENDER_BLEND,
                GP_RENDER_ADDITIVE, GP_RENDER_UI } gp_render_class;
 /* Native blend and depth state is explicit. The engine adapter must resolve
  * inherited original state before draw; texture flags alone are insufficient. */
+/* GP_BLEND_MODULATE2X (GL_DST_COLOR, GL_SRC_COLOR) doubles the product of the
+ * source and the scene colour: a source of 128 leaves the scene as it is. Only
+ * the surface marks' soot draws with it (docs/WEAPON-EFFECTS.md#marks). */
 typedef enum { GP_BLEND_OFF, GP_BLEND_ALPHA, GP_BLEND_ONE_ONE,
-               GP_BLEND_ALPHA_ONE } gp_render_blend_mode;
+               GP_BLEND_ALPHA_ONE, GP_BLEND_MODULATE2X } gp_render_blend_mode;
 typedef struct {
     gp_render_blend_mode blend;
     int depth_test,depth_write,cutout;
@@ -87,6 +90,8 @@ int gp_render_crt_configure(int enabled,const char *asset_path);
 int gp_render_crt_select(int enabled);
 void gp_render_menu_controls(int blocked);
 int gp_render_crt_enabled(void);
+/* 1 after the monitor pack failed to load and the CRT was turned off. */
+int gp_render_crt_asset_failed(void);
 void gp_render_crt_content(gp_crt_mode mode);
 int gp_render_crt_map_pointer(int x,int y,int *gx,int *gy);
 /* Presentation-only, outside the CRT; reset at every scene begin. */
@@ -176,6 +181,27 @@ int gp_render_shutter_enabled(void);
 void gp_render_shutter_pose(const gp_shutter_pose *pose);
 void gp_render_bloom_set_enabled(int enabled);
 int gp_render_bloom_world_end(void);
+/* Remastered effects at the medium level (docs/WEAPON-EFFECTS.md#glare and
+ * #cast-light). Neither exists on the legacy renderer, where the level is low.
+ *
+ * Glare: while enabled, a plain world material may carry an emission gain up
+ * to GP_RENDER_EMISSION_MAX, and the part of the emission above what ordinary
+ * emitters write feeds a second, wide halo. Disabled, nothing changes.
+ *
+ * Cast light: after the opaque world and its haze, multiply the colour already
+ * drawn by one plus the light that reaches each surface. Positions are in the
+ * engine's camera space as the effect module projects them; axis turns each
+ * camera axis into world units, in which radius is given. rgb is the light's
+ * colour times its strength. Returns 1 when there was nothing to do. */
+#define GP_RENDER_EMISSION_MAX 8.f
+#define GP_RENDER_FX_GLARE_GAIN 3.f /* emission gain of a hot effect layer at medium */
+enum { GP_RENDER_FX_LIGHTS=16 };
+typedef struct { float position[3],radius,rgb[3]; } gp_render_fx_light;
+typedef struct { float origin_x,origin_y,focal_x,focal_y,near_z,far_z,axis[3]; } gp_render_fx_view;
+void gp_render_fx_glare_enable(int enabled);
+void gp_render_fx_lights_enable(int enabled);
+int gp_render_fx_lights_available(void);
+int gp_render_fx_lights(const gp_render_fx_view *view,const gp_render_fx_light *lights,unsigned count);
 /* Optional R8 mask follows the original texture UVs; NULL means full image. */
 int gp_render_texture_emission(uint32_t handle,float gain,const uint8_t *mask,size_t bytes);
 /* Separate reviewed interface source; never enables world emission. */
@@ -210,6 +236,13 @@ void gp_render_suppress_draws(int enabled);
 /* Scoped original projection fade. Multiplies vertex alpha; 1 restores OEM state. */
 void gp_render_draw_opacity(float opacity);
 unsigned gp_render_suppressed_draws(void);
+/* Shows each validated packet that suppression holds back to one observer.
+ * A measurement aid: the weapon effects trace uses it to report the size,
+ * blend, visibility and fog the engine gave the shape being replaced
+ * (docs/WEAPON-EFFECTS.md#diagnostics). NULL removes it; nothing is drawn. */
+typedef void (*gp_render_suppressed_observer)(const gp_render_material *material,const gp_render_vertex *vertices,
+                                               size_t vertex_count,float visibility,const uint8_t fog_rgb[3]);
+void gp_render_observe_suppressed(gp_render_suppressed_observer observer);
 /* Independent pairs of logical-pixel endpoints. Uses native OpenGL width-1
  * diamond-exit rasterization (final endpoint excluded). Endpoints scale with
  * the viewport; line width is one physical drawable pixel.
@@ -226,9 +259,29 @@ uint32_t gp_render_texture_rgba(int width, int height, const uint8_t *pixels,
 /* Update the same source image allocation without changing its handle. */
 int gp_render_texture_update_rgba(uint32_t texture,int width,int height,const uint8_t *pixels,size_t bytes);
 int gp_render_texture_release(uint32_t texture);
+/* The size in texels a texture was registered with; 0 for an unknown handle. */
+int gp_render_texture_size(uint32_t texture,int *width,int *height);
+/* An atlas with explicit mip levels (the surface marks, docs/WEAPON-EFFECTS.md#marks):
+ * size x size RGBA8 (a power of two), `levels` levels each cleared to `fill`,
+ * sampled with the world textures' filter. Its levels are never generated, so
+ * each update gives every level it changes. */
+uint32_t gp_render_atlas_rgba(int size,int levels,const uint8_t fill[4]);
+/* Replaces a width x height block of one level of an atlas at (x, y). */
+int gp_render_atlas_update(uint32_t texture,int level,int x,int y,int width,int height,const uint8_t *pixels);
 /* Source-owner classification, not a blend-state guess. Updates flush queued
  * draws first; replacement pixels revoke the classification. */
 int gp_render_texture_diffuse_smoke(uint32_t texture,int enabled);
+/* A small number the owner of a texture's source gives it (0: none), kept with
+ * the image until its pixels are replaced or it is released. A hook may then
+ * take over every validated packet drawn with a tagged texture: it returns
+ * nonzero when it has drawn the packet's replacement itself (with untagged
+ * draws), and 0 to let the packet be drawn as it is. The remastered effects
+ * use this for the lens flare images (docs/WEAPON-EFFECTS.md#flare). NULL
+ * removes the hook. */
+int gp_render_texture_tag(uint32_t texture,unsigned tag);
+typedef int (*gp_render_tagged_hook)(unsigned tag,const gp_render_material *material,const gp_render_vertex *vertices,
+                                     size_t vertex_count,float visibility,const uint8_t fog_rgb[3]);
+void gp_render_tagged_draws(gp_render_tagged_hook hook);
 /* Reviewed HUD: original logical canvas plus explicit transparent margins. */
 /* Source cell, isolated padded export tile, and core-ink bounds relative to
  * the source cell. Metadata is copied into the GPU image's lifetime. */

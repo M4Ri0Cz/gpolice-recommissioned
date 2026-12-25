@@ -1,22 +1,30 @@
 # G-Police: Recommissioned — active native baseline
 
-**Benchmark pacing correction.** The accepted Windows pacer checks its deadline
-before unsigned subtraction after a sleep. STEP/PACE Off behaviour and the
-simulation/rendering code are unchanged. [Pacing semantics, tests and scope](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing--13-december-2026).
-No new gameplay or Linux runtime result is implied by this source integration.
-
-
-**Projection overflow correction.** The accepted Windows implementation now
-guards both object setup paths before their original range-reduction loops;
-the source pipeline has 159 native handoffs and 37 guarded comparison copies.
-This integration preparation preserves the accepted code and tests, without a
-new gameplay rerun. [Cause, generation, tests and limits](LIGHT-STREAKS.md).
-Linux runtime validation and universal graphical acceptance are not implied.
-
+**Windows upstream-1002 update.** Accepted GP1 code includes shared sources,
+C++17 and upstream GP1-008/010/011 corrections. Independent technical, gameplay
+and performance QA passed within scope; Mario confirmed manual acceptance.
+[Current results and limits](WINDOWS-UPSTREAM1002.md). Mission-entry coverage is
+not full campaign completion.
 
 ## Windows fork status
 
 The Windows fork uses the public upstream Beta 3 renderer with preserved guest safety/ABI and separate Windows build adapters. [Current Windows notes](WINDOWS.md) and the [root README](../../README.md) distinguish preceding technical QA/performance evidence from new source-build and full-campaign gameplay acceptance. Graphical artifacts remain open; there is no public Windows installer or GP2/GPed port. Earlier platform-specific results below retain their original scope.
+
+**15 December 2026 · Mouse regression tests.** Both Linux builds pass the [four mouse tests](TESTING.md#mouse-gamepad), including [gamepad suppression and mouse restoration](MOUSE-MENU.md#gamepad-handoff). The tests simulate the active input device. Player controls are unchanged.
+
+**15 December 2026 · Queued texture allocation.** The renderer now refills only the free slots when a group of textures is requested. Flight blur keeps its usual settings. [Implementation](RENDER-THREAD.md#texture-name-pool) · [Checks](TESTING.md#texture-name-pool).
+
+**15 December 2026 · Object projection.** A guard on both projection axes keeps distant corners from wrapping across the screen at large focal scales. No camera or quality setting needs to change. [Implementation](NATIVE-PROJECTION.md#object-projection) · [Checks](TESTING.md#object-projection).
+
+**15 December 2026 · Benchmark pacing.** Paced benchmark runs now handle a late wake without wrapping the remaining wait. Ordinary play and STEP alone keep their existing timing. [Implementation](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) · [Checks](TESTING.md#bench-pace).
+
+The Linux launcher loads a published campaign revision when available. Each new process selects the active revision. An explicit `--data` keeps the supplied folder. [Campaign workflow](../../gp2/docs/GPED.md#opening-an-original-game-map).
+
+**13 December 2026 · Effects for MIS-HYP, MIS-FIRE and MIS-STAR: installed at 09:08 on 14 December 2026.** `gp1/build/gpolice-native` is `27e821f7…` and `gp1/build32/gpolice-native` is `4ffb3127…`, installed at the user's request. They replace the 17:56 players of the paragraph below, which draw these three missiles as the original does and are kept in the kit as `players/fx2-64` and `players/fx2-32`. Committed on `beta-3` on 14 December 2026, on top of the 17:56 version's source: at **Low** and **Medium** the hypervelocity missile's wake, the Firestreak's trail and thrown bits, and the Starburst's bolts and bursts are drawn as meshes, on every renderer as before; **Original** equals the 17:56 players' Original on four routes that fire them (largest step 1). No setting changed. The IR missile's shock ring is now a thin line seen from its own plane. The same bytes are in the kit as `players/wip-64` and `players/wip-32`; CTest 133 of 141 on both, the usual eight failing. Flown on the full renderer, at an OpenGL 3.0 ceiling and on the legacy renderer at its default and a 1.4 ceiling; not yet play-tested. [Guide](WEAPON-EFFECTS.md) · [Record](DEVELOPMENT.md#missile-effects-20261213)
+
+**13 December 2026 · Effects: Original, Low and Medium.** Installed in both players at 17:56 and committed on 14 December 2026 on `beta-3`: Graphics Setup's Weapon Effects row is now **Effects**. **Low** draws the fire of Mission 1's weapons as stronger 3D meshes with sparks, embers, hot spots and a missile ribbon, on every renderer down to the legacy renderer at an OpenGL 1.4 ceiling. **Medium** adds a wide glare and light cast on the surroundings; it needs the full renderer (OpenGL 3.0 or later) and is greyed out on the legacy renderer, where a saved Medium runs as Low with a log line. **Original** is the game's own picture, compared by pixels with the installed player (largest step 1, equal to the noise between two flights). Built and tested on both architectures (CTest 133 of 141, the usual eight failing) and flown in scripted flights on the full renderer, at an OpenGL 3.0 ceiling and on the legacy renderer; not yet play-tested. The installed players (`13ff99f0…` x86-64, `c993d788…` i686) replace the 14:08 ones of the paragraph below. [Guide](WEAPON-EFFECTS.md) · [Record](DEVELOPMENT.md#effects-levels-20261213)
+
+**13 December 2026 · Remastered weapon effects.** Installed in both players at 14:08 and committed on 14 December 2026 on `beta-3`: the fire of Mission 1's weapons (Cannon, Rockets, IR missile) can be drawn as animated 3D meshes in the original colours, chosen with **Graphics Setup → Weapon Effects**. Original keeps the game's own sprites and was compared by pixels with the installed player. Built and tested on both architectures and flown in scripted flights on the full and legacy renderers; not yet play-tested. [Guide](WEAPON-EFFECTS.md) · [Record](DEVELOPMENT.md#weapon-effects-20261213)
 
 **9 December 2026 · Traffic density lookups.** On `performance-rewrite`, the installed players (`4d0c0d17…` x86-64, `236e5354…` i686) find shadow-casting vehicles through hash indexes, keep 512 shadow footprints instead of 128, and let the Medium shadow tier skip civilian traffic before reading it. Pictures are byte-identical to the previous players (`1cdfc3b0…`, `06d8f7a2…`). At 1920 × 1080 frames are up to 0.2 ms shorter. `GP_CASTER_INDEX=0` restores the old lookups for comparison. [Report](TRAFFIC-PERFORMANCE-20261209.md) · [Record](DEVELOPMENT.md#traffic-performance)
 
@@ -266,6 +274,11 @@ validation boundaries. That report records an assessment only. The later weapon-
 was cancelled and reverted on 2026-11-05; original effects remain active. See
 [rollback verification](WEAPON-EFFECTS-REVERT-20261105.md). The earlier smoke work was an
 AA-cost optimization preserving appearance, separate from this quality proposal.
+
+*(13 December 2026: a new implementation replaces the picture of each original effect shape at the
+moment the engine draws it, for the weapons of Mission 1, behind a Graphics Setup choice whose
+Original setting keeps the original effects. See [Remastered effects](WEAPON-EFFECTS.md). Later the
+same day the choice became Effects: Original, Low or Medium. The paragraph above describes 5 November.)*
 
 ## Phosphor HUD — 2026-11-04
 

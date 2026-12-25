@@ -4,6 +4,26 @@
 
 Assign **Record demo** in the Debug controls section. Press the assigned input during flight to start recording from the current moment. Press it again to stop and save. Campaign objectives, advancement and saving continue normally. Closing, restarting or switching the mission finalizes the recording automatically.
 
+<a id="recording-sign"></a>
+**The recording sign, 17 December 2026.** Starting and stopping a recording now shows a small sign in the top left corner of the picture for two and a half seconds. Until then a start or stop in flight changed nothing on screen; only the pause screen and the terminal log said so.
+
+| Sign | When |
+| --- | --- |
+| `RECORDING`, with a red mark | A recording has started |
+| `SAVED RECORDING - 5.0 SECONDS` | It has stopped and the file is saved; the figure is the clip's length |
+| `RECORDING STOPPED - NOTHING WAS RECORDED` | It was stopped before the game's clock moved on, for example started and stopped on the pause screen; no file is made |
+| `WAIT FOR THIS MISSION TO START BEFORE RECORDING`, `CANNOT CREATE RECORDING FILE`, `CANNOT PRESERVE MISSION INPUT HISTORY` | The recording did not start |
+| `RECORDING KEPT AS .PART AFTER STORAGE FAILURE` or another storage message | It stopped by itself because the disk failed or filled up |
+
+The sign also shows on the pause screen and with the HUD hidden, and it disappears after the same time while paused or with time stopped. It marks the two moments only: while a recording runs on, flight shows nothing more, and the pause screen still says `RECORDING`. It never shows during playback, and it is not part of a recording, because a recording holds inputs and not pictures. There is no setting for it. A recording that ends with the mission is saved as before, but the game has usually left flight by then, so its sign may not be seen.
+
+*How it works.* `sign()` in `src/demo_tools.c` sets the status text, as `status()` does, and notes the time. Only `gp_demo_tools_record_start` and `gp_demo_tools_record_close` call it, so every way a recording can start or end is covered by those two. `gp_demo_tools_sign(now)` returns the text for `GP_DEMO_SIGN_MS` (2,500 ms) and otherwise nothing; the clock is `hle_ticks_ms()`, the computer's own, which pause and time-stop do not hold. The time is noted after the file is written, so a slow disk does not shorten the sign. `recording_sign()` in `src/debug_tools_draw.c` draws it in the frame overlay, at the corner of the picture rather than of the centred 640 × 480 area, above the target display and clear of the FPS counter. It reads no game state and changes none. The strokes of the debug lettering, which the sign shares, are now never thinner than a pixel: at 640 × 480 parts of letters had fallen between pixels. From about 915 × 686 up nothing changes. Weapons of Justice already had its own: `REC 0:12` while recording, and a message at each end ([its guide (reference)](HISTORICAL-REFERENCES.md#ref-269989f00617)).
+
+<a id="pause-replay-fault"></a>
+**Repaired 17 December 2026: a recording made after a pause now plays.** You can pause as often as you like before and during a clip. The cause was in the recorder, which left out work the game still does around a pause; [what it was and how it is recorded now](#pauses-in-a-recording). A clip saved by an older build after a pause cannot be mended, because what it lacks was never written down: it can still stop with "Recording stopped: visibility input does not match simulation". Its other clips play as before.
+
+*The note this replaces, from earlier that day:* a recording made after a pause may not play. If the mission was paused and resumed at any time before the clip, playback can stop with that message. In Mission 1 the build installed at 20:44 failed in two flights of two with a single pause before the clip; with a view change, the HUD hidden and shown, or a 20-second wait instead, it played to the end in two of two each. The sign did not cause it: that build has no sign. Until it is repaired, record in a mission you have not paused.
+
 The old 80-second and 131,072-step limits have been removed. Files stream to disk;
 there is no configured recording duration limit. Storage, filesystem capacity
 and the original engine's own long-running limits still apply. “Unlimited” does
@@ -60,10 +80,49 @@ removed because recording no longer restarts. The new code replaces the old
 `demo.rec` file assumptions and extends input capture for native mouse/strafe.
 Raw OEM `demo.rec` files are not imported. Shipped attract demos retain their
 original menu-idle path, time cutoff and separate bounded-resource reader.
+Since 28 November 2026 they also retain the original civilian contact rules,
+independently of the setting used by player recordings.
+[Attract repair and verification (reference)](HISTORICAL-REFERENCES.md#ref-20f53402de77).
 On 8 December 2026 that original path was found to depend on the host frame
 rate and on the display settings, because it journals none of the render-side
 inputs listed below. [Findings and options](ATTRACT-PLAYBACK-20261208.md#prior-work-the-ports-own-demo-player).
 
+## World effects and replay timing, 4 December 2026
+
+New recordings use version 2 layout revision 6 *(since 17 December 2026 [revision 7](#pauses-in-a-recording), which keeps everything described here)*. Choose **Record demo** during flight, stop it with the same control, then open the browser in the recorded mission at its original difficulty and display size. The selected saves directory still owns the `demos/` subdirectory. The repair adds no binding or INI option.
+
+In Mission 8 the first live world draw added eleven map effects to the animation list. The second recorded animation tick queried 33 members. A fast seek on the old player queried only 22. In Mission 16 both linked shape effects and particle effects contributed to the list. The renderer first requests those effects in the original world walk at `0x47AD9C` and `0x47AEF2`. A seek can process many steps before the spectator draws the world again.
+
+`scripts/integrate_demo_tools.py` brackets those two factory calls. The recorder saves their inputs in execution order. The player invokes the same original factories from the journal and skips their duplicate calls in the spectator draw. Simulation and animation visibility checks still consume every recorded site in order. The frame phase at `0x509EA0` also belongs to the recorded simulation. The attachment update at `0x44658C` uses it to decide whether to advance the visual random generator. The player restores the spectator phase after each event.
+
+Mission 28 exposed a separate vehicle construction error. The call at `0x4097A9` builds mounted equipment before the parent initializes allegiance at `0x409973`. A fresh allocation produced class 5 with a 100 ms interval. Reusing the allocation produced class 24 with a 500 ms interval. The first turret was due at 521 ms in the original flight and at 921 ms during replay. The constructor now supplies the fresh-allocation value of zero for that early attachment choice. Its later assignment still uses the mission descriptor. An existing revision-5 Mission 28 clip and a newly recorded revision-6 clip both finished with zero state differences in the private 64-bit check.
+
+Revision-5 files retain their original inputs. Playback derives their alternating frame phase from the recorded outer ticks. These files omit the recipes for effects created while drawing. A clip whose reconstruction needs an omitted effect can still stop at the visibility check. The browser reports the mismatch. A fresh recording with revision 6 includes those events. The preceding release accepts revision 5 for version-2 files and rejects revision 6 at its header check. Keep new recordings in their saves directory when rolling back and use the revision-6 player to open them. Version-1 recordings retain the earlier action protocol.
+
+Twenty private recordings across Missions 1, 4, 8, 16 and 28 covered both architectures and both register conventions. Each recording ran on the repaired global-register control and the release for that architecture. All forty playbacks reached the final frame with zero state differences. Both independent captures from each player had identical RGB bytes within the corresponding comparison. Four older Mission 1 and Mission 4 recordings also matched the installed player’s final frames. [Per-recording diagnostics and RGB hashes (reference)](HISTORICAL-REFERENCES.md#ref-83eccd9a7b48) · [Builds, controls and verification (reference)](HISTORICAL-REFERENCES.md#ref-0666e0e633e1).
+
+<a id="pauses-in-a-recording"></a>
+## Pauses in a recording, 17 December 2026
+
+Playback repeats a mission step by step from its start, so every step that changes anything must be in the journal. Until this change the recorder wrote nothing while the original's pause flag (`0x532494`) was set. That was right for the long stretch in which nothing moves, and wrong at both ends of it:
+
+- **Entering.** The live runner (`0x4684A0`) reads the input, sees the pause key, sets the flag, and then still runs the action callback and the simulation for that step. Events run and traffic moves on; only the player's aircraft (`0x4460B0`) stands still, because it checks the flag. The recorder had captured the step but dropped it at the end, because by then the flag was set.
+- **Resuming.** The pause menu (`0x465D70`) clears the flag in the middle of a step, after the recorder had looked at it. The rest of that step runs in flight and was not recorded, while the animation tick that follows it was. In both failing clips of 17 December that is the one tick in some seven thousand with no step at its time, at 12,373 ms and 12,388 ms.
+- **In between.** A paused step repeats the one before it and changes nothing, with three exceptions: the clock may move on by a moment before it freezes, a key may change on the pause screen, and drawing may queue an event that is due. World effects and scans that complete while the pause screen is drawn were left out too.
+
+One lost step leaves the gameplay random generator one draw behind, and traffic then decides differently. The first visibility question asked in another order stops playback, which is the message the player saw.
+
+**What is recorded now.** The step that enters a pause, the step that resumes, and a paused step that falls under one of the three exceptions. Every other paused step is left out, so a pause adds a handful of steps however long it lasts: two, plus one for each key change. Each step says whether it was simulated paused, and playback sets the flag for exactly that step. The menu that ends a mission holds the same flag (with `0x532464` at 2); recordings still end before it. Animation ticks are not recorded while paused, because the original returns from them at once.
+
+**The slide's timer.** Sliding sideways (the strafe keys) is this port's own addition and advances every 20 ms on a timer of its own, in `src/controls_strafe.c`. A pause clears it, and so do time-stop, a lost focus and the free camera. It starts when the opening sequence hands over control. Playback can reach that point one step later than the flight did (10,523 ms against 10,507 ms in a traced pair; why is not known). From then on the two timers were out of phase, and the first slide moved the aircraft differently. On the build of 21:46 that happened in two flights of two that slide **without any pause**, so this was a second, older fault. Every step now carries the timer, and playback uses the recorded one.
+
+**Files.** This is layout revision 7: two bytes in each step, in space earlier revisions left at zero ([format](#format-persistence-and-errors)). The player reads revisions 5, 6 and 7 and plays the older two exactly as before. Builds older than this one refuse revision 7 at the header and do not list it, so keep new recordings if you go back to one.
+
+**Where the code is.** `src/demo_tools.c`: `capture` and `mission_over` (what may be recorded), `step_due` and `gp_demo_tools_record_write` (which paused steps count), `gp_demo_tools_simulation_begin` (a step that enters or leaves the pause), and the step loop in `gp_demo_tools_frame`. `src/controls_strafe.c`: `gp_controls_strafe_record_timer` and `gp_controls_strafe_replay_timer`. The seams in the generated code are unchanged.
+
+**Limits.** Time-stop is recorded as before: the game skips its steps, and nothing is written for them. A clip that an older build saved with a lost step or a slide out of phase stays as it is. Missions other than the first, a pad and a pause while time is stopped have not been flown with this change.
+
+**Checks.** In Mission 1, 30 flights on x86-64 and 21 on i686, with up to several pauses before or during the clip, keys held into the pause, slides and time-stop, each played to the end with no state difference. Revision-6 clips from the player before this change also play. The [record](DEVELOPMENT.md#pause-replay-20261217) has the table, the builds and the commands.
 
 ## How an in-flight start is reconstructed
 
@@ -91,6 +150,8 @@ The integrator captures after original input processing and before action
 handling, then writes after simulation. The mission entry seam begins a new
 journal; the common mission teardown finalizes recording before destroying its
 state. A recording ending with no new journaled action/event creates no empty clip.
+Since 17 December 2026 neither does one that holds steps but no time, which the
+pause screen can produce.
 
 ## Streaming playback and ownership
 
@@ -204,10 +265,30 @@ not a reason to describe the replay as exact.
 
 Version 2 uses magic `GPNDEMO2`, a 256-byte header and 288-byte records, all integer
 fields explicitly little-endian (camera bytes retain the original x86 layout).
-The 32-bit header field at offset 28 is **layout revision 5**. The header holds
+The 32-bit header field at offset 28 was **layout revision 5** in the November build and **6** for new recordings from 4 December 2026. It is **7** for new recordings as of 17 December 2026. The header holds
 mission/difficulty/render dimensions, 64-bit record count, clip start index/time,
 end time, initial gameplay options, initial view and ammunition. The count includes
-action, scan, animation and visibility records, rather than only simulation steps.
+actions, scans, animation ticks, visibility chunks and, from revision 6, world-effect records.
+
+Revision 7 adds two bytes to record types 0, 1 and 3. Any other value stops playback as an invalid record. In revisions 5 and 6 the bytes are not read. The header and record sizes are unchanged, and so is everything below.
+
+| Byte | Holds | Values |
+| --- | --- | --- |
+| 265 | Whether the step was simulated with the pause flag set | 0, 1 |
+| 266 | The slide's timer before the step, in milliseconds towards its next 20 ms update; only type 0 uses it | 0–19, or 255 when no slide state is left |
+
+Revision 6 stores the recorded frame phase at byte 264 in each semantic record. Valid values are 0 and 1. Type-2 visibility chunks own their full payload and retain their earlier layout. The two world-effect record types use the preceding stream timestamp for ordering and carry the original factory clock separately at byte 76. A render can run between simulation steps.
+
+| Field | Type 4, particle factory | Type 5, linked shape factory |
+| --- | --- | --- |
+| 40–51 | Original position, three signed coordinates | Original position |
+| 52–63 | Emission position | Reserved |
+| 64–75 | Packed effect descriptor, orientation axis and angle | Packed descriptor |
+| 80–107 | Reserved | Two endpoints and the original scalar segment parameter |
+| 108–115 | Reserved | OEM shape ID and rotation word |
+| 264 | Recorded frame phase | Recorded frame phase |
+
+The shape ID is checked against the pinned OEM resource index. The recorder resolves the live handle through the original reverse lookup at `0x471450` and verifies the round trip. Playback uses `0x4714B4` to obtain the handle in the current mission. Only coordinates, scalar parameters and the resource ID cross the file boundary. A missing shape stops playback. Reproduce the shape membership check with `python3 scripts/demo_shape_ids.py local/oem-v1.19.2-game-data/RES.RDI --check`.
 
 Type 0 is an ordinary action, type 1 a scan-completion event and type 3 an original
 `0x402038` animation tick. Their common
@@ -240,7 +321,7 @@ pause playback with a log message rather than reading outside the file or
 repeatedly retrying on every rendered frame. Escape still exits.
 
 Earlier private version-2 development layouts are rejected rather than interpreted
-as layout revision 5. This includes the rejected spatial-bitmap layout and the
+as one of the supported layouts. This includes the rejected spatial-bitmap layout and the
 private layouts with incomplete camera/view-state capture.
 Revision-4 recordings lack the animation-tick ordering required by revision 5.
 Published version-1 native recordings remain readable with their original

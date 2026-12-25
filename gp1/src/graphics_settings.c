@@ -5,7 +5,7 @@
 #ifdef _WIN32
 #include "windows_startup.h"
 #endif
-#include "opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include <stdio.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -33,6 +33,7 @@ const GPGraphicsOption gp_graphics_options[GP_GRAPHICS_COUNT]={
  {"Traffic Density","Graphics","TrafficDensity","low|medium|high","Low|Medium|High","Original traffic budget. Takes effect on the next mission load.",0,0},
  {"Lensflare","Graphics","Lensflare","false|true","Off|On","Uses the original lens flare effect.",0,0},
  {"Animated Textures","Graphics","AnimatedTextures","low|normal|high|extreme","Low|Normal|High|Extreme","Uses the original animation and advert selection for each tier.",0,0},
+ {"Effects","Graphics","Effects","original|low|medium","Original|Low|Medium","Low draws weapon fire as animated 3D shapes with sparks and trails. Medium adds glare and cast light.",0,0},
  {"HUD","HUD","Style","original|hd","Original|HD","Changes HUD artwork and text when you apply settings.",0,0},
  {"Menus","Frontend","Style","original|hd-4x3|recommissioned","Original|HD 4:3|Recommissioned","Changes artwork, fonts and monitor presentation when you apply settings.",0,0},
  {"Full Detail","Graphics","FullDetail","false|true","Off|On","Keep full world detail in flight.",0,0},
@@ -58,8 +59,11 @@ static int choice_available(const GPConfig *c,int row,int choice){
  if(row==GP_GRAPHICS_FILTER && choice>=4)return max_anisotropy>=(choice==4?2:4);
  if(row==GP_GRAPHICS_AA && choice>=2)return choice==2?sample2:sample4;
  if(row==GP_GRAPHICS_HAZE && choice==2)return atmospheric_available(c);
+ /* HD presentation: its packs and, for Recommissioned, the OpenGL 3.0+ renderer
+  * (docs/GRAPHICS-MENU.md#hd-presentation). */
+ if(row==GP_GRAPHICS_HUD || row==GP_GRAPHICS_MENUS)return !gp_config_presentation_unavailable(c,row==GP_GRAPHICS_MENUS,choice,NULL,0);
  if(!gp_config_legacy_renderer(c))return 1;
- return !(row==GP_GRAPHICS_AA && choice==1) && !(row==GP_GRAPHICS_MENUS && choice==2);
+ return !(row==GP_GRAPHICS_AA && choice==1) && !(row==GP_GRAPHICS_MENUS && choice==2) && !(row==GP_GRAPHICS_EFFECTS && choice==2);
 }
 int gp_graphics_preset(GPConfig *c,int p){
  if(!c||p<0||p>4)return 0;
@@ -72,6 +76,8 @@ int gp_graphics_preset(GPConfig *c,int p){
  char value[8];snprintf(value,sizeof value,"%d",p+1);set(c,"Shadows","Setting",value);
  set(c,"Graphics","Haze",p>=3&&atmospheric_available(c)?"atmospheric":"original");set(c,"Graphics","TrafficDensity","high");
  set(c,"Graphics","Lensflare","true");set(c,"Graphics","AnimatedTextures","extreme");
+ /* Medium needs the full renderer (docs/WEAPON-EFFECTS.md#setting). */
+ set(c,"Graphics","Effects",!p?"original":p==1||gp_config_legacy_renderer(c)?"low":"medium");
  set(c,"HUD","Style",p?"hd":"original");set(c,"Frontend","Style",p?(gp_config_legacy_renderer(c)?"hd-4x3":"recommissioned"):"original");
  set(c,"Graphics","FullDetail",p?"true":"false");set(c,"Camera","UnlockedDrawDistance","false");
  set(c,"Graphics","Preset",gp_graphics_presets[p]);gp_config_resolve(c);return 1;
@@ -84,7 +90,14 @@ int gp_graphics_identify(const GPConfig *c){
   if(same)return p;
  }return -1;
 }
-int gp_graphics_disabled(const GPConfig *c,int row){return (row==GP_GRAPHICS_AA && gp_config_legacy_renderer(c) && !sample2 && !sample4)||((row==GP_GRAPHICS_BLUR || row==GP_GRAPHICS_BLOOM || row==GP_GRAPHICS_BLOOM_STRENGTH) && gp_config_legacy_renderer(c))||(row==GP_GRAPHICS_VIEW&&gp_config_int(c,"Camera","UnlockedDrawDistance"))||(row==GP_GRAPHICS_BLOOM_STRENGTH&&!gp_config_int(c,"Bloom","Enabled"))||(row==GP_GRAPHICS_BLUR_INTENSITY&&(gp_config_legacy_renderer(c)||strcmp(gp_config_string(c,"Graphics","BlurMode"),"remastered")))||(row==GP_GRAPHICS_SHADOW_OPACITY&&gp_config_int(c,"Shadows","Setting")<2);}
+int gp_graphics_disabled(const GPConfig *c,int row){return ((row==GP_GRAPHICS_HUD||row==GP_GRAPHICS_MENUS)&&gp_config_presentation_unavailable(c,row==GP_GRAPHICS_MENUS,1,NULL,0))||(row==GP_GRAPHICS_AA && gp_config_legacy_renderer(c) && !sample2 && !sample4)||((row==GP_GRAPHICS_BLUR || row==GP_GRAPHICS_BLOOM || row==GP_GRAPHICS_BLOOM_STRENGTH) && gp_config_legacy_renderer(c))||(row==GP_GRAPHICS_VIEW&&gp_config_int(c,"Camera","UnlockedDrawDistance"))||(row==GP_GRAPHICS_BLOOM_STRENGTH&&!gp_config_int(c,"Bloom","Enabled"))||(row==GP_GRAPHICS_BLUR_INTENSITY&&(gp_config_legacy_renderer(c)||strcmp(gp_config_string(c,"Graphics","BlurMode"),"remastered")))||(row==GP_GRAPHICS_SHADOW_OPACITY&&gp_config_int(c,"Shadows","Setting")<2);}
+int gp_graphics_hint(const GPConfig *c,int row,char *out,size_t size){
+ if(size)*out=0;
+ if(row!=GP_GRAPHICS_HUD && row!=GP_GRAPHICS_MENUS)return 0;
+ const int menus=row==GP_GRAPHICS_MENUS;
+ for(int choice=1;choice<=(menus?2:1);choice++)if(gp_config_presentation_unavailable(c,menus,choice,out,size))return 1;
+ return 0;
+}
 int gp_graphics_value_available(const GPConfig *c,int row){
  if(gp_graphics_disabled(c,row))return 0;
  const GPGraphicsOption *o=&gp_graphics_options[row];

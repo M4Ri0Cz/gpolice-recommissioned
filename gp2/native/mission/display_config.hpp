@@ -48,6 +48,14 @@ enum class TrafficDensity { low, medium, high };
 // game's key and values. Original is the PAL dome gradient; off removes it;
 // atmospheric is the first game's world haze in each dome's authored colour.
 enum class Haze { off, original, atmospheric };
+// [Graphics] Effects: original | low | medium (docs/WEAPON-EFFECTS.md), the
+// first game's key and values. Original draws the PAL's weapon shapes; low
+// draws the first game's remastered weapon effects (animated 3D shapes,
+// sparks and embers) in their place, and the bullet holes and burn marks
+// they leave on the city (docs/MARKS-DESIGN.md); medium adds the first game's glare and
+// the light effects cast on the world, which need OpenGL 3.0 post-processing
+// (greyed out without it, where medium runs as low). Applies at the next mission.
+enum class Effects { original, low, medium };
 // [Graphics] HazeStrength: atmospheric haze colour as a percentage of each
 // dome's stored PAL colour. 213 (default, user decision 27 November 2026)
 // matches the first game's stored red, 64 against the sequel's 30; 100 is the
@@ -130,6 +138,9 @@ struct Settings {
     TrafficDensity traffic_density=TrafficDensity::high;
     // [Graphics] Haze, with the first game's Medium default, Original.
     Haze haze=Haze::original;
+    // [Graphics] Effects, default Medium (the first game's Medium preset
+    // level; 16 December 2026), which runs as Low without post-processing.
+    Effects effects=Effects::medium;
     int gamma=0;                         // [Graphics] GammaCorrection: -4..-1, normal, +1..+10
     int haze_strength=default_haze_strength;   // [Graphics] HazeStrength, percent
     // [Bloom] Enabled and Strength, the first game's section, keys and
@@ -203,6 +214,7 @@ struct Overrides {
     std::optional<bool> full_detail;
     std::optional<TrafficDensity> traffic_density;
     std::optional<Haze> haze;
+    std::optional<Effects> effects;
     std::optional<int> haze_strength;
     std::optional<int> gamma;
     std::optional<int> shadows, shadow_distance, shadow_opacity, shadow_softness;
@@ -236,6 +248,7 @@ std::optional<std::string> parse_extend_civilian_range(std::string_view, Overrid
 std::optional<std::string> parse_full_detail(std::string_view, Overrides&);
 std::optional<std::string> parse_traffic_density(std::string_view, Overrides&);
 std::optional<std::string> parse_haze(std::string_view, Overrides&);
+std::optional<std::string> parse_effects(std::string_view, Overrides&);
 std::string gamma_to_string(int);
 std::optional<std::string> parse_gamma(std::string_view, Overrides&);
 std::optional<std::string> parse_haze_strength(std::string_view, Overrides&);
@@ -273,6 +286,7 @@ std::string frame_queue_to_string(int);
 std::string to_string(ViewDepth);
 std::string to_string(TrafficDensity);
 std::string to_string(Haze);
+std::string to_string(Effects);
 // "further", "original", or "unlocked 8388608 (further when locked)".
 std::string view_depth_to_string(const Settings&);
 std::string describe(const Settings&);

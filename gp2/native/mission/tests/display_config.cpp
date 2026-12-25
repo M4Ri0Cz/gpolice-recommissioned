@@ -86,6 +86,16 @@ void graphics_menu_checks() {
     menu.step(G::aa,-1);
     expect(menu.index(G::aa)==0 && !menu.available(G::haze,2) && !menu.available(G::menus,2),
            "legacy choices are bounded in both directions");
+    {
+        // Effects = medium needs OpenGL 3.0 post-processing: greyed out
+        // without it, where the Medium and higher presets choose Low.
+        const auto effects_before=menu.index(G::effects);
+        menu.select(G::effects,2);
+        expect(!menu.available(G::effects,2) && menu.index(G::effects)==effects_before && menu.available(G::effects,1),
+               "Effects Medium is greyed out without OpenGL 3.0 post-processing");
+        menu.select(G::preset,2);
+        expect(menu.candidate.effects==display::Effects::low,"the Medium preset chooses Low effects without post-processing");
+    }
     const auto blur_before=menu.index(G::blur);
     menu.select(G::blur,2);
     expect(!menu.available(G::blur,2) && menu.index(G::blur)==blur_before,
@@ -93,6 +103,12 @@ void graphics_menu_checks() {
     menu.support={true,false,true,true,true,4};
     expect(menu.enabled(G::bloom) && !menu.enabled(G::shadows) && menu.available(G::menus,2) && menu.available(G::blur,2),
            "OpenGL 3.0 post-processing is independent of geometry shadows");
+    expect(menu.available(G::effects,2) && menu.value(G::effects)!="","Effects Medium is offered with OpenGL 3.0 post-processing");
+    for(const int p:{0,1,2,3,4}) {
+        menu.select(G::preset,p);
+        const auto want=p==0?display::Effects::original:p==1?display::Effects::low:display::Effects::medium;
+        expect(menu.candidate.effects==want,"preset "+std::to_string(p)+" chooses the first game's effects level");
+    }
     // Blur Intensity: 10..100 %, 100 the strongest and the default; it sets
     // Remastered's trails only, so Off and Original grey it out.
     menu.begin(initial,list);
@@ -552,6 +568,24 @@ int main(int argc,char** argv) {
             expect(t.find("TrafficDensity = medium")!=std::string::npos && display::parse(t).problems.empty() &&
                    display::parse(t).settings.traffic_density==display::TrafficDensity::medium,"TrafficDensity saved in place in the template");
             expect(display::describe(d).find("traffic high")!=std::string::npos,"traffic density described");
+            expect(d.effects==display::Effects::medium && r.effects==display::Effects::original,
+                   "remastered effects (medium) by default; source99 replays keep the original shapes");
+            expect(display::parse(display::default_template()).settings.effects==display::Effects::medium,"the template uses medium effects");
+            const auto plain=display::parse("[Config]\nVersion = 1\n[Graphics]\nEffects = Original\n");
+            expect(plain.problems.empty() && plain.settings.effects==display::Effects::original,"Effects = Original");
+            const auto medium=display::parse("[Config]\nVersion = 1\n[Graphics]\nEffects = medium\n");
+            expect(medium.problems.empty() && medium.settings.effects==display::Effects::medium,"Effects = medium");
+            const auto high=display::parse("[Config]\nVersion = 1\n[Graphics]\nEffects = high\n");
+            expect(mentions(high,4,"Effects=high is not one of original,low,medium; using medium") &&
+                   high.settings.effects==display::Effects::medium,"Effects = high (not a level) reported");
+            display::Overrides fx;
+            expect(display::parse_effects("high",fx).has_value() && !fx.effects,"--effects rejects high");
+            expect(!display::parse_effects("medium",fx) && fx.effects==display::Effects::medium,"--effects medium");
+            expect(!display::parse_effects("original",fx) && fx.any(),"--effects original");
+            const auto ft=display::apply_changes(display::default_template(),display::changes_for(fx));
+            expect(ft.find("Effects = original")!=std::string::npos && display::parse(ft).settings.effects==display::Effects::original,
+                   "Effects saved in place in the template");
+            expect(display::describe(d).find("effects medium")!=std::string::npos,"effects described");
             using mission::density_capacity;
             expect(density_capacity({14,5},display::TrafficDensity::high)==std::array<int,2>{14,5},"high is the PAL limits");
             expect(density_capacity({14,5},display::TrafficDensity::medium)==std::array<int,2>{7,3},"medium: half, rounded");

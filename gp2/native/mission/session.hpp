@@ -108,7 +108,6 @@ public:
     void set_fov_degrees(int degrees) {fov_degrees_=degrees;}
     const CivilianRange& civilian_range() const {return civilian_range_;}
     display::TrafficDensity traffic_density() const {return traffic_density_;}
-    bool gameplay_follows_display() const {return gameplay_follows_display_;}
     // The car limits in use: ground, airborne.
     std::array<int,2> civilian_capacity() const {return scenario.civilians.capacity;}
     void report(std::ostream&) const;

@@ -47,7 +47,9 @@ static int smoke_prepare(void){
         if(!make_target(&smoke.layer,w,h,0,1,0))return 0;
         if(smoke.mask)gl_DeleteTextures(1,&smoke.mask);
         if(smoke.mask_fbo)gl_DeleteFramebuffers(1,&smoke.mask_fbo);
-        gl_GenTextures(1,&smoke.mask);gl_ActiveTexture(GL_TEXTURE1);gl_BindTexture(GL_TEXTURE_2D,smoke.mask);
+        smoke.mask_fbo=0;
+        if(!new_texture_name(&smoke.mask,"smoke mask"))return 0;
+        gl_ActiveTexture(GL_TEXTURE1);gl_BindTexture(GL_TEXTURE_2D,smoke.mask);
         gl_TexImage2D(GL_TEXTURE_2D,0,GL_R8,w,h,0,GL_RED,GL_UNSIGNED_BYTE,NULL);
         gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
         gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);

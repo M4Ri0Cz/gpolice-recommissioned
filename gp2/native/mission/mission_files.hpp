@@ -6,6 +6,8 @@
 namespace woj::mission {
 struct MissionFiles {
     std::string title;
+    int custom_required = -1; // -1 keeps the original campaign rules
+    bool gp1_hud = false;
     bool cinematic = false;
     int cinematic_mood = 0;
     std::vector<std::string> weapon_names;

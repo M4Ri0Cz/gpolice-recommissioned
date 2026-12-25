@@ -1,5 +1,5 @@
 #include "main_menu.hpp"
-#include "../common/window_msaa.h"
+#include "../../../shared/window_msaa.h"
 #include "debug_tools.hpp"
 #include <algorithm>
 #include <fstream>
@@ -15,7 +15,6 @@ namespace {
 constexpr unsigned white=0xffffff,red=0xff3030,gold=0xffb52b,dim=0x454545,green=0x00b000;
 const char* categories[]={"Movies","Music","Missions","Artwork 1","Artwork 2","Artwork 3","Artwork 4","Artwork 5"};
 const char* options[]={"SOUND SETUP","CONTROLS","GAME SETUP","SCREEN ADJUST","GRAPHICS SETUP","PASSWORD"};
-float text_width(const std::string& s,bool large=false) {return float(s.size())*(large?13:6);}
 }
 MainMenu::MainMenu(const std::filesystem::path& assets,campaign::Profile& profile,display::Settings& settings,controls::Settings& controls,Host host)
 :assets_(assets),profile_(profile),settings_(settings),controls_(controls),host_(std::move(host)) {
@@ -52,8 +51,11 @@ void MainMenu::open(const std::string& page) {
             SceneTarget probe(aa,caps,false);
             return probe.effective()==aa;
         };
+        // HD presentation files found at start-up (presentation.hpp).
+        const auto& files=presentation::current();
         graphics_.support={caps.post_processing,caps.stencil_bits>=2,caps.atmosphere_shaders,
-            supports_msaa(display::AntiAliasing::msaa2),supports_msaa(display::AntiAliasing::msaa4),caps.max_anisotropy};
+            supports_msaa(display::AntiAliasing::msaa2),supports_msaa(display::AntiAliasing::msaa4),caps.max_anisotropy,
+            files.fonts,files.menu_art,files.monitor};
         graphics_.begin(s,display::modes_for(s.monitor));
         graphics_top_=0;drag_=-1;preview_until_=0;
     }

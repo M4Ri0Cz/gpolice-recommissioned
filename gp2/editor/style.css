@@ -1,23 +1,56 @@
-window, dialog { background: #17242b; color: #d4deda; }
+@define-color panel #4b4f53;
+@define-color inset #373b3f;
+@define-color header #414549;
+@define-color control #555a5f;
+@define-color divider #696e73;
+@define-color ink #f0f2f4;
+@define-color secondary #d0d5da;
+@define-color signal #68b9ff;
+@define-color selected #245887;
+
+window, dialog { background: @panel; color: @ink; }
 * { font-family: "DejaVu Sans", sans-serif; font-size: 12px; }
-#command { background: #19282e; }
-.brand { font-size: 24px; font-weight: 800; color: #f4c276; padding: 0 16px 0 6px; }
-.maptitle { color: #d4dfda; font-size: 15px; font-weight: bold; }
-.subheading { font-size: 15px; font-weight: bold; color: #eef0e8; }
-.itemname { font-size: 20px; font-weight: bold; color: #f1eadd; }
-.eyebrow { color: #d8ae75; font-weight: bold; }
-.coords, .status { font-family: monospace; color: #a5bcbf; font-size: 11px; }
-button, combobox button, spinbutton, entry { background-image: none; background-color: #22333b; color: #dfe7e4; text-shadow: none; box-shadow: none; border: 1px solid #405059; border-radius: 4px; }
+#command { background: @panel; }
+.brand { font-size: 24px; font-weight: 800; color: @signal; padding: 0 16px 0 6px; }
+.maptitle { color: @ink; font-size: 15px; font-weight: bold; }
+.subheading { font-size: 15px; font-weight: bold; color: @ink; }
+.itemname { font-size: 20px; font-weight: bold; color: @ink; }
+.eyebrow { color: #a6d6ff; font-weight: bold; }
+.coords, .status { font-family: monospace; color: @secondary; font-size: 11px; }
+button, combobox button, spinbutton, entry { background-image: none; background-color: @control; color: @ink; text-shadow: none; box-shadow: none; border: 1px solid @divider; border-radius: 4px; }
 button { padding: 4px 8px; }
-button:hover, button:checked { background: #35515a; border-color: #89a4a4; }
-button:disabled { color: #748289; }
-button.primary { background: #e2ad66; color: #142028; border-color: #f0bc76; font-weight: bold; }
+button:hover { background: #62676c; border-color: #a4acb2; }
+button:checked, button.rail-tool:checked, button.chosen { background: @selected; border-color: @signal; }
+button:disabled, button:disabled label { color: #b2b7bc; }
+button.primary { background: @signal; color: #102438; border-color: #9bd2ff; font-weight: bold; }
+button.primary:hover { background: #8ac9ff; }
+button.primary label { color: #102438; }
 button.tiny { padding: 0 5px; font-size: 10px; min-height: 18px; }
 entry, spinbutton entry { padding: 3px 5px; }
-treeview, textview text, viewport { background: #142127; color: #cbd9d6; }
+treeview, #asset-grid, textview text { background: @inset; color: @ink; }
+viewport { background: @panel; color: @ink; }
 textview.monospace, textview.monospace text { font-family: monospace; }
-treeview:selected { background: #38565d; color: #f3e6cd; }
+treeview:selected, #asset-grid:selected, entry selection, textview text selection { background: @selected; color: white; }
 treeview { -GtkTreeView-vertical-separator: 7; }
-checkbutton, label { color: #cbd6d5; }
-paned > separator, separator { background: #405159; }
-tooltip { background-color: #17272e; color: white; }
+checkbutton, label { color: @ink; }
+checkbutton check:checked, radio:checked { background: @selected; border-color: @signal; color: white; }
+paned > separator, separator { background: @divider; }
+tooltip { background-color: @inset; color: white; }
+
+#workspace-title { background: @header; padding: 1px 4px; }
+#workspace-menu, menubar, menu, .view-head { background: @header; color: @ink; }
+menuitem { color: @ink; padding: 3px 6px; }
+menuitem:hover { background: @selected; }
+menuitem:disabled { color: #b2b7bc; }
+#tool-rail { background: @panel; border-right: 1px solid @divider; }
+button.rail-tool { padding: 3px 2px; min-width: 44px; }
+button.rail-tool .tool-glyph { color: #98ceff; }
+button.rail-tool:checked .tool-glyph { color: #d0eaff; }
+button.rail-tool:disabled .tool-glyph { color: #93a2af; }
+button.rail-tool label { font-size: 11px; }
+.view-pane { border: 2px solid @divider; background: @inset; }
+.view-pane.active-pane { border-color: @signal; }
+.view-head { padding: 1px 3px; }
+.view-head button, .view-head combobox button { padding: 1px 5px; min-height: 18px; }
+button.pane-title { color: @ink; border-color: transparent; background: transparent; }
+button:focus, entry:focus, checkbutton:focus { outline-color: @signal; }

@@ -49,6 +49,9 @@ static uint8_t world_effect[RECORD];
 static int effect_pending;
 enum { EFFECT = 4, LINKED_EFFECT = 5, EFFECT_POINTS = 40, EFFECT_DESCRIPTOR = 64, EFFECT_AXIS = 68,
        EFFECT_ANGLE = 72, EFFECT_CLOCK = 76, LINK_SEGMENT = 80, LINK_SHAPE = 108, LINK_ROTATION = 112, FRAME_PHASE = 264 };
+/* Layout 7: was the step simulated paused, and the slide's timer before it. */
+enum { LAYOUT = 7, STEP_PAUSED = 265, SLIDE_TIMER = 266 };
+static int input_paused,input_due;static uint32_t step_time,step_mask;
 static uint32_t scan_time;
 enum { VIS_CHUNK_BYTES=RECORD-40, MAX_VIS_QUERIES=65536 };
 static uint8_t input_vis[MAX_VIS_QUERIES],scan_vis[MAX_VIS_QUERIES],play_vis[MAX_VIS_QUERIES];
@@ -65,6 +68,9 @@ static void write32(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_
 static uint64_t read64(const uint8_t *p){return read32(p)|(uint64_t)read32(p+4)<<32;}
 static void write64(uint8_t *p,uint64_t v){write32(p,(uint32_t)v);write32(p+4,(uint32_t)(v>>32));}
 static void status(const char *s){snprintf(message,sizeof message,"%s",s);fprintf(stderr,"[demo] %s\n",message);}
+/* A status the player also sees in flight. Only starting and stopping a recording use it. */
+static int sign_on;static uint32_t sign_time;
+static void sign(const char *s){status(s);sign_on=1;sign_time=hle_ticks_ms();}
 static int path(char *out,size_t size,const char *name){
 #ifdef _WIN32
     /* Windows startup resolves private roots to extended-length paths. Their
@@ -89,7 +95,7 @@ static int file_header(FILE *f,uint8_t h[HEADER],unsigned *v,uint64_t *n){
     else if(*v==2&&!memcmp(h,"GPNDEMO2",8)){
         if(fread(h+128,1,128,f)!=128)return 0;
         hs=HEADER;rs=RECORD;*n=read64(h+32);
-        if(read32(h+28)!=5 && read32(h+28)!=6)return 0;
+        if(read32(h+28)<5 || read32(h+28)>LAYOUT)return 0;
         if(read64(h+40)>=*n||read64(h+48)>read64(h+56))return 0;
     }else return 0;
     if(!*n||read32(h+12)>=47||read32(h+12)==35||read32(h+16)>4)return 0;
@@ -137,6 +143,10 @@ unsigned gp_demo_tools_count(void){return listed;}
 const char *gp_demo_tools_name(unsigned i){return i<listed?names[i]:"";}
 unsigned gp_demo_tools_mission(unsigned i){return i<listed?missions[i]:0;}
 const char *gp_demo_tools_status(void){return message;}
+const char *gp_demo_tools_sign(uint32_t now){
+    if(sign_on&&(mode==2||now-sign_time>=GP_DEMO_SIGN_MS))sign_on=0;
+    return sign_on?message:NULL;
+}
 int gp_demo_tools_mode(void){return mode;}
 unsigned gp_demo_tools_version(void){return version;}
 uint64_t gp_demo_tools_duration_ms64(void){return end_time>=clip_time?end_time-clip_time:0;}
@@ -151,7 +161,7 @@ static void snapshot(void){
     saved_mission=MEM8(0x509e88);saved_continuation=MEM8(0x50506f);saved_difficulty=MEM8(0x504fdd);isolation=1;
 }
 static void free_playback(void){if(reader)fclose(reader);reader=NULL;next_ready=0;cursor=0;virtual_clock=0;}
-static void close_journal(void){if(journal)fclose(journal);journal=NULL;journal_count=journal_time=0;have_input=initial=scan_pending=animation_pending=effect_pending=vis_scope=vis_bad=0;}
+static void close_journal(void){if(journal)fclose(journal);journal=NULL;journal_count=journal_time=0;step_time=step_mask=0;have_input=initial=scan_pending=animation_pending=effect_pending=vis_scope=vis_bad=0;}
 void gp_demo_tools_history_enabled(int enabled){history_enabled=!!enabled;if(!history_enabled){gp_demo_tools_record_close();close_journal();}}
 static uint32_t mission_record_for_node(uint32_t node){
     uint32_t object=node?MEM32(node+0xc):0;return object?MEM32(object+0x68):0;
@@ -196,7 +206,7 @@ static void start_journal(void){
     unlink(temp);journal=fdopen(fd,"w+b");if(!journal){close(fd);return;}
 #endif
     memset(journal_header,0,HEADER);memcpy(journal_header,"GPNDEMO2",8);write32(journal_header+8,2);
-    write32(journal_header+28,6);
+    write32(journal_header+28,LAYOUT);
     write32(journal_header+12,MEM8(0x509e88));write32(journal_header+16,MEM8(0x504fdd));
     write32(journal_header+20,MEM32(0x531938));write32(journal_header+24,MEM32(0x53193c));
     for(unsigned i=0;i<4;i++)write32(journal_header+64+4*i,MEM32(rules[i]));
@@ -249,24 +259,26 @@ static int open_recording(void){
 }
 int gp_demo_tools_record_start(void){
     if(mode){status("Stop the current demo first");return 0;}
-    if(!mission()||!journal||!initial){status("Wait for this mission to start before recording");return 0;}
+    if(!mission()||!journal||!initial){sign("Wait for this mission to start before recording");return 0;}
     memcpy(header,journal_header,HEADER);version=2;header_size=HEADER;record_size=RECORD;
     clip_first=journal_count;clip_time=journal_time;end_time=clip_time;output_count=output_complete_count=0;output_complete_time=clip_time;
     write64(header+40,clip_first);write64(header+48,clip_time);
-    if(!open_recording()){if(writer){fclose(writer);writer=NULL;}status("Cannot create recording file");return 0;}
+    if(!open_recording()){if(writer){fclose(writer);writer=NULL;}sign("Cannot create recording file");return 0;}
     if(fflush(journal)||fseeko(journal,0,SEEK_SET)){gp_demo_tools_record_close();return 0;}
     uint8_t buffer[RECORD*128];uint64_t remaining=journal_count;
     while(remaining){size_t n=remaining>128?128:(size_t)remaining;
-        if(fread(buffer,RECORD,n,journal)!=n||fwrite(buffer,RECORD,n,writer)!=n){gp_demo_tools_record_close();status("Cannot preserve mission input history");return 0;}
+        if(fread(buffer,RECORD,n,journal)!=n||fwrite(buffer,RECORD,n,writer)!=n){gp_demo_tools_record_close();sign("Cannot preserve mission input history");return 0;}
         output_count+=n;remaining-=n;
     }
     if(fseeko(journal,0,SEEK_END)){gp_demo_tools_record_close();return 0;}
     output_complete_count=output_count;
-    mode=1;status("Recording from here - R stops and saves");return 1;
+    mode=1;sign("Recording");return 1;
 }
 void gp_demo_tools_record_open(void){/* Old hidden state9 is not used by native recording. */}
+/* The mission-end menu holds the pause flag as well. Nothing after it belongs to the recording. */
+static int mission_over(void){return MEM32(0x532494)&&MEM32(0x532464)==2;}
 static int capture(uint8_t record[RECORD]){
-    if(mode==2||!journal||MEM32(0x532494)||gp_camera_tools_timestopped())return 0;
+    if(mode==2||!journal||mission_over()||gp_camera_tools_timestopped())return 0;
     memset(record,0,RECORD);write32(record+8,MEM16(0x5095b4)|(uint32_t)MEM16(0x5095b6)<<16);
     write32(record+12,(uint32_t)gp_controls_strafe_record_direction());
     write32(record+16,MEM32(0x50b030));write32(record+20,MEM32(0x50b034));
@@ -281,6 +293,7 @@ static int capture(uint8_t record[RECORD]){
     /* The vehicle attachment update at 0x44658C reads the outer frame
      * phase before advancing the second RNG. A seek renders at another pace. */
     record[FRAME_PHASE]=MEM8(0x509ea0);
+    record[STEP_PAUSED]=MEM32(0x532494)!=0;record[SLIDE_TIMER]=(uint8_t)gp_controls_strafe_record_timer();
     for(unsigned i=0;i<9;++i){write32(record+192+i*4,MEM32(view_words[i]));write32(record+228+i*4,MEM32(view_words[i]));}
     uint32_t target=MEM32(0x51dc18);
     write32(record+160,UINT32_MAX);write32(record+164,node_id(target));
@@ -303,8 +316,19 @@ uint8_t gp_demo_tools_visibility(uint8_t current,unsigned site){
     if(*size==MAX_VIS_QUERIES){vis_bad=1;return current;}
     data[(*size)++]=(uint8_t)(site<<1|(current&1u));return current;
 }
+/* The paused runner still dispatches input and due events every frame. Each such
+ * step repeats the last one and changes nothing, unless the clock has moved or
+ * drawing has queued an event (0x47A7DC runs its sorted list up to this time). */
+static int step_due(void){
+    uint32_t now=MEM32(0x509e90),node=MEM32(0x536214);
+    if(!journal_count||now!=step_time)return 1;
+    for(unsigned n=0;node&&node!=0x536218&&n<65536;node=MEM32(node),n++)
+        if(MEM32(node+0x14))return MEM32(node+0x24)&&(int32_t)now>=(int32_t)MEM32(node+0x1c);
+    return 0;
+}
 void gp_demo_tools_capture(void){
-    have_input=capture(input);input_vis_count=0;vis_bad=0;vis_scope=have_input?1:0;
+    have_input=capture(input);input_paused=have_input&&MEM32(0x532494);input_due=input_paused&&step_due();
+    input_vis_count=0;vis_bad=0;vis_scope=have_input?1:0;
 }
 uint8_t gp_demo_tools_animation_visibility(uint32_t flags,uint8_t current,unsigned site){
     /* Replaying must not refresh transforms or consult current shadow settings:
@@ -314,6 +338,10 @@ uint8_t gp_demo_tools_animation_visibility(uint32_t flags,uint8_t current,unsign
     return gp_demo_tools_visibility(current,site);
 }
 void gp_demo_tools_simulation_begin(void){
+    /* The pause menu runs after the capture, and may have resumed the mission. */
+    if(have_input&&input_paused&&!MEM32(0x532494))have_input=capture(input);
+    /* The step that enters the pause was captured in flight but is simulated paused. */
+    if(have_input)input[STEP_PAUSED]=MEM32(0x532494)!=0;
     /* The action callback may have changed the original view on this very
      * step. Playback strips that display action but needs its simulation view. */
     if(have_input){
@@ -335,7 +363,7 @@ static int append_raw(uint8_t record[RECORD],uint32_t t,uint32_t mask){
     return 1;
 }
 static void append_record(uint8_t record[RECORD],uint32_t t,uint32_t mask,const uint8_t *visibility,uint32_t visibility_count){
-    if(mode==2||!journal||MEM32(0x532494)||gp_camera_tools_timestopped())return;
+    if(mode==2||!journal||mission_over()||gp_camera_tools_timestopped())return;
     if(vis_bad){gp_demo_tools_record_close();close_journal();status("Recording stopped: visibility query limit exceeded");return;}
     /* Record only visibility decisions actually read by simulation. The
      * spatial render list also contains transient effects and has no stable
@@ -351,7 +379,9 @@ static void append_record(uint8_t record[RECORD],uint32_t t,uint32_t mask,const 
 void gp_demo_tools_record_write(uint32_t t,uint32_t mask){
     vis_scope=0;
     if(!have_input)return;
-    have_input=0;append_record(input,t,mask,input_vis,input_vis_count);
+    have_input=0;mask&=~0x800u;
+    if(input_paused&&input[STEP_PAUSED]&&!input_due&&mask==step_mask)return;
+    step_time=t;step_mask=mask;append_record(input,t,mask,input_vis,input_vis_count);
 }
 void gp_demo_tools_scan_begin(uint32_t mission_record,uint32_t time){
     scan_pending=mission_record&&capture(scan_input);scan_vis_count=0;vis_bad=0;vis_scope=scan_pending?2:0;
@@ -366,7 +396,8 @@ void gp_demo_tools_scan_end(void){
 /* The original outer-frame animation tick changes vehicle orientations later
  * read by traffic AI. Reproduce its recorded cadence, including during seeks. */
 void gp_demo_tools_animation_begin(uint32_t time){
-    animation_pending=capture(animation_input);animation_vis_count=0;vis_bad=0;
+    /* The original tick returns at once while paused. */
+    animation_pending=!MEM32(0x532494)&&capture(animation_input);animation_vis_count=0;vis_bad=0;
     vis_scope=animation_pending?4:0;
     if(animation_pending){animation_time=time;write32(animation_input+28,3);}
 }
@@ -377,7 +408,8 @@ void gp_demo_tools_animation_end(void){
 }
 void gp_demo_tools_record_close(void){
     if(!writer){if(mode==1)mode=0;return;}
-    int valid=output_complete_count>clip_first;end_time=output_complete_time;
+    /* Steps taken on the pause screen can leave a clip that has no length. */
+    int valid=output_complete_count>clip_first&&output_complete_time>clip_time;end_time=output_complete_time;
     write64(header+32,output_complete_count);write64(header+56,end_time);
     int ok=valid;
 #ifdef _WIN32
@@ -400,16 +432,16 @@ void gp_demo_tools_record_close(void){
          * deleting that old name again could remove another writer's new file. */
         remove_path(partial);
 #endif
-        char s[160];snprintf(s,sizeof s,"Saved recording - %.1f seconds",(double)(end_time-clip_time)/1000);status(s);gp_demo_tools_refresh();}
-    else if(!valid){remove_path(partial);status("Recording ended before any new simulation steps");}
-    else status("Recording kept as .part after storage failure");
+        char s[160];snprintf(s,sizeof s,"Saved recording - %.1f seconds",(double)(end_time-clip_time)/1000);sign(s);gp_demo_tools_refresh();}
+    else if(!valid){remove_path(partial);sign("Recording stopped - nothing was recorded");}
+    else sign("Recording kept as .part after storage failure");
 }
 /* World traversal lazily activates map effects at 0x47AEF2. These create
  * animation-list members read by the next simulation tick. Capture values
  * at the factory boundary so the spectator can draw at its own cadence. */
 static int begin_world_effect(unsigned type,uint32_t origin,uint32_t descriptor){
     if(mode==2)return version!=2 || read32(header+28)<6;
-    effect_pending=journal && initial && !MEM32(0x532494);
+    effect_pending=journal && initial && !mission_over();
     if(effect_pending){
         memset(world_effect,0,sizeof world_effect);
         write32(world_effect+28,type);
@@ -512,6 +544,8 @@ static int read_record(uint64_t index,uint8_t out[RECORD]){
             return 1;
         }
         if(read32(header+28)>=6 && out[FRAME_PHASE]>1)return 0;
+        if(read32(header+28)>=7 && type<=3 && (out[STEP_PAUSED]>1 ||
+            (out[SLIDE_TIMER]>=GP_STRAFE_TIMER_END && out[SLIDE_TIMER]!=GP_STRAFE_TIMER_NONE)))return 0;
         if(type==LINKED_EFFECT)
             return read32(header+28)>=6 && read32(out)==read32(out+32) && shape_id(read32(out+LINK_SHAPE));
         if(type==EFFECT){
@@ -670,6 +704,11 @@ int gp_demo_tools_frame(void){
             MEM32(0x51dc18)=target_node;if(target_node)MEM32(target_node+8)=read32(next_record+168);
         }
         else if(!cursor)for(unsigned i=0;i<17;i++)MEM32(0x531274+i*4)=read32(header+32+i*4);
+        int layout7=version==2&&read32(header+28)>=7,step_paused=layout7&&next_record[STEP_PAUSED];
+        uint32_t spectator_pause=MEM32(0x532494);
+        if(layout7&&type==0)gp_controls_strafe_replay_timer(next_record[SLIDE_TIMER]);
+        /* The player's aircraft stands still in a step that was simulated paused. */
+        if(step_paused)MEM32(0x532494)=1;
         gp_controls_strafe_replay_direction((int32_t)read32(next_record+12));
         uint32_t mask=read32(next_record+4)&~(0x800u|0x2000u);MEM32(0x50b028)=mask;
         vis_scope=version==2?3:0;vis_bad=0;play_vis_cursor=0;
@@ -689,6 +728,7 @@ int gp_demo_tools_frame(void){
             guest_call(0x47a7dc,raw_clock);
         }
         vis_scope=0;
+        if(step_paused)MEM32(0x532494)=spectator_pause;
         /* Rendering may choose another view and camera. Simulation uses the
          * recorded inputs above, then returns these globals to the spectator. */
         MEM8(0x509ea0)=spectator_phase;

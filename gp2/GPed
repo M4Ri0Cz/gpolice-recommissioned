@@ -12,28 +12,67 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("map",type=Path,nargs="?")
     group=ap.add_mutually_exclusive_group()
+    group.add_argument("--check-install",action="store_true",help="verify both games and the combined player")
     group.add_argument("--check",action="store_true",help="resolve all map dependencies and validate mission events")
     group.add_argument("--build",type=Path,metavar="EMPTY_DIRECTORY",help="compile a disposable native playtest package")
     group.add_argument("--session",action="store_true",help=argparse.SUPPRESS)
     group.add_argument("--libraries",action="store_true",help="configure installed libraries")
+    group.add_argument("--prepare-campaigns", nargs="+", choices=("gp1","gp2"), help="create the installed map entries for these games")
+    ap.add_argument("--ui", choices=("auto","qt","gtk"),default=os.environ.get("GPED_UI","auto"),
+                    help="desktop workspace (auto prefers Qt 6, gtk retains the earlier interface)")
     a=ap.parse_args()
-    from project import load,source,entities
+    if a.prepare_campaigns:
+        from map_library import library_root, prepare_game
+        (library_root() / "Custom").mkdir(exist_ok=True, parents=True)
+        for game in a.prepare_campaigns:
+            prepare_game(game)
+        return
+    from project import load
+    from custom_maps import new_map,project_title,require_games
     from build import compile_project,launch_spec
-    if a.map is None and (a.check or a.build or a.session):ap.error("a map is required")
-    path=a.map.resolve() if a.map else None
-    if path and (a.check or a.build or a.session):p=load(path)
+    if a.check_install:
+        require_games()
+        print("Both game libraries and the combined player are ready.")
+        return
+    batch=a.check or a.build or a.session
+    if a.map is None and batch:ap.error("a map is required")
+    path=a.map.absolute() if a.map else None
+    if batch:
+        require_games(editor=True)
+        p=load(path)
     if a.check:
         from build import linked_assets
         linked_assets(p)
-        print(f'{p["title"]} · {p["game"]} · project and linked resources valid')
+        print(f'{p["title"]} · {project_title(p)} · project and linked resources valid')
         return
     if a.build:
         print(compile_project(p,a.build));return
     if a.session:
+        if path.name!="snapshot.gped" or os.environ.get("GPED_PLAYTEST_STATE")!=str(path.parent/"mission-state.json"):
+            ap.error("Start play from GPed with F5")
         stage=path.parent/"run";print("GPed compiling terrain, collision, materials and mission events…",flush=True)
-        compile_project(p,stage);cmd,env=launch_spec(p,stage)
-        message="Playtest is running. Close the game window to return." if p["game"]=="gp2" else f'Choose mission {p["mission"]} in the private first-game menu (L for Level Select), then New Mission.'
+        import json
+        profile=json.loads((path.parent/"graphics.json").read_text())
+        def progress(name):
+            (path.parent/name).touch(exist_ok=False)
+        compile_project(p,stage,progress=progress)
+        progress("built")
+        cache = os.environ.pop("GPED_SESSION_CACHE", None)
+        cmd,env=launch_spec(p,stage,profile=profile)
+        if cache and p.get("game","gp2") == "gp2" and Path(cache).is_absolute():
+            env["XDG_CACHE_HOME"] = cache
+        message="Playtest is running. Close the game window to return." if p.get("game","gp2")=="gp2" else f'Choose mission {p["mission"]} in the private first-game menu (L for Level Select), then New Mission.'
         print("GPed · "+message,flush=True);os.execve(cmd[0],cmd,env)
+    if a.ui != "gtk":
+        try:
+            from PySide6 import QtWidgets, QtOpenGLWidgets  # noqa: F401
+        except ImportError as exc:
+            if a.ui=="qt":
+                raise ImportError(f"Install PySide6 with Qt OpenGL Widgets ({exc})") from exc
+            print("GPed · Qt 6 unavailable, using GTK 3",file=sys.stderr)
+        else:
+            from qt_studio import main as run_qt
+            return run_qt(a,path)
     if os.environ.get("WAYLAND_DISPLAY"):os.environ.setdefault("GDK_BACKEND","wayland,x11")
     import gi
     gi.require_version("Gtk","3.0")
@@ -44,25 +83,27 @@ def main():
     icon = ROOT / "assets/icons/gped.png"
     if icon.is_file():
         Gtk.Window.set_default_icon_from_file(str(icon))
-    from window import Studio
     css=Gtk.CssProvider();css.load_from_path(str(ROOT/"editor/style.css"))
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     from libraries import configure
     if a.libraries:
         configure()
         return
+    ready=False
     try:
-        if path is not None:p=load(path)
-        else:
-            try:p=load(ROOT/"examples/gped/relay-gp2.gped")
-            except (FileNotFoundError,ValueError):
-                from project import create
-                try:p=create("gp2")
-                except (FileNotFoundError,ValueError):p=create("gp1")
-    except (FileNotFoundError,PermissionError) as exc:
-        if configure(message=str(exc)):os.execv(sys.executable,[sys.executable,str(ROOT/"GPed"),*sys.argv[1:]])
+        require_games(editor=True)
+        ready=True
+        from window import Studio
+        window=Studio(load(path) if path else new_map(),path)
+    except (OSError,ValueError) as exc:
+        from media import installed
+        if ready or installed or isinstance(exc, PermissionError):
+            d=Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR,buttons=Gtk.ButtonsType.CLOSE,
+                                text="GPed")
+            d.format_secondary_text(str(exc));d.run();d.destroy()
+        elif configure(message=str(exc)):os.execv(sys.executable,[sys.executable,str(ROOT/"GPed"),*sys.argv[1:]])
         return
-    window=Studio(p,path);window.show_all();Gtk.main()
+    window.show_all();Gtk.main()
 
 if __name__=="__main__":
     try:main()

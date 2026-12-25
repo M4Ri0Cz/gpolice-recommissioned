@@ -1,0 +1,45 @@
+{
+  "format": "GPed",
+  "version": 2,
+  "environment": "Orbital",
+  "vehicle": "Corsair",
+  "title": "Outer beacon",
+  "logic": "custom",
+  "fill": null,
+  "script": "objective 1 \"Reach the beacon.\"\nStartup\n  ObjectiveAvailable 1\n  Move player beacon\n  ActivateEvent approach\nwhen approach Proximity player beacon 16000 16000 16000\n  Objective Done 1\n",
+  "briefing": "Fly the Corsair straight ahead to check the navigation beacon.",
+  "debrief": "Beacon checked. The route is clear.",
+  "loadout": {},
+  "objects": {
+    "player": {
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "yaw": 0
+    },
+    "beacon": {
+      "name": "Beacon",
+      "kind": "point",
+      "x": 0,
+      "y": 0,
+      "z": 52000,
+      "yaw": 0
+    }
+  },
+  "props": {},
+  "cells": {},
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "sectors": [
+    {
+      "source": null,
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "radius": 524288,
+      "stars": "gp2/story/25",
+      "background": "gp2/story/25"
+    }
+  ]
+}

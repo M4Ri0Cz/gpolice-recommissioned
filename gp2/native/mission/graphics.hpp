@@ -200,12 +200,14 @@ public:
     SceneTarget(const SceneTarget&)=delete;
     SceneTarget& operator=(const SceneTarget&)=delete;
     display::AntiAliasing effective() const {return mode_;}
-    // True when the target is in use: anti-aliasing, bloom, or both.
-    bool active() const {return mode_!=display::AntiAliasing::off || bloom_;}
+    // True when the target is in use: anti-aliasing, bloom, Effects = medium's
+    // cast light, or several of them.
+    bool active() const {return mode_!=display::AntiAliasing::off || bloom_ || cast_light_;}
     // Bloom was requested and its target and programs are available.
     bool bloom() const {return bloom_;}
     // [Bloom] Strength for the following frames, 0..100; 0 draws no halo and
     // skips the emission target (the debug Toggle bloom uses it).
+    void set_lens_flare(bool enabled) {lens_flare_=enabled;}
     void set_bloom_strength(int strength) {bloom_strength_=strength;}
     int bloom_strength() const {return bloom_strength_;}
     // [Graphics] BlurIntensity for the following motion frames, 10..100 percent
@@ -224,7 +226,7 @@ public:
     // bound and restores the fixed-function state the renderer expects. With
     // recorded motion and the scene rectangle (x, y, w, h) it applies the
     // flight blur (docs/FRONTEND-BLUR.md).
-    void finish(const int* scene_rect=nullptr);
+    void finish(const int* rect=nullptr,const int* scene_rect=nullptr,GLuint output=0);
     // Interface bloom (docs/BLOOM.md#interface-bloom), after finish() and the
     // HUD: begin_interface binds the cleared emission target for a second HUD
     // pass and returns false when bloom is not drawing this frame;
@@ -234,6 +236,23 @@ public:
     // composite: an empty emission adds nothing.
     bool begin_interface(int x,int y,int w,int h);
     void finish_interface(bool emitted);
+    // [Graphics] Effects = medium (docs/WEAPON-EFFECTS.md#medium).
+    // set_cast_light(true) draws the scene offscreen and prepares the light
+    // pass; it returns why that is unavailable (empty when it is ready).
+    std::string set_cast_light(bool on);
+    bool cast_light_on() const {return cast_light_;}
+    // The cast-light pass, between the opaque world and the blended draws:
+    // each pixel of the scene inside rect (x0, y0, x1, y1) is multiplied by
+    // 1 + the light that reaches it, at most 2 (the first game's
+    // fx_light_pass.inc). lens: the projection's [0], [5], [8] and [9];
+    // planes: near and far; viewport: the scene's (x, y, w, h); position:
+    // eye-space and radius; colour: linear, at most n of 16. A failure turns
+    // the cast light off for the session with one line on stderr.
+    void cast_light(const float lens[4],const float planes[2],const GLint viewport[4],const int rect[4],
+                    const float (*position)[4],const float (*colour)[3],unsigned n);
+    // The glare's hot rectangle (x0, y0, x1, y1) for this frame's bloom, or
+    // nullptr for none. Set each frame before finish().
+    void set_glare(const int* rect) {glare_on_=rect!=nullptr;if(rect)for(int i=0;i<4;++i)glare_[i]=rect[i];}
     struct Impl;
 private:
     display::AntiAliasing mode_=display::AntiAliasing::off;
@@ -241,7 +260,10 @@ private:
     bool bloom_=false,motion_capable_=false,motion_reported_=false;
     std::string motion_unavailable_;
     int bloom_strength_=0;
+    bool lens_flare_=false;
     float blur_share_=1.f;
+    bool cast_light_=false,glare_on_=false;
+    int glare_[4]{};
     std::vector<std::string> notes_;
     std::unique_ptr<Impl> impl_;
 };

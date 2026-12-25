@@ -23,6 +23,15 @@ int gp_native_material_draw_plain(unsigned palette_index,const gp_render_vertex 
     const uint32_t *indices,size_t index_count);
 typedef void (*gp_world_surface_observer)(const gp_render_vertex *,size_t,const uint32_t *,size_t);
 void gp_native_material_world_observer(gp_world_surface_observer observer);
+/* The surface marks (docs/WEAPON-EFFECTS.md#marks): the same opaque world
+ * faces, with their texture, visibility, and whether a shape bracket open
+ * around them belongs to something that moves (a craft, a vehicle: marked by
+ * gp_native_material_shape_moving after shape_begin). The city's cells and
+ * its buildings are not marked so. */
+typedef void (*gp_world_face_observer)(uint32_t texture,const gp_render_vertex *,size_t,const uint32_t *,size_t,
+                                       float visibility,int moving_shape);
+void gp_native_material_marks_observer(gp_world_face_observer observer);
+void gp_native_material_shape_moving(void);
 /* Cockpit shadows: opaque projected draws of the cockpit/HUD layer, and the
  * cockpit extension's fills (cockpit_extension.c), in drawing order. */
 typedef void (*gp_cockpit_surface_observer)(uint32_t texture,int cutout,const gp_render_vertex *,size_t,const uint32_t *,size_t);

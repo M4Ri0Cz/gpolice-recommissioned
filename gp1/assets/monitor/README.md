@@ -18,9 +18,11 @@ with `python3 scripts/build_monitor_pack.py --check`. The builder verifies the
 preserved identities first. Python/Pillow are build tools only; the executable
 reads the bounded package directly and verifies its header, length and CRC.
 
-Future packaging must ship this package at `assets/monitor/GPoliceMonitor.bin`
-relative to the executable's parent directory, alongside the existing menu
-package. Preserve the PNG, research document, manifest and rebuild recipe as
-development provenance. Asset redistribution rights are not established by
-local use. No third-party shader source is bundled or copied; see
-[CRT presentation](../../docs/CRT-PRESENTATION.md) for references and design.
+The [contributor build](../../BUILDING.md#menu-artwork-and-crt) includes
+the project’s still image and `headquarters-crt-loop.mp4`. It builds
+`GPoliceMonitor.bin` and `GPoliceMonitor.motion` locally. The latter
+contains 384 frames of lighting and screen changes at 24 frames per second.
+The player locates both packs under `assets/monitor/` relative to the
+executable’s parent directory. The shader uses the still room if it cannot
+open the motion file. See [CRT presentation](../../docs/CRT-PRESENTATION.md)
+for the design and references.

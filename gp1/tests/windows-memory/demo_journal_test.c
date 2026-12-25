@@ -18,6 +18,8 @@ time_t gp_demo_tools_test_time(void){return (time_t)1763136000;}
 void gp_input_snapshot(uint8_t k[256],unsigned *b,int *f,unsigned *g){memset(k,0,256);*b=0;*f=1;*g=1;}
 void gp_controls_strafe_menu(void){}
 int gp_controls_strafe_record_direction(void){return 0;}
+unsigned gp_controls_strafe_record_timer(void){return 0;}
+void gp_controls_strafe_replay_timer(unsigned t){(void)t;}
 void gp_controls_strafe_replay_direction(int d){(void)d;}
 int gp_camera_tools_timestopped(void){return 0;}
 void gp_camera_tools_playback_paused(int p){(void)p;}

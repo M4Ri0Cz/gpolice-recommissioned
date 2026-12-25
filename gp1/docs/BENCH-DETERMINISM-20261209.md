@@ -132,7 +132,7 @@ The original counter offers nothing that the port's measurements lack. On Window
 | Variable | Accepted values | Effect |
 | --- | --- | --- |
 | `GP_BENCH_STEP_MS` | Unset (default): the real clock. A whole number of milliseconds from 1 to 100. | The game's `timeGetTime` returns a virtual time that advances by that many milliseconds at every presented frame. Anything else prints `GP_BENCH_STEP_MS must be a whole number of milliseconds from 1 to 100` and the game exits with status 2. |
-| `GP_BENCH_PACE_MS` | Unset (default): no wait. A whole number of milliseconds from 1 to 1,000, with `GP_BENCH_STEP_MS`. | *Added 11 December 2026 for Rewrite 3.* Each gameplay frame's presentation waits until that many milliseconds of wall time have passed since the previous one, so the audio, speech and timer threads, which stay on the real clock, see the same time per frame in builds of different speed. The game logs `[bench] wall-clock pace: …`. The wait falls in the next frame's `work_ms`, so a paced flight is not for timing. Anything else prints an error and the game exits with status 2. [Use](GPU-RESIDENT-GEOMETRY.md#guest-dumps-at-an-equal-pace) |
+| `GP_BENCH_PACE_MS` | Unset by default. Use a whole number of milliseconds from 1 to 1,000 with STEP. | Sets a [nominal gameplay interval](#deadline-safe-pacing) for state comparisons. Invalid nonempty values or missing STEP cause exit status 2. |
 
 **Data flow.** [main.c](../src/main.c) calls `gp_bench_configure` before it loads the prepared image. With the variable set, [bench_input.c](../src/bench_input.c) registers a shim named `GPBench.timeGetTime`. While [snapshot.c](../src/snapshot.c) binds the image's imports, `gp_bench_import` substitutes that shim for `timeGetTime` only. The other time imports keep their real clocks. The virtual time starts at 1,048,576 ms and the presentation hook adds the step at every presented frame, menus included. The game logs `[bench] fixed time step: N ms of game time per presented frame (experimental)`.
 
@@ -161,6 +161,40 @@ Further observations:
 * The first few gameplay frames, at the switch from the menu, can differ and can shift the numbering by one. Align runs by their first matching frame or by section.
 * In both unpinned fixed-clock pairs the faster run was faster throughout: the i686 pair by 3–8 % in every quarter of every section, the x86-64 pair by about 6 % over the last two thirds of `city-turn`. With identical work, that difference is the machine, not the game.
 * The audio and library threads ran in real time throughout. In these Mission 1 flights they changed nothing that the frame columns show.
+
+<a id="deadline-safe-pacing"></a>
+### Wall-clock pacing
+
+`GP_BENCH_STEP_MS` advances the game clock by a fixed amount per frame.
+Audio, speech and the timer still follow real time. For example, STEP 7 and
+PACE 50 advance the game by seven milliseconds per frame while targeting a
+50 ms presentation interval. This reduces timing differences when comparing
+guest state across builds. Thread order and the starting frame can still vary.
+Leave both variables unset for ordinary play.
+
+Suppose the last target was 1,000 ticks and the next is 1,014. A one-millisecond
+sleep can return at 1,015. Subtracting that sample from 1,014 as an unsigned
+integer used to produce a huge remaining wait. The route could stop advancing.
+In [bench_input.c](../src/bench_input.c) the presentation hook advances STEP
+and then calls [pace](../src/bench_pace.inc). This wait applies to gameplay
+outside startup and movies. The first call establishes the clock. An early
+call now tests the same counter sample it subtracts, stops waiting at or
+past the deadline and sleeps for one millisecond at a time while at least
+two milliseconds remain. It spins through the final fraction.
+
+An early call retains its target on a late wake. In this example the next
+target is 1,028, only 13 ticks after waking. A call that enters at or past
+its target resets the schedule from the current reading. This is a nominal
+interval. It assumes a running SDL counter and representable tick arithmetic.
+Use an outer process timeout because a stalled hook cannot advance a route
+timeout. The spin costs CPU, especially at very short intervals.
+
+[bench_shadows.py](../scripts/bench_shadows.py) records `pace_ms` and accepts
+both the previous and current clock messages. For a requested pace it checks
+that STEP is active and the player reports the requested interval. It omits
+paced flights from throughput summaries, including older records that only
+contain the environment setting. The wait contributes to the following
+frame's work time. [Examples and checks](TESTING.md#bench-pace).
 
 ## 4. CPU placement
 

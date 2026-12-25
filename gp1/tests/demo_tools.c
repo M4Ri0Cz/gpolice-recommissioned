@@ -44,13 +44,16 @@ uint8_t gp_native_shadow_animation_visibility(uint32_t flags,uint8_t current){
 static const unsigned view_words[]={0x53116c,0x53117c,0x531150,0x509444,0x509458,0x531240,0x531224,0x531228,0x50944c};
 static uint8_t keys[256],camera_keys[256];
 static struct gp_input_sample camera_sample;
-static struct {uint32_t mask,time,angles,ammo,rule,visual_random;int direction;uint8_t camera[30];} calls[16];
+static struct {uint32_t mask,time,angles,ammo,rule,visual_random,pause_flag;int direction;unsigned timer;uint8_t camera[30];} calls[16];
+static unsigned slide_timer,paused_simulations;
 static void fill_camera(uint8_t out[30],unsigned start){for(unsigned i=0;i<30;++i)out[i]=(uint8_t)(start+i);}
 static void dispatched(char event){assert(dispatch_count<sizeof dispatch_order);dispatch_order[dispatch_count++]=event;}
 void gp_input_snapshot(uint8_t out[256],unsigned *b,int *f,unsigned *g){
     assert(*b==0);memcpy(out,keys,256);*f=1;*g=1;
 }
 void gp_controls_strafe_menu(void){direction=0;}
+unsigned gp_controls_strafe_record_timer(void){return slide_timer;}
+void gp_controls_strafe_replay_timer(unsigned timer){slide_timer=timer;direction=0;}
 int gp_controls_strafe_record_direction(void){return direction;}
 void gp_controls_strafe_replay_direction(int d){direction=d;}
 int gp_camera_tools_timestopped(void){return paused;}
@@ -81,6 +84,7 @@ static void action_guest(void){
     calls[actions].mask=g_eax;calls[actions].time=MEM32(0x509e90);
     calls[actions].angles=MEM32(0x5095b4);calls[actions].ammo=MEM32(0x531278);
     calls[actions].rule=MEM32(0x531a10);calls[actions].direction=direction;
+    calls[actions].pause_flag=MEM32(0x532494);calls[actions].timer=slide_timer;
     calls[actions].visual_random=MEM32(0x50b034);memcpy(calls[actions].camera,hle_ptr(0x53b8bc),30);
     assert(MEM32(0x51dc18)==expected_action_target);
     if(expected_action_target)assert(MEM32(expected_action_target+8)==expected_target_flags);
@@ -114,7 +118,7 @@ static void simulation_guest(void){
         assert(MEM32(0x531184)==((MEM32(0x509e90)/16-1)%2?1:2));
         for(unsigned j=0;j<9;++j)assert(MEM32(view_words[j])==0x200+j+(MEM32(0x509e90)/16-1)*16);
     }
-    dispatched('S');phase=0;++simulations;g_esp+=4;
+    dispatched('S');phase=0;++simulations;paused_simulations+=MEM32(0x532494);g_esp+=4;
 }
 static void animation_guest(void){
     assert(!phase&&verify_animation&&g_eax==MEM32(0x509e90));
@@ -157,6 +161,7 @@ static void seed(void){
     paused=playback=bar_owns=direction=0;polls=actions=simulations=phase=0;
     effect_calls=explicit_phase=animations=verify_animation=dispatch_count=0;memset(dispatch_order,0,sizeof dispatch_order);MEM32(ANIMATION_STATE)=0;
     scan_marks=scan_events=expected_visibility=capture_queries=0;expected_scan_node=expected_action_target=expected_target_flags=0;
+    slide_timer=3;paused_simulations=0;MEM32(0x532464)=0;MEM32(0x536214)=0x536218;
     memset(keys,0,sizeof keys);memset(calls,0,sizeof calls);
     MEM32(0x532494)=MEM32(0x531940)=MEM32(0x509e60)=MEM32(0x509e64)=MEM32(0x531a1c)=0;
     MEM32(0x5324b4)=MEM32(0x509e90)=MEM32(0x531180)=0;
@@ -206,6 +211,28 @@ static void assert_flight_unchanged(void){
     assert(MEM32(0x531a0c)==7&&MEM32(0x531a10)==3&&MEM32(0x5319f8)==0);
     assert(MEM8(0x509e88)==1&&MEM8(0x50506f)==2);
     assert(!MEM32(0x509e60)&&!MEM32(0x531a1c));
+}
+static int sign_shows(const char *text){
+    const char *sign=gp_demo_tools_sign(hle_ticks_ms()+1000);return sign&&!strncmp(sign,text,strlen(text));
+}
+/* The flight sign follows starts and stops, lasts 2.5 s and needs no frame in between. */
+static void test_recording_sign(void){
+    char root[64];session(root);assert(!gp_demo_tools_sign(hle_ticks_ms()));
+    assert(!gp_demo_tools_record_start()&&sign_shows("Wait for this mission"));
+    gp_demo_tools_restart();step(16,0,1,0,10);assert(gp_demo_tools_record_start()&&sign_shows("Recording"));
+    assert(!strcmp(gp_demo_tools_sign(hle_ticks_ms()),"Recording"));
+    assert(!gp_demo_tools_sign(hle_ticks_ms()+GP_DEMO_SIGN_MS)&&gp_demo_tools_mode()==1);
+    assert(!gp_demo_tools_sign(hle_ticks_ms())); /* Over once, even if the clock wraps back. */
+    step(1516,0,2,0,10);gp_demo_tools_stop();assert(sign_shows("Saved recording - 1.5 seconds"));
+    assert(!gp_demo_tools_sign(hle_ticks_ms()+GP_DEMO_SIGN_MS));
+    assert(gp_demo_tools_record_start());gp_demo_tools_stop();assert(sign_shows("Recording stopped - nothing"));
+    assert(gp_demo_tools_record_start());step(1532,0,3,0,10);gp_demo_tools_stop();assert(sign_shows("Saved"));
+    assert(gp_demo_tools_play_start(0)&&!gp_demo_tools_sign(hle_ticks_ms())); /* Playback stays clean. */
+    cleanup(root);
+    session(root);gp_demo_tools_restart();step(16,0,1,0,10);assert(gp_demo_tools_record_start());
+    step(32,0,2,0,10);gp_demo_tools_mission_end();assert(sign_shows("Saved recording"));
+    gp_demo_tools_sign(hle_ticks_ms()+GP_DEMO_SIGN_MS);gp_demo_tools_mission_end();
+    assert(!gp_demo_tools_sign(hle_ticks_ms()));cleanup(root); /* Nothing running, so no sign. */
 }
 static void test_recording_lifecycle(void){
     char root[64];session(root);assert(!gp_demo_tools_record_start());gp_demo_tools_restart();
@@ -271,11 +298,11 @@ static void test_animation_recording(void){
         for(unsigned i=0;i<3;++i)assert(gp_demo_tools_animation_visibility(0x100+i,0xa0,51+i)==(0xa0|((5u>>i)&1)));
         memset(hle_ptr(0x53b8bc),0xdd,30);MEM32(0x50b034)=0xbad;
         gp_demo_tools_animation_end();gp_demo_tools_animation_end(); /* One completed draw produces one event. */
-        paused=1;gp_demo_tools_animation_begin(time+1);gp_demo_tools_animation_end();paused=0;
+        paused=1;gp_demo_tools_animation_begin(time);gp_demo_tools_animation_end();paused=0; /* Stopped clock: no change. */
     }
     gp_demo_tools_mission_end();assert(!gp_demo_tools_mode()&&gp_demo_tools_count()==1);assert_flight_unchanged();
     recording_path(file,root,0);size_t size;uint8_t *data=load(file,&size);
-    assert(size==HEADER+5*RECORD&&rd32(data+28)==6&&rd64(data+32)==5);
+    assert(size==HEADER+5*RECORD&&rd32(data+28)==7&&rd64(data+32)==5);
     assert(rd64(data+40)==1&&rd64(data+48)==16&&rd64(data+56)==32);
     for(unsigned i=0;i<2;++i){
         const uint8_t *queries=data+HEADER+(1+i*2)*RECORD,*event=queries+RECORD;
@@ -285,6 +312,78 @@ static void test_animation_recording(void){
         assert(event[264]==i && rd32(event+20)==0xabc0+i);uint8_t camera[30];fill_camera(camera,0x90+i);assert(!memcmp(event+128,camera,30));
     }
     free(data);cleanup(root);
+}
+/* One runner frame: poll, pause key or pause menu, action callback, simulation. */
+static void runner_frame(uint32_t time,uint32_t mask,uint32_t flag){
+    MEM32(0x509e90)=time;gp_demo_tools_capture();MEM32(0x532494)=flag;
+    gp_demo_tools_simulation_begin();gp_demo_tools_record_write(time,mask);
+}
+static void tick(uint32_t time){
+    gp_demo_tools_animation_begin(time);gp_demo_tools_animation_end();
+}
+struct row {uint32_t type,time,mask,paused,timer;};
+static void check_clip(const char *root,const struct row *rows,unsigned n,uint64_t first){
+    char file[4096];size_t size;recording_path(file,root,0);uint8_t *data=load(file,&size);
+    assert(rd32(data+28)==7&&rd64(data+32)==n&&rd64(data+40)==first&&size==HEADER+n*RECORD);
+    for(unsigned i=0;i<n;++i){
+        const uint8_t *p=data+HEADER+i*RECORD;
+        assert(rd32(p+28)==rows[i].type&&rd32(p)==rows[i].time&&rd32(p+4)==rows[i].mask&&p[265]==rows[i].paused&&p[266]==rows[i].timer);
+    }
+    free(data);
+}
+static void test_pause_recording(void){
+    char root[64];session(root);gp_demo_tools_restart();
+    step(16,0x10,1,0,10);assert(gp_demo_tools_record_start());
+    runner_frame(32,0x810,1);                                  /* Enters the pause in this very step. */
+    tick(32);                                                  /* The original tick does nothing while paused. */
+    for(unsigned i=0;i<500;++i)runner_frame(32,0x10,1);        /* A long pause adds nothing. */
+    runner_frame(35,0x10,1);runner_frame(35,0x10,1);           /* The clock froze after one more step. */
+    runner_frame(35,0x100,1);runner_frame(35,0x100,1);         /* Input changed on the pause screen. */
+    uint32_t cancelled=0x510a00,event=0x510a40;
+    MEM32(0x536214)=cancelled;MEM32(cancelled)=event;MEM32(cancelled+0x14)=0;MEM32(cancelled+0x1c)=1;
+    MEM32(event)=0x536218;MEM32(event+0x14)=0x510a80;MEM32(event+0x1c)=36;MEM32(event+0x24)=0x401020;
+    runner_frame(35,0x100,1);                                  /* Not due before 36 ms. */
+    MEM32(event+0x1c)=35;runner_frame(35,0x100,1);             /* Drawing queued an event that is due now. */
+    MEM32(event+0x24)=0;runner_frame(35,0x100,1);              /* The original loop stops at an empty event. */
+    MEM32(0x536214)=0x536218;
+    uint32_t origin=0x510b00;MEM32(0x50b034)=99;
+    assert(gp_demo_tools_effect_begin(origin,origin+12,0x10300000,1,7));gp_demo_tools_effect_end();
+    uint32_t node=install_scan_node(0x510500,321);MEM32(0x51dc14)=node;
+    gp_demo_tools_scan_begin(node+0x100,35);gp_demo_tools_scan_end();
+    slide_timer=255;MEM8(0x53b8bc)=0x11;
+    MEM32(0x509e90)=35;gp_demo_tools_capture();MEM32(0x532494)=0;
+    MEM8(0x53b8bc)=0x22;                                       /* The pause menu ran after the capture. */
+    gp_demo_tools_simulation_begin();gp_demo_tools_record_write(35,0x900);
+    slide_timer=0;tick(38);runner_frame(48,0,0);
+    gp_demo_tools_stop();assert(gp_demo_tools_count()==1);
+    const struct row rows[]={{0,16,0x10,0,3},{0,32,0x10,1,3},{0,35,0x10,1,3},{0,35,0x100,1,3},{0,35,0x100,1,3},
+        {4,35,0,0,0},{1,35,0,1,3},{0,35,0x100,0,255},{3,38,0,0,0},{0,48,0,0,0}};
+    check_clip(root,rows,10,1);
+    char file[4096];size_t size;recording_path(file,root,0);uint8_t *data=load(file,&size);
+    assert(data[HEADER+7*RECORD+128]==0x22);free(data);        /* The resumed step holds what the simulation saw. */
+
+    /* On the pause screen a recording starts and stops too. Alone it has no length. */
+    runner_frame(64,0x800,1);assert(gp_demo_tools_record_start());
+    runner_frame(64,0x40,1);gp_demo_tools_stop();
+    assert(strstr(gp_demo_tools_status(),"nothing was recorded")&&gp_demo_tools_count()==1);
+    assert(gp_demo_tools_record_start());runner_frame(64,0x800,0);runner_frame(80,0,0);gp_demo_tools_stop();
+    assert(strstr(gp_demo_tools_status(),"Saved")&&gp_demo_tools_count()==2);cleanup(root);
+
+    /* The mission-end menu holds the same flag. The recording ends before it. */
+    session(root);gp_demo_tools_restart();step(16,0,1,0,10);assert(gp_demo_tools_record_start());step(32,0,1,0,10);
+    MEM32(0x532464)=2;runner_frame(48,0,1);                    /* Set while that step was simulated. */
+    runner_frame(64,0x10,1);tick(64);
+    assert(gp_demo_tools_effect_begin(origin,origin+12,0x10300000,1,7));gp_demo_tools_effect_end();
+    node=install_scan_node(0x510500,321);gp_demo_tools_scan_begin(node+0x100,64);gp_demo_tools_scan_end();
+    gp_demo_tools_mission_end();const struct row ended[]={{0,16,0,0,3},{0,32,0,0,3}};check_clip(root,ended,2,1);cleanup(root);
+}
+/* A stopped clock skips the step and records nothing, as before layout 7. */
+static void test_stopped_clock_recording(void){
+    char root[64];session(root);gp_demo_tools_restart();step(16,0,1,0,10);assert(gp_demo_tools_record_start());tick(16);
+    paused=1;for(unsigned i=0;i<50;++i){runner_frame(20,0x10,0);tick(20);}
+    paused=0;slide_timer=255;runner_frame(20,0,0);tick(20);gp_demo_tools_stop();
+    const struct row rows[]={{0,16,0,0,3},{3,16,0,0,3},{0,20,0,0,255},{3,20,0,0,255}};
+    check_clip(root,rows,4,1);cleanup(root);
 }
 static void fixture_v2(uint8_t data[HEADER+3*RECORD]){
     memset(data,0,HEADER+3*RECORD);memcpy(data,"GPNDEMO2",8);wr32(data+8,2);
@@ -341,7 +440,7 @@ static void test_streaming_playback_and_seek(void){
 static void test_animation_playback_and_rewind(unsigned revision){
     char root[64],dir[4096],file[4096];session(root);join(dir,sizeof dir,root,"demos");join(file,sizeof file,dir,"animation.gpd");
     uint8_t base[HEADER+3*RECORD],data[HEADER+9*RECORD];fixture_v2(base);memset(data,0,sizeof data);memcpy(data,base,HEADER);
-    wr32(data+28,revision);explicit_phase=(revision==6);wr64(data+32,9);
+    wr32(data+28,revision);explicit_phase=(revision>=6);wr64(data+32,9);
     for(unsigned i=0;i<3;++i){
         uint8_t *action=data+HEADER+i*3*RECORD,*queries=action+RECORD,*animation=queries+RECORD;
         memcpy(action,base+HEADER+i*RECORD,RECORD);memcpy(animation,action,RECORD);wr32(animation+28,3);wr32(animation+4,0);action[264]=!(i&1);animation[264]=i&1;
@@ -372,6 +471,30 @@ static void test_animation_playback_and_rewind(unsigned revision){
     assert(actions==6&&simulations==6&&animations==6&&MEM32(ANIMATION_STATE)==18528&&dispatch_count==18);
     for(unsigned i=0;i<dispatch_count;++i)assert(dispatch_order[i]=="ASN"[i%3]);
     end_replay();cleanup(root);
+}
+/* Layout 7 repeats what a pause did to a step. Older layouts never held these bytes. */
+static void test_pause_playback(void){
+    char root[64],dir[4096],file[4096];session(root);join(dir,sizeof dir,root,"demos");join(file,sizeof file,dir,"pause.gpd");
+    uint8_t data[HEADER+3*RECORD];
+    for(unsigned revision=5;revision<=7;++revision){
+        unsigned current=revision==7;seed();fixture_v2(data);wr32(data+28,revision);
+        for(unsigned i=0;i<3;++i)memset(data+HEADER+i*RECORD+265,current?0:0xee,2);
+        if(current){data[HEADER+RECORD+265]=1;data[HEADER+RECORD+266]=255;data[HEADER+2*RECORD+266]=19;}
+        save(file,data,sizeof data);start_replay();gp_demo_tools_seek_ms64(UINT64_MAX);
+        assert(gp_demo_tools_frame()&&actions==3&&simulations==3);
+        assert(strstr(gp_demo_tools_status(),"End of recording")&&!MEM32(0x532494));
+        assert(!calls[0].pause_flag&&calls[1].pause_flag==current&&!calls[2].pause_flag&&paused_simulations==current);
+        assert(calls[0].timer==(current?0u:3u)&&calls[1].timer==(current?255u:3u)&&calls[2].timer==(current?19u:3u));
+        assert(calls[0].direction==-1&&calls[2].direction==1); /* The timer comes before the direction. */
+        end_replay();
+    }
+    for(unsigned which=0;which<2;++which){
+        seed();uint8_t bad[sizeof data];memcpy(bad,data,sizeof bad);bad[HEADER+RECORD+265+which]=which?20:2;save(file,bad,sizeof bad);
+        start_replay();gp_demo_tools_seek_ms64(UINT64_MAX);assert(gp_demo_tools_frame()&&gp_demo_tools_paused()&&actions==1);
+        assert(strstr(gp_demo_tools_status(),"invalid record"));end_replay();
+    }
+    seed();wr32(data+28,8);save(file,data,sizeof data);gp_demo_tools_refresh(); /* A later layout is not guessed at. */
+    assert(!gp_demo_tools_count()&&!gp_demo_tools_play_start(0));cleanup(root);
 }
 static void test_world_effect_playback(void){
     char root[64],dir[4096],file[4096];session(root);join(dir,sizeof dir,root,"demos");
@@ -538,6 +661,6 @@ static void test_legacy_and_input(void){
 }
 int main(void){
     recomp_host_init();assert(hle_vm_reserve(0x400000,0x140000)==0x400000);mach_enter();
-    test_recording_lifecycle();test_streaming_size_and_clock_wrap();test_scan_recording();test_animation_recording();test_streaming_playback_and_seek();test_animation_playback_and_rewind(5);test_animation_playback_and_rewind(6);test_world_effect_playback();test_validation();test_scan_playback();test_terminal_mission_close();test_visibility_stream();test_legacy_and_input();
-    mach_leave();puts("Demo tools: uninterrupted clips, automatic save, old limit removal, 64-bit time, seek/dispatch, animation cadence and rewind, validation, legacy input and isolation passed");
+    test_recording_sign();test_recording_lifecycle();test_streaming_size_and_clock_wrap();test_scan_recording();test_animation_recording();test_pause_recording();test_stopped_clock_recording();test_streaming_playback_and_seek();test_animation_playback_and_rewind(5);test_animation_playback_and_rewind(6);test_animation_playback_and_rewind(7);test_pause_playback();test_world_effect_playback();test_validation();test_scan_playback();test_terminal_mission_close();test_visibility_stream();test_legacy_and_input();
+    mach_leave();puts("Demo tools: uninterrupted clips, automatic save, old limit removal, 64-bit time, seek/dispatch, animation cadence and rewind, pauses, slide timer, validation, legacy input and isolation passed");
 }

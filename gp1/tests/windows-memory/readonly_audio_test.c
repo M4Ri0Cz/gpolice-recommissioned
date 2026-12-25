@@ -1,4 +1,4 @@
-#include "common/readonly_file.h"
+#include "../../../shared/readonly_file.h"
 #include <assert.h>
 #include <stdio.h>
 int wmain(int argc,wchar_t **wide){

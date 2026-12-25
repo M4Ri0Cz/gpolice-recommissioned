@@ -8,6 +8,7 @@
 uint32_t gp_render_texture_rgba(int w,int h,const uint8_t *p,size_t n,int nearest){(void)w;(void)h;(void)p;(void)n;(void)nearest;return 999;}
 int gp_render_texture_release(uint32_t id){(void)id;return 1;}
 int gp_render_texture_diffuse_smoke(uint32_t id,int value){(void)id;(void)value;return 1;}
+int gp_render_texture_tag(uint32_t t,unsigned tag){(void)t;(void)tag;return 1;}
 int gp_render_texture_hud(uint32_t t,unsigned w,unsigned h,unsigned p,int a){(void)t;(void)w;(void)h;(void)p;(void)a;return 1;}
 const char *gp_render_error(void){return "fixture";}
 #include "../src/render/engine_texture.c"

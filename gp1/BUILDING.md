@@ -1,8 +1,20 @@
 # Build and test the native Linux port
 
-**Windows fork:** use [the root Windows build guide](../BUILDING.md). The instructions below remain the Linux workflow.
+For the Windows GNU/UCRT presets use [the Windows procedure](../BUILDING.md)
+and [current integration scope](docs/WINDOWS-UPSTREAM1002.md). The native Linux
+instructions below are retained for their platform.
 
-This is the 6 December 2026 Beta 2 contributor source. Run the commands below from the `gp1/` directory. Work in your own checkout on x86-64 Linux. The instructions use Ubuntu or Linux Mint, Python 3.11 or newer, CMake 3.20 or newer, and an OpenGL-capable desktop for playing. Allow several GB for the disc import and generated code. The first build can take tens of minutes.
+
+Run the commands below from the `gp1/` directory. Work in your own checkout on x86-64 Linux. The instructions use Ubuntu or Linux Mint, Python 3.11 or newer, CMake 3.20 or newer, and an OpenGL-capable desktop for playing. Allow several GB for the disc import and generated code. The first build can take tens of minutes.
+
+## Updating an existing build
+
+For the [object projection correction](docs/NATIVE-PROJECTION.md#object-projection),
+regenerate the game code from the supported disc in a fresh build tree. Run
+`bash scripts/prepare-dev.sh` after bootstrap and disc import as described
+below, then configure and rebuild both players. Reusing a lift from before
+this change will fail verification. Keep any interrupted working tree for
+diagnosis and start again in a clean copy. [Check the result](docs/TESTING.md#object-projection).
 
 ## Set up a checkout
 
@@ -10,7 +22,7 @@ From `gp1/`, install the development dependencies and fetch the pinned Python pa
 
 ```sh
 sudo apt-get update
-sudo apt-get install git build-essential cmake python3 python3-venv libsdl2-dev libsdl2-ttf-dev libgl-dev zlib1g-dev genisoimage python3-pil fonts-dejavu-core
+sudo apt-get install git build-essential cmake python3 python3-venv libsdl2-dev libsdl2-ttf-dev libgl-dev zlib1g-dev genisoimage python3-pil python3-numpy ffmpeg fonts-dejavu-core
 python3 ../tools/prepare-contributor-fonts.py /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 sh scripts/bootstrap.sh
 ```
@@ -37,7 +49,52 @@ Preparation creates the startup snapshot, extracts the original configuration fo
 
 For ordinary edits to native C, rerun the CMake build. Rerun preparation after changing a translation or asset generator. Direct fixes to translated C will be lost at regeneration. A failed preparation can be rerun after correcting the error. If disc import failed, follow the importer’s diagnostic before selecting a new, empty import destination.
 
-The font helper prepares missing settings faces from the supplied TrueType font. The contributor INI selects original menu and HUD artwork so a developer can run the game using the disc alone. The player beta also has remastered menus, fonts, HUD and monitor art. The [art guides](assets/menus/README.md) describe the formats and builders. Work on the optional packs requires separately supplied assets.
+### Menu artwork and CRT
+
+The first native launch copies `config/GPoliceNative.ini` to `build/` if
+the profile is missing. New profiles start with `[Frontend] Style = recommissioned`.
+This selects the project's menu backgrounds and the animated CRT room.
+Existing profiles keep their choice. To opt in, set `Style = recommissioned`
+under `[Frontend]` in the active INI. Use `hd-4x3` for flat replacement
+menus or `original` for disc menus. Legacy rendering does not enable CRT.
+The contributor HUD stays on original artwork. The font helper prepares the
+settings typeface. The optional HD game font and HUD packs remain separate.
+
+*18 December 2026:* the template now sets `[HUD] Style = hd` too, and each HD
+choice needs its packs: HUD → HD needs `assets/hud/GPoliceHUD.bin`, Menus →
+HD 4:3 needs `assets/menus/GPoliceMenus.bin` and
+`assets/fonts/GPoliceMenuFonts.bin`, and Recommissioned also
+`assets/monitor/GPoliceMonitor.bin` and the OpenGL 3.0+ renderer. The steps
+below make the menu and monitor packs. The HUD pack and the menu font pack
+are made from the game's own artwork and are not in this repository, so a
+build from it greys out HUD → HD and the whole Menus row and shows the
+original HUD and menus, logging one `[presentation]` line for each, for
+example `[presentation] [Frontend] Style = recommissioned shows Original menus:
+Menu font pack missing: assets/fonts/GPoliceMenuFonts.bin`. With your own
+copies of those two packs in place, the HD HUD and the CRT room appear. The
+saved styles are never rewritten. [What each choice needs](docs/GRAPHICS-MENU.md#hd-presentation)
+
+`prepare-dev.sh` runs [the artwork build](scripts/prepare-presentation.sh).
+It uses Pillow for the [six menu images](assets/menus/README.md) and
+[monitor plate](assets/monitor/README.md), then FFmpeg and NumPy for the
+384-frame room loop. Both architectures share the three local packs. To
+upgrade an already prepared checkout, install the dependencies above and
+run these commands from `gp1/` before launching.
+
+```sh
+bash scripts/prepare-presentation.sh
+cmake -S . -B build
+cmake --build build --target config-test frontend-art-test frontend-background-test
+ctest --test-dir build --output-on-failure -R 'native-configuration|crt-monitor-assets|preserved-frontend-assets|native-frontend-(master-art|image-resources)'
+```
+
+Repeat the CMake and CTest commands with `build32` for a configured i686
+tree. If a checksum differs, preserve any local edits and move the affected
+pack aside before rebuilding. A missing or damaged monitor pack can prevent
+CRT startup *(until 18 December 2026; it now greys out Recommissioned and
+the game shows HD 4:3)*. Check the source files against their manifests and rerun the
+artwork build. Keep `build/` and `build32/` directly under `gp1/` so both
+players can find `assets/`.
 
 For a separate i686 build on a multilib host, pass `-DCMAKE_TOOLCHAIN_FILE=cmake/linux-i686.cmake` when configuring a new `build32/` directory. Build `gpolice-native` there and launch with `python3 scripts/play_native.py --32`. Select `--legacy` for the OpenGL 1.4+ profile.
 
@@ -62,6 +119,7 @@ The full CMake project and test sources are included. Use `ctest --test-dir buil
 | `config/` | Portable settings and recipes for the local disc-derived files |
 | `docs/`, `assets/` | Feature manuals, studies, developer history, art specifications and research |
 | `packaging/` | Linux installer source and maintainer instructions |
-| `notices/`, `third_party/smaa/` | Included license texts and attributions |
+| `notices/`, `../shared/smaa/` | Included license texts and attributions |
+| `../shared/` | Code and data both games use: the settings layout and body face, crash diagnostics, CRT geometry, OpenGL version tiers, the surface-mark rules and the pinned SMAA shader ([contents](../shared/README.md)) |
 
 [Historical project README](PORT-HISTORY.md) · [Current feature guides](docs/README.md) · [Contribution workflow](../CONTRIBUTING.md)

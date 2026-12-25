@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Guard/alias tests using isolated generated-text fixtures and original reads."""
 import argparse
-import hashlib
 import importlib.util
 from pathlib import Path
 import tempfile

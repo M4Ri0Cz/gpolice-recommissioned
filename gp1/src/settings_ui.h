@@ -1,7 +1,7 @@
 #ifndef GP_SETTINGS_UI_H
 #define GP_SETTINGS_UI_H
 #include <stdint.h>
-#include "../../gp2/native/common/settings_layout.h"
+#include "../../shared/settings_layout.h"
 #define GP_INK 0xe2edf3ffu
 #define GP_INK_HOT 0x85ccefffu
 #define GP_INK_DIM 0x8494a0ffu

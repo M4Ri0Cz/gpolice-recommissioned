@@ -1,0 +1,86 @@
+{
+  "format": "GPed",
+  "version": 2,
+  "environment": "City",
+  "vehicle": "Havoc",
+  "title": "Relay shift",
+  "logic": "custom",
+  "fill": null,
+  "script": "objective 1 \"Fly to the relay.\"\nobjective 2 \"Drive the Rhino to the depot.\"\nStartup\n  Appear fighter\n  Attack fighter player\n  ObjectiveAvailable 1\n  Move player approach\n  ActivateEvent land\n\nwhen land Proximity player approach 12000 18000 12000\n  Objective Done 1\n  ObjectiveAvailable 2\n  Transfer Rhino yard\n  Move player finish\n  ActivateEvent delivery\n\nwhen delivery Proximity player finish 15000 8000 12000\n  Objective Done 2\n",
+  "briefing": "Fly straight to the relay. Take charge of the Rhino and drive forward to the depot.",
+  "debrief": "Relay online. The convoy has reached the depot.",
+  "loadout": {},
+  "objects": {
+    "player": {
+      "x": 4063232,
+      "y": 16384,
+      "z": 4063232,
+      "yaw": 0
+    },
+    "approach": {
+      "name": "Relay approach",
+      "x": 4063232,
+      "y": 16384,
+      "z": 4103232,
+      "yaw": 0,
+      "kind": "point"
+    },
+    "yard": {
+      "name": "Motor pool",
+      "x": 4063232,
+      "y": 2048,
+      "z": 4106232,
+      "yaw": 0,
+      "kind": "point"
+    },
+    "finish": {
+      "name": "Depot",
+      "x": 4063232,
+      "y": 2048,
+      "z": 4149232,
+      "yaw": 0,
+      "kind": "point"
+    },
+    "fighter": {
+      "name": "Patrol",
+      "x": 4131232,
+      "y": 23000,
+      "z": 4108232,
+      "yaw": 0,
+      "kind": "actor",
+      "template": 27
+    }
+  },
+  "props": {
+    "relay": {
+      "name": "Relay tower",
+      "x": 4095232,
+      "y": 0,
+      "z": 4104232,
+      "yaw": 0,
+      "asset": "gp1/story/1/7936"
+    }
+  },
+  "cells": {},
+  "skies": {},
+  "gates": {},
+  "textures": {},
+  "districts": [
+    {
+      "name": "Central dome",
+      "kit": 0,
+      "x": 3670016,
+      "z": 3670016,
+      "columns": 6,
+      "rows": 6,
+      "ceiling": 196608,
+      "block": 0,
+      "sky": [
+        30,
+        0,
+        0
+      ],
+      "portals": []
+    }
+  ]
+}

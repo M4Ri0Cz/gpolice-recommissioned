@@ -57,17 +57,6 @@ static inline unsigned gp_strafe_sanitize_keys(unsigned *keys,unsigned left,unsi
     }
     return removed;
 }
-static inline void gp_binding_unique_mouse(unsigned *values,unsigned count) {
-    unsigned used=0;
-    for(unsigned i=0;i<count;++i) {
-        if(values[i]>10 || (values[i] && (used&(1u<<values[i])))) values[i]=0;
-        if(values[i]) used|=1u<<values[i];
-    }
-}
-static inline int gp_binding_mouse_down(unsigned binding,unsigned buttons,unsigned wheel) {
-    return (binding>=1 && binding<=8 && (buttons&(1u<<(binding-1)))) ||
-           (binding>=9 && binding<=10 && binding==wheel);
-}
 /* A fresh ordinary-flight sample seeds blocks; held menu/pause inputs require
    release. Poll failures suppress mouse only and cannot unblock held buttons. */
 struct gp_strafe_binding_gate { unsigned blocked_keys,blocked_mouse; int rearm,mouse_rearm; };

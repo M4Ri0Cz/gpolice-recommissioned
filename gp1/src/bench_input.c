@@ -22,7 +22,7 @@ typedef struct { step_kind kind; SDL_Scancode key; unsigned ms, every, timeout; 
 static step steps[MAX_STEPS];
 static unsigned step_count;
 static FILE *frames,*completion,*states;
-static SDL_atomic_t section_index,movie_seen,game_frames,menu_frames,window_id,started,failed;
+static SDL_atomic_t section_index,game_frames,menu_frames,window_id,started,failed;
 static SDL_atomic_t last_movie_ms,last_menu_ms;
 /* World waits (until-no-world, until-world): a game frame "draws the world"
  * when it issues at least world_threshold draw calls. The presentation side
@@ -44,10 +44,10 @@ static SDL_atomic_t virtual_ms,reads_since_present,stall_advances;
  * docs/GPU-RESIDENT-GEOMETRY.md#guest-dumps-at-an-equal-pace). The audio,
  * speech and 10 ms timer threads run in real time, so two builds of
  * different speed leave different guest memory even on the fixed clock. With
- * a pace, each gameplay frame's presentation waits until pace_ms of wall time
- * have passed since the previous one, so both builds show those threads the
- * same time per frame. The wait falls in the next frame's work_ms: not for
- * timing. Needs GP_BENCH_STEP_MS. */
+ * a pace, the gameplay presentation hook follows a nominal wall-clock schedule.
+ * Small overshoots shorten the next wait. Late frames restart the schedule.
+ * The wait falls in the next frame's work_ms: not for timing.
+ * Needs GP_BENCH_STEP_MS. */
 static unsigned pace_ms;
 static uint64_t pace_last;
 #include "bench_pace.inc"
@@ -204,7 +204,7 @@ static void capture(const step *s){
     }
     size_t bytes=(size_t)info.drawable_width*(size_t)info.drawable_height*3;
     uint8_t *pixels=malloc(bytes);
-    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(pixels);fprintf(stderr,"[bench] capture %s failed: readback\n",s->name);return;}
+    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(pixels);fprintf(stderr,"[bench] capture %s failed: readback: %s\n",s->name,gp_render_error());return;}
     char path[1024];FILE *f=NULL;
     if(snprintf(path,sizeof path,"%s/%s.ppm",dir,s->name)<(int)sizeof path)f=fopen(path,"wb");
     int ok=f&&fprintf(f,"P6\n%d %d\n255\n",info.drawable_width,info.drawable_height)>0&&fwrite(pixels,1,bytes,f)==bytes;
@@ -410,7 +410,7 @@ void gp_bench_configure(void){
         char *end=NULL;long v=strtol(pace_env,&end,10);
         if(*end||v<1||v>1000||!step_ms){fprintf(stderr,"GP_BENCH_PACE_MS must be a whole number of milliseconds from 1 to 1000, with GP_BENCH_STEP_MS\n");exit(2);}
         pace_ms=(unsigned)v;
-        fprintf(stderr,"[bench] wall-clock pace: each gameplay frame presented %u ms after the previous one at the earliest (not for timing)\n",pace_ms);
+        fprintf(stderr,"[bench] wall-clock pace: %u ms nominal gameplay interval (not for timing)\n",pace_ms);
     }
     if(frames||step_count||step_ms)gp_render_present_hook(presented);
 }

@@ -880,10 +880,6 @@ void fly_toward(Actor& actor,const SteeringTables& t,Vector destination,bool lan
         for (int axis=0;axis<3;++axis) m.velocity[axis]+=(*orbital_drift)[axis];
     }
 }
-void waypoint_tick(Actor& actor,const SteeringTables& t,Vector destination,bool landing,int now,
-                   const CollisionData* city,int region,unsigned& seed) {
-    run_clock(actor,now,[&](int) {fly_toward(actor,t,destination,landing,city,region,seed);});
-}
 }
 
 namespace woj::mission::steering {

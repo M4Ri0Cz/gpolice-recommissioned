@@ -38,6 +38,13 @@ python3 scripts/export_vehicle_shadows.py \
   --manifest evidence/vehicle-shadow-sources.json
 ```
 
+*Note of 18 December 2026: the exporter in this repository has no
+`--export-tools` option. It reads the archives with
+[bloom_resources.py](../scripts/bloom_resources.py), and also writes the two
+player shadow meshes, `src/render/shadows/models.h`, through
+[player_models.py](../scripts/player_models.py). Run it as
+`python3 scripts/export_vehicle_shadows.py --source local/oem-disc --output src/render/shadows/vehicle_sources.c --manifest evidence/vehicle-shadow-sources.json`.*
+
 It cross-checks SHP polygon corners against independently stored edge endpoints.
 Source scale is applied during export; the live component scale and orientation
 are applied when building its continuous XZ silhouette. Translation reuses the

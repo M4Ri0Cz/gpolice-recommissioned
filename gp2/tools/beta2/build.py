@@ -13,6 +13,7 @@ from zipfile import ZipFile, ZIP_STORED, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 GP2 = HERE.parents[1]
 GP1 = GP2.parent / "gp1"
+SHARED = GP2.parent / "shared"
 PUBLIC = "7e4b016ae1d584af90a57e71b8d98b9707380bde"
 PACKAGE = "gpolice-recommissioned_0.2.0-beta.2-1_all.deb"
 
@@ -31,13 +32,81 @@ def copy(source, dest):
 
 
 def export(repo, dest, temp):
+    """Extract the package's source paths from the public commit; True if it has shared/."""
+    # Since 17 December 2026 both games take their common code, SMAA included,
+    # from the top-level shared/ folder, and G-Police builds from gp1/ and
+    # shared/ alone. The pinned Beta 2 commit predates it: there SMAA is in each
+    # game's third_party/ and the settings faces are in gp2/native/common.
+    shared = subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{PUBLIC}:shared"],
+                            stderr=subprocess.DEVNULL).returncode == 0
     paths = ["gp1/" + name for name in ("CMakeLists.txt", "cmake", "disc-tables.sha256", "requirements.txt", "config",
-             "scripts", "src", "tests", "evidence", "third_party/smaa", "notices", "NOTICES.md", "assets/cockpit")]
-    paths += ["gp2/" + name for name in ("CMakeLists.txt", "cmake", "host", "native", "verification", "third_party",
+             "scripts", "src", "tests", "evidence", "notices", "NOTICES.md", "assets/cockpit")]
+    paths += ["gp2/" + name for name in ("CMakeLists.txt", "cmake", "host", "native", "verification",
               "play", "GPed", "pal_disc.py", "editor", "examples", "tools", "config")]
+    paths += ["shared"] if shared else ["gp1/third_party/smaa", "gp2/third_party"]
     subprocess.run(["git", "-C", repo, "archive", "-o", temp, PUBLIC, *paths], check=True)
     with tarfile.open(temp) as tar:
         tar.extractall(dest, filter="data")
+    return shared
+
+
+def overlay_custom_maps(second):
+    # The archived Beta 2 tree predates the combined map format. Stage the
+    # matched editor, player and native display dependencies before applying
+    # the existing Python 3.10 compatibility patch. Never package local caches.
+    copy(GP1 / "scripts/play_native.py", second.parent / "gp1/scripts/play_native.py")
+    for name in ("GPed", "play", "editor/style.css", "tools/install-app-shortcut.py",
+                 "verification/gped-model-view.py", "verification/gped-qt.py", "verification/gped-map-library.py", "verification/gped-graphics.py", "config/GPoliceWOJ.ini", "examples/gped/relay-shift.gped", "examples/gped/blackout-run.gped",
+                 "examples/gped/motorway-workshop.gped", "examples/gped/outer-beacon.gped", "verification/gped-custom-maps.py",
+                 "verification/gped-blocks.py", "verification/gped-block-catalogue.py", "verification/gped-block-transfer.py",
+                 "verification/gped-block-render.py", "verification/gped-block-parts.py",
+                 "verification/gped-block-qt.py", "verification/gped-motorway.cpp", "verification/gped-block-cities.py",
+                 "verification/evidence/gped-block-transfer-20261214.tsv",
+                 "docs/GPED-BLOCKS.md", "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md"):
+        copy(GP2 / name, second / name)
+    modules = """
+        actors asset_browser asset_thumbnails assets authoring build canvas catalogue condition_operands custom_browser custom_maps custom_ui
+        desktop_io display_style districts elevation graphics graphics_ui gtk_assets gtk_views libraries map_library media
+        block_library block_link block_mesh block_checks construction qt_blocks city_actions city_workshop qt_city
+        model_view mission opcodes operands orbital pal_action_operands perspective play_debug playview preview_graphics
+        preview_lighting private_display project qt_assets qt_common qt_dialogs qt_panels qt_play qt_studio qt_views
+        qt_workspace qt_world qt_links qt_results qt_panes qt_commands qt_chrome qt_theme navigation camera_bounds qt_camera qt_camera_input precision qt_precision qt_handles placement qt_placement recovery script_tools shared_action_operands stock_events terrain tool_icons view_units view_colours
+        wayland_play widgets window workspace
+    """
+    for module in modules.split():
+        name = f"editor/{module}.py"
+        copy(GP2 / name, second / name)
+    with (second / "CMakeLists.txt").open("a") as cmake:
+        cmake.write("\ninclude(native/mission/gped_preview.cmake)\n")
+    sources = """
+        mission_files.cpp mission_files.hpp scenario.cpp scenario.hpp session.cpp session.hpp
+        campaign_storage.py mission_loading.py world_assets.py collision_assets.py gped_connections.hpp steering_assets.py main.cpp hud.cpp urban_hud.cpp render.hpp render.cpp
+        bloom_catalog.cpp bloom_catalog.hpp bloom_catalog.inc bloom_catalog.py
+        display_config.cpp display_config.hpp flight_motion.hpp frame_interpolation.cpp
+        frame_interpolation.hpp frame_pacing.cpp frame_pacing.hpp frontend_blur.cpp
+        frontend_blur.hpp graphics.cpp graphics.hpp gamma_assets.py gped_preview.cpp gped_preview.cmake graphics_menu.cpp graphics_menu.hpp
+        graphics_page.cpp projected_shadow.hpp shadows.cpp shadows.hpp shutter_shader.hpp
+        tests/display_config.cpp
+    """
+    for name in sources.split():
+        copy(GP2 / "native/mission" / name, second / "native/mission" / name)
+
+
+def copy_pc_profile(first):
+    # The pinned source installer can have an older GP1 configuration reader.
+    # Keep its template consistent with that reader and GPed's feature check.
+    target = first / "config/GPoliceNative.ini"
+    copy(GP1 / "config/GPoliceNative.ini", target)
+    if '"Graphics","Effects"' not in (first / "src/config_schema.inc").read_text():
+        lines = target.read_text().splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            if line.partition("=")[0].strip() == "Effects":
+                start = i
+                while start and lines[start-1].startswith(";"):
+                    start -= 1
+                del lines[start:i+1]
+                target.write_text("".join(lines))
+                break
 
 
 def build(args):
@@ -53,7 +122,11 @@ def build(args):
         lib = deb / "usr/share/gpolice-recommissioned"
         tree = lib / "source"
         tree.mkdir(parents=True)
-        export(args.public, tree, work / "public.tar")
+        exported_shared = export(args.public, tree, work / "public.tar")
+        if not exported_shared:
+            # The overlaid sequel sources below include the shared headers.
+            copy(SHARED, tree / "shared")
+        overlay_custom_maps(tree / "gp2")
         subprocess.run(["patch", "--batch", "--fuzz=0", "-s", "-p1", "-d", tree, "-i", HERE / "python310.patch"], check=True)
         first, second = tree / "gp1", tree / "gp2"
         for location in (lib, first / "scripts", second / "editor"):
@@ -64,9 +137,15 @@ def build(args):
         copy(history / "disc_source.py", lib / "disc_source.py")
         for name in ("assets/controllers", "assets/fonts/GPoliceMenuFonts.bin", "assets/fonts/ui", "assets/hud/GPoliceHUD.bin",
                      "assets/menus/GPoliceMenus.bin", "assets/monitor/GPoliceMonitor.bin", "assets/monitor/GPoliceMonitor.motion",
-                     "assets/icons/gpolice-recomp.png", "assets/icons/gpolice-recomp.bmp", "config/GPoliceNative.ini"):
+                     "assets/icons/gpolice-recomp.png", "assets/icons/gpolice-recomp.bmp"):
             copy(GP1 / name, first / name)
-        for name in ("native/common/SettingsFont.bin", "native/common/SettingsTitles.bin", "native/mission/remaster_assets.py",
+        copy_pc_profile(first)
+        # The development checkout supplies the approved settings faces, where
+        # the exported build reads them.
+        faces = second / "native/common" if not exported_shared else None
+        copy(SHARED / "SettingsFont.bin", (faces or tree / "shared") / "SettingsFont.bin")
+        copy(GP1 / "src/SettingsTitles.bin", (faces or first / "src") / "SettingsTitles.bin")
+        for name in ("native/mission/remaster_assets.py",
                      "native/mission/hud_emblems.cpp", "native/mission/main.cpp",
                      "assets/fonts", "assets/icons", "tools/release-ui.sha256"):
             copy(GP2 / name, second / name)
@@ -116,7 +195,7 @@ def build(args):
         for name in ("gpolice-setup", "gpolice-play", "gpolice-woj", "gpolice-editor"):
             copy(HERE / "launcher", deb / "usr/bin" / name)
         for command,title,icon in (("gpolice-play","G-Police: Recommissioned","gp1/assets/icons/gpolice-recomp.png"),
-                              ("gpolice-woj","G-Police: Weapons of Justice",None),("gpolice-editor","GPed",None)):
+                              ("gpolice-woj","G-Police: Weapons of Justice",None)):
             desktop = deb / "usr/share/applications" / (command + ".desktop")
             desktop.parent.mkdir(parents=True, exist_ok=True)
             desktop.write_text(f"[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nIcon=" +

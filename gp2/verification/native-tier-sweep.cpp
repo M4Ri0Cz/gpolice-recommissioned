@@ -1,6 +1,6 @@
 // Private continuous-render catalogue fixture. Never reads player configuration.
 #include "session.hpp"
-#include "../native/common/opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include <SDL.h>
 #include <algorithm>
 #include <chrono>

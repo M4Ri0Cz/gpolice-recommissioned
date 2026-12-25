@@ -34,7 +34,6 @@ Checks before writing: the wing-edge vertices the joins use must exist in SHP
 import argparse
 import importlib.util
 import json
-import math
 from pathlib import Path
 import sys
 

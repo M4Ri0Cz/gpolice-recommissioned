@@ -18,8 +18,11 @@ class PlayView(Gtk.Box):
         self.surface.connect("button-press-event",lambda *_:self.focus())
         self.surface.set_can_focus(True)
         self.surface.connect("focus-in-event",lambda *_:self.focus())
-    def start(self):
+    def start(self, embedded=True):
         self.release();self.fallback=None
+        if not embedded:
+            self.fallback="Use Stop test in GPed to end the run."
+            return
         if Gdk.Display.get_default().__class__.__name__.endswith("WaylandDisplay"):
             try:
                 from wayland_play import WaylandPlay

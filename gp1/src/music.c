@@ -2,7 +2,7 @@
  * from the user's mixed-mode disc. No system mixer or optical device access. */
 #include "win32hle.h"
 #include "music.h"
-#include "common/readonly_file.h"
+#include "../../shared/readonly_file.h"
 #include <SDL2/SDL.h>
 #include <strings.h>
 #include <string.h>

@@ -126,8 +126,6 @@ Vector normalized(const SteeringTables&, Vector);
 Matrix direction_basis(const SteeringTables&,Vector);
 int next_random(unsigned& state);
 Target point_target(const SteeringTables&, Motion&, Vector delta,unsigned& random_seed,bool course_tested=true);
-void waypoint_tick(Actor&, const SteeringTables&, Vector destination,bool landing,int now,
-                   const CollisionData* world,int region,unsigned& random_seed);
 void run_clock(Actor&,int now,const std::function<void(int)>& callback,const OrbitalTiming* orbital=nullptr,
                const std::function<void(int)>& advance={});
 void fly_toward(Actor&,const SteeringTables&,Vector destination,bool landing,

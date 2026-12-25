@@ -1,10 +1,20 @@
 # Engine architecture and ownership
 
-Current object projection adds an arguments-only range helper before the
-existing setup loops in 48EF80 and 487988. It leaves guest register ownership
-and the native rendering architecture intact. The registered handoff count is
-159. [Projection range integration](LIGHT-STREAKS.md).
+The current Windows candidate takes the upstream three-unit projection guard,
+shared read-only helpers, C++17 surface marks and presentation fallback while
+preserving Windows host/guest and shutdown ownership.
+[Windows integration data flow and validation](WINDOWS-UPSTREAM1002.md).
 
+## Texture ownership · 14 December 2026
+
+The game thread owns the [queue's unused texture names](RENDER-THREAD.md#texture-name-pool).
+A synchronous reservation executes on the context owner. A successful delivery
+transfers ownership to a render target, a native image or another renderer
+resource. [Native handles](NATIVE-RENDERER.md#texture-name-checks) refer to
+generations of image slots. The [flight shutter](FLIGHT-BLUR.md#shutter-allocation)
+owns its temporary images directly. Releasing the shutter therefore does
+not retire a slot in the game's texture registry. Queue shutdown returns
+unused reservations with the context current.
 
 ## Ownership of high-density draw preparation — 8 November 2026
 

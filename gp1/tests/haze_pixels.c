@@ -25,6 +25,12 @@ static gp_haze_frame profile(void){gp_haze_frame f={.colour={64/255.f,0,0},.came
 static void check(unsigned samples){
  gp_render_options opt={.msaa=samples,.filter=GP_RENDER_NEAREST,.anisotropy=1};assert(gp_render_configure(&opt)&&gp_render_prepare_window());
  SDL_Window *w=SDL_CreateWindow("Private world haze fixture",0,0,320,240,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN);assert(w&&gp_render_open(w));
+ /* A driver that cannot allocate exactly this many samples (software Mesa gives
+  * 4 for 2) has the setting greyed out in the game, which never renders with it;
+  * skip that count the same way rather than fail (17 December 2026). */
+ if(samples&&!gp_render_msaa_supported((int)samples)){
+  gp_render_close();SDL_DestroyWindow(w);printf("SKIP haze pixels samples=%u: the driver cannot allocate exactly %u samples\n",samples,samples);return;
+ }
  float black[3]={0};gp_haze_frame f=profile();
  for(int region=0;region<3;region++){
   f.colour[0]=region==0?64/255.f:region==1?51/255.f:0;f.colour[1]=region?51/255.f:0;f.colour[2]=region==2?51/255.f:0;

@@ -22,11 +22,4 @@ int gp_shadow_project(const double source[][3], size_t count,
                       const int16_t receiver_basis[9],
                       int16_t xy[][2]);
 
-/* Returns1 and writes a positive-area triangle, reversing winding if needed.
- * Returns0 for invalid indices, repeated indices, or zero signed area, leaving
- * output unchanged. Input/output triangle may be the same array.
- */
-int gp_shadow_triangle(const int16_t xy[][2], size_t vertex_count,
-                       const uint16_t triangle[3], uint16_t output[3]);
-
 #endif

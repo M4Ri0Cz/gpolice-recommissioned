@@ -1,6 +1,6 @@
 // Graphics Setup uses the same 512 x 256 canvas and CRT pointer transform as Options.
 #include "main_menu.hpp"
-#include "../common/settings_layout.h"
+#include "../../../shared/settings_layout.h"
 #include <algorithm>
 #include <cmath>
 
@@ -9,7 +9,7 @@ namespace {
 using G=GraphicsMenu;
 constexpr int display_heading=-10,advanced_heading=-11,more_heading=-12;
 constexpr int rows[]={display_heading,G::window_mode,G::resolution,G::blur,G::blur_intensity,G::fov,G::vsync,G::aa,G::filtering,G::gamma,
-    advanced_heading,G::depth,G::bloom,G::intensity,G::shadows,G::opacity,G::haze,G::traffic,
+    advanced_heading,G::depth,G::bloom,G::intensity,G::shadows,G::opacity,G::haze,G::effects,G::traffic,
     more_heading,G::hud,G::menus,G::detail,G::unlocked,G::fps};
 constexpr int scroll_max=int(std::size(rows))-G::visible_rows;
 constexpr int row_y=GP_LIST_Y,pitch=GP_LIST_PITCH,track_length=pitch*G::visible_rows;
@@ -127,5 +127,11 @@ void MainMenu::graphics_view(Panel::Frontend& p) const {
     p.fills.push_back({465,row_y+(track_length-thumb_length)*graphics_top_/scroll_max,6,thumb_length,gold,1});
     p.hits.push_back({scrollbar,459,row_y,16,track_length});
     button(G::cancel,"Cancel",GP_CANCEL_X,GP_FOOTER_Y);button(G::ok,"OK",GP_OK_X,GP_FOOTER_Y);
+    // Why the highlighted HUD or Menus choice is greyed out, as in the first game.
+    if(selected_>G::preset && selected_<G::cancel) {
+        if(auto why=graphics_.hint(G::Row(selected_));!why.empty()) {
+            Panel::Frontend::Text hint{std::move(why),-1,GP_FOOTER_Y,false,dim};hint.size=10;p.text.push_back(std::move(hint));
+        }
+    }
 }
 }

@@ -348,7 +348,7 @@ void Renderer::urban_radar(const UrbanRadar& radar) const {
 void Renderer::flight_instruments(const Scenario& sc,const Flight& f,const Panel& p) const {
     if(f.inventory.vehicle==PlayerVehicle::corsair) {
         orbital_hud(sc,f,p);
-    } else {
+    } else if(!p.first_game_hud(f.inventory.vehicle)) {
         const auto family=f.inventory.vehicle==PlayerVehicle::venom?PlayerVehicle::havoc:f.inventory.vehicle;
         // The FT4 instrument palettes mark all visible texels for half blending.
         // Interface halo (docs/BLOOM.md#interface-bloom): these instrument
@@ -377,7 +377,13 @@ void Renderer::flight_instruments(const Scenario& sc,const Flight& f,const Panel
         }
     }
     scene_gl::interface_emission(SceneShader::hud_gain);
-    if(f.inventory.vehicle!=PlayerVehicle::corsair) {urban_instruments(sc,f,p);urban_radar(p.radar);}
+    if(f.inventory.vehicle!=PlayerVehicle::corsair) {
+        urban_instruments(sc,f,p);
+        const bool compact=p.first_game_hud(f.inventory.vehicle);
+        if(compact) {glPushMatrix();glTranslatef(32,10.4f,0);glScalef(.8f,.8f,1);}
+        urban_radar(p.radar);
+        if(compact)glPopMatrix();
+    }
     if(const auto* target=f.acquired_projection()) {
         const bool space=!world_.sky.stars.empty();
         const int side=std::size_t(target->id)<sc.actors.size() && sc.actors[target->id].target_known()?
@@ -513,7 +519,10 @@ void Renderer::hud(const Scenario& sc,const Flight& f,const Panel& p,bool colour
         label(p.screen==Screen::pause?"PAUSED":(sc.cinematic?"MOVIE COMPLETE":
               sc.result==MissionResult::success?"MISSION COMPLETE":"MISSION FAILED"),48,50);
         float y=73;
+        if(p.screen!=Screen::pause && sc.result==MissionResult::success && !p.custom_debrief.empty())
+            y=paragraph(p.custom_debrief.size()>160?p.custom_debrief.substr(0,157)+"...":p.custom_debrief,49,y,222)+5;
         for (size_t i=0;i<sc.objective.size();++i) {
+            if(sc.custom_required>=0 && y>173)break;
             if (sc.objective[i]==ObjectiveState::hidden || sc.objective_text[i].empty()) continue;
             if (sc.objective[i]==ObjectiveState::complete) glColor3f(.45f,.8f,.25f);
             else if (sc.objective[i]==ObjectiveState::failed) glColor3f(.95f,.2f,.1f);

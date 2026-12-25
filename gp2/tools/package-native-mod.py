@@ -29,16 +29,17 @@ def runtime_files():
     for build in ("build", "build32"):
         yield ROOT / build / "woj-native-mission"
         yield ROOT / build / "WOJMonitor.bin"
+        yield ROOT / build / "libgped-preview.so"
     for relative in ("play", "pal_disc.py", "config/GPoliceWOJ.ini", "docs/AUDIO-REMASTER.md"):
         yield ROOT / relative
-    for relative in ("GPed", "editor/style.css", "README.md", "docs/GPED.md", "docs/GPED-COMMANDS.md",
+    for relative in ("GPed", "editor/style.css", "README.md", "docs/GPED.md", "docs/GPED-IMPLEMENTATION.md", "docs/GPED-COMMANDS.md",
                      "docs/DEVELOPMENT.md", "docs/HANDOFF.md", "docs/MISSION-LOADING.md", "tools/install-app-shortcut.py", "tools/package-native-mod.py",
                      "tools/bundle-first-game-cockpit.py", "tools/import-hud-police-mark.py", "tools/import-loading-art.py",
                      "tools/import-loading-emblem.py", "tools/import-menu-art.py"):
         yield ROOT / relative
     yield from sorted((ROOT / "editor").glob("*.py"))
     yield from sorted((ROOT / "examples/gped").glob("*.gped"))
-    for check in ("language","command-matrix","iteration","display","package","gate-watch","orbital-demo"):
+    for check in ("language","command-matrix","iteration","display","workspace","package","custom-maps","graphics","map-library","gate-watch","orbital-demo"):
         yield ROOT / "verification" / f"gped-{check}.py"
     for evidence in sorted((ROOT / "verification/evidence").glob("*-gped*.json")):
         if not evidence.name.endswith("-release.json"):
@@ -83,7 +84,7 @@ def main():
                 "Open a terminal in the extracted directory and run ./play --menu "
                 "(or ./play --32 --menu for i686). Choose New Game for the remastered briefing. "
                 "See docs/AUDIO-REMASTER.md for controls and coverage.\n\n"
-                "Launch ./GPed for the map editor. See docs/GPED.md for GTK dependencies, "
+                "Both games are required to open and play custom maps in ./GPed. See docs/GPED.md for GTK dependencies, "
                 "setting game libraries and testing maps. Once the files are in their final location, run "
                 "python3 tools/install-app-shortcut.py to add GPed and the sequel to Applications > Games. "
                 "Rerun after moving the folder. Add only GPed with --app gped.\n")

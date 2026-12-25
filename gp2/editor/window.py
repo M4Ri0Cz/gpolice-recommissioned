@@ -10,96 +10,47 @@ import subprocess
 import sys
 import tempfile
 import recovery
+import graphics
+import map_library
 from gi.repository import GLib
 from widgets import *
-from perspective import Perspective
-from canvas import Plan,colour,text_at,PALETTE
-from media import ROOT, CELL, kit, resolve
-from project import load,save,create,entities,source,validate
-from terrain import cell_value,location,districts,detail_index
+from canvas import colour,text_at,PALETTE
+from media import ROOT, kit
+from project import load,save,entities,source,validate
+from custom_maps import custom_folder, require_games
+from terrain import location,districts
 from mission import parse, statement
-from orbital import scene as space_scene,compounds
+from orbital import compounds
 
-LAYERS=("Terrain","Actors","Waypoints","Scenery","Lamps","Gates","Links")
+from workspace import Workspace, LAYERS
 
-class Studio(Gtk.Window):
+from authoring import Authoring
+
+
+class Studio(Authoring, Gtk.Window):
+    @property
+    def axis_mode(self):return self.axis.get_active()
+
     def __init__(self,p,path=None):
         super().__init__(title="GPed");ui.install();ui.fit(self,1370,840)
-        self.p=p;self.path=path;self.saved=deepcopy(p);self.k=source(p)
+        self.p=p;self.path=path;self.campaign_slot=map_library.slot(path);self.saved=deepcopy(p);self.k=source(p)
         self.history=[];self.future=[];self.selected="player";self.selection=("player",);self.region_id=0
         self.tool="Select";self.snap=2048;self.grid_on=True;self.labels_on=True;self.include_donors=False
         self.visible=dict.fromkeys(LAYERS,True);self.locked=dict.fromkeys(LAYERS,False)
         self.asset=None;self.actor=None;self.actor_ref=None;self.child=None;self.run_dir=None;self.refreshing=False
         self.debug=None
+        self.graphics=graphics.read()
         self.recovery=recovery.Recovery()
         from playview import PlayView
         self.root_stack=Gtk.Stack();self.add(self.root_stack)
         outer=box(True,0);self.root_stack.add_named(outer,"editor")
         self.playview=PlayView(self);self.root_stack.add_named(self.playview,"test")
         self.root_stack.set_visible_child_name("editor");self.restart_requested=False
-        bar=pad(box(False,8),8);pack(outer,strip(bar));bar.set_name("command")
-        pack(bar,label("GPed","brand"));pack(bar,button("New",self.new,"Create a map  ·  Ctrl+N"))
-        pack(bar,button("Open",self.open,"Open project  ·  Ctrl+O"))
-        self.recover_button=pack(bar,button("Recover…",self.recover,"Open unsaved edits from an interrupted session"))
-        self.recover_button.set_no_show_all(True);self.recover_button.set_visible(bool(recovery.available()))
-        pack(bar,button("Save",self.save,"Save project  ·  Ctrl+S"));pack(bar,button("Save as",lambda:self.save(True)))
-        self.undo_btn=pack(bar,button("↶",lambda:self.undo(False),"Undo  ·  Ctrl+Z"))
-        self.redo_btn=pack(bar,button("↷",lambda:self.undo(True),"Redo  ·  Ctrl+Shift+Z"))
-        self.titlebar=pack(bar,label("","maptitle"),True);self.titlebar.set_xalign(.5)
-        pack(bar,button("Mission script",lambda:script_dialog(self)))
-        pack(bar,button("Check",self.check,"Validate project references, geometry and script"))
-        self.play_btn=pack(bar,button("▶  Play map",self.play,"Build and launch a private native playtest  ·  F5","primary"))
-        pane=pack(outer,Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL),True)
-        left=pad(box(True,8),12);pane.pack1(scrolled(left,202),False,True)
-        pack(left,label("Scene","subheading"))
-        self.region_choice=pack(left,Gtk.ComboBoxText());self.region_choice.connect("changed",self.region_changed)
-        self.search=pack(left,Gtk.SearchEntry());self.search.set_placeholder_text("Find object or ID");self.search.connect("search-changed",lambda *_:self.refresh_list())
-        self.list,self.list_store=listview();self.list.connect("row-activated",lambda *_:self.focus())
-        self.list.get_selection().set_mode(Gtk.SelectionMode.MULTIPLE)
-        self.list.get_selection().connect("changed",self.list_select);pack(left,scrolled(self.list,-1,96),True)
-        self.donors=pack(left,Gtk.CheckButton(label="Show kit actors and points"))
-        self.donors.connect("toggled",lambda w:self.toggle_donors(w.get_active()))
-        pack(left,label("Layers","subheading"));grid=pack(left,Gtk.Grid(column_spacing=10,row_spacing=2))
-        self.layer_eye={}
-        for i,name in enumerate(LAYERS):
-            eye=Gtk.CheckButton(label=name);eye.set_active(True);grid.attach(eye,0,i,1,1)
-            eye.connect("toggled",lambda w,n=name:self.layer_toggle(n,w.get_active(),False));self.layer_eye[name]=eye
-            if name=="Links":continue
-            lock=Gtk.ToggleButton(label="Lock");lock.get_style_context().add_class("tiny")
-            lock.connect("toggled",lambda w,n=name:self.layer_toggle(n,w.get_active(),True));grid.attach(lock,1,i,1,1)
-        right=Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL);pane.pack2(right,True,False)
-        center=box(True,0);right.pack1(center,True,False)
-        toolbar=pad(box(False,4),6);pack(center,strip(toolbar))
-        self.tools={}
-        for name in ("Select","Paint","Scenery","Actor","Waypoint","Lamp"):
-            b=Gtk.ToggleButton(label=name);pack(toolbar,b);b.connect("clicked",lambda w,n=name:self.set_tool(n) if not getattr(self,"switching_tool",False) else None);self.tools[name]=b
-        pack(toolbar,button("Fit",lambda:self.map.fit(),"Fit this dome  ·  Home"))
-        self.view_button=pack(toolbar,button("3D view",self.switch_view,"Switch between plan and perspective  ·  Tab","accent"))
-        self.flight_fog=pack(left,Gtk.CheckButton(label="Flight fog range"))
-        self.flight_fog.connect("toggled",lambda *_:self.perspective.queue_render())
-        self.stack=pack(center,Gtk.Stack(),True)
-        self.map=Plan(self);self.stack.add_named(self.map,"plan")
-        self.perspective=Perspective(self);self.pane3d=Gtk.Overlay();self.pane3d.add(self.perspective)
-        self.overlay=Gtk.DrawingArea();self.pane3d.add_overlay(self.overlay)
-        self.overlay.add_events(Gdk.EventMask.BUTTON_PRESS_MASK|Gdk.EventMask.BUTTON_RELEASE_MASK|
-                                Gdk.EventMask.POINTER_MOTION_MASK|Gdk.EventMask.SCROLL_MASK)
-        for event,handler in (("button-press-event",self.perspective.press),("button-release-event",self.perspective.release),
-                              ("motion-notify-event",self.perspective.motion),("scroll-event",self.perspective.scroll)):
-            self.overlay.connect(event,handler)
-        self.overlay.connect("draw",self.draw_overlay)
-        self.stack.add_named(self.pane3d,"3d");self.stack.set_visible_child_name("plan")
-        nav=pad(box(False,6),5);pack(center,strip(nav))
-        pack(nav,label("Snap"));snap=pack(nav,combo(["Free","512","2048","8192","16384","131072"],2))
-        snap.connect("changed",lambda w:setattr(self,"snap",0 if w.get_active()==0 else int(w.get_active_text())))
-        self.axis=pack(nav,combo(["Move XZ","Move X","Move Z"]))
-        for n,attr in (("Grid","grid_on"),("Labels","labels_on")):
-            cb=pack(nav,Gtk.CheckButton(label=n));cb.set_active(True);cb.connect("toggled",lambda w,a=attr:self.view_option(a,w.get_active()))
-        self.coords=pack(nav,label("","coords"),True);self.coords.set_xalign(1)
-        self.ins=pad(box(True,9),14)
-        right.pack2(scrolled(self.ins,244),False,True)
-        self.status=pack(outer,pad(label("","status"),6))
+        self.browsers = {}
+        self.workspace=Workspace(self,outer)
+        self.recover_button.set_sensitive(bool(recovery.available()))
         self.connect("key-press-event",self.key);self.connect("delete-event",self.closing)
-        self.connect("destroy",lambda *_:Gtk.main_quit())
+        self.connect("destroy",lambda *_:Gtk.main_quit() if Gtk.main_level() else None)
         self.connect("notify::scale-factor",lambda *_:self.scale_changed())
         self.workarea=None
         self.connect("configure-event",self.monitor_changed)
@@ -110,12 +61,27 @@ class Studio(Gtk.Window):
         if current!=self.workarea:
             self.workarea=current
             width,height=self.get_size()
-            if width>bounds.width or height>bounds.height:
+            if bounds.width>0 and bounds.height>0 and (width>bounds.width or height>bounds.height):
                 self.resize(min(width,bounds.width),min(height,bounds.height))
         return False
     def scale_changed(self):
-        self.queue_resize();self.map.queue_draw();self.perspective.queue_render()
+        self.queue_resize();self.workspace.redraw()
         if self.playview.window:self.playview.resize()
+    def graphics_settings(self):
+        from graphics_ui import configure
+        configure(self)
+    def custom_library(self):
+        if self.child:
+            self.notice("Stop the current playtest before changing maps.")
+            return
+        from custom_browser import choose
+        try:
+            selection = choose(self)
+            if selection and self.discard():
+                project, path, play = selection
+                self.install(project, path)
+                if play:self.play()
+        except (ValueError, OSError) as exc:self.error(exc)
     def editor_display(self):
         d=dialog("Editor display",self,410,180)
         body=pad(dialog_body(d),14);pack(body,label("Interface scale"))
@@ -131,11 +97,12 @@ class Studio(Gtk.Window):
         self.notice(str(e))
         d=Gtk.MessageDialog(transient_for=self,modal=True,message_type=Gtk.MessageType.ERROR,buttons=Gtk.ButtonsType.CLOSE,text="GPed")
         d.format_secondary_text(str(e));d.run();d.destroy()
-    def region(self):
-        regs=self.regions
-        return regs[self.region_id] if regs else None
     def reset_view(self):
+        self.close_browsers()
+        self.donors.set_no_show_all(True)
+        self.donors.set_visible(self.p["version"]==1)
         self.k=source(self.p);self.regions=districts(self.k,self.p);self.selected="player";self.selection=("player",);self.asset=None;self.actor=None;self.actor_ref=None
+        self.syncing_regions=True
         self.region_choice.remove_all()
         for i,r in enumerate(self.regions):
             name=self.p["districts"][i]["name"] if "districts" in self.p else f"Dome {i+1}"
@@ -143,68 +110,70 @@ class Studio(Gtk.Window):
         if not self.regions:self.region_choice.append_text("Orbital space")
         player=entities(self.p)["player"];where=location(self.regions,player["x"],player["z"])
         self.region_id=where[0] if where else 0;self.region_choice.set_active(self.region_id)
-        self.set_tool("Select");self.refresh();GLib.idle_add(self.map.fit)
-        if self.stack.get_visible_child_name()=="3d":self.perspective.frame("player")
+        self.syncing_regions=False
+        self.set_tool("Select");self.refresh();self.map.fit()
+        self.perspective.frame("player")
+        for view in self.elevations.values():view.pending_fit=True
         self.notice("Drag an object to move it. Middle-drag to pan. Scroll to zoom.")
     def switch_view(self):
-        if self.stack.get_visible_child_name()=="plan":
-            self.stack.set_visible_child_name("3d");self.view_button.set_label("Plan view")
-            self.set_tool("Select");self.perspective.frame(self.selected);self.perspective.grab_focus()
-            self.notice("3D camera   ·   Drag to look   ·   WASD move   ·   Q/E descend/rise   ·   Click a mesh or marker   ·   Shift-click extends selection")
+        active=self.workspace.active
+        if self.workspace.mode=="Single" and active in ("plan","3d"):
+            target="3d" if active=="plan" else "plan"
         else:
-            self.stack.set_visible_child_name("plan");self.view_button.set_label("3D view");self.map.grab_focus()
-            self.notice("Plan view   ·   Drag to move   ·   Middle-drag to pan   ·   Scroll to zoom")
+            names=self.workspace.visible_keys()
+            if len(names)==1:names=tuple(self.workspace.views)
+            target=names[(names.index(active)+1)%len(names)]
+        self.workspace.show_view(target)
     def draw_overlay(self,w,cr):
         if self.perspective.failure or self.perspective.get_error():
             text_at(cr,15,25,str(self.perspective.failure or self.perspective.get_error()),13,"#f5b785");return
-        for x,y,key,d in getattr(self.perspective,"pick",()):
-            if not 0<x<w.get_allocated_width() or not 0<y<w.get_allocated_height() or key not in self.scene:continue
-            o=self.scene[key];col=PALETTE[o.get("kind","prop")]
-            colour(cr,col);cr.new_path();cr.set_line_width(1.6*ui.factor);cr.arc(x,y,ui.size(7 if key in self.selection else 3),0,math.tau);cr.stroke()
-            if key==self.selected or (self.labels_on and (key in self.p["objects"] or key in self.p["props"])):
-                text_at(cr,x+ui.size(10),y,o["name"],ui.size(11),col,True)
+        width,height=w.get_allocated_width(),w.get_allocated_height()
+        labels=[]
+        for x,y,key,_ in getattr(self.perspective,"pick",()):
+            if not (0<x<width and 0<y<height and key in self.scene):continue
+            obj=self.scene[key]
+            col=PALETTE[obj.get("kind","prop")]
+            selected=key in self.selection
+            colour(cr,col);cr.new_path();cr.set_line_width(1.6*ui.factor);cr.arc(x,y,ui.size(7 if selected else 3),0,math.tau);cr.stroke()
+            if selected or (self.labels_on and any(key in self.p.get(table,{}) for table in ("objects","props","lamps","orbitals"))):
+                labels.append((selected,obj["name"],x,y,col))
+        occupied=[]
+        for selected,name,x,y,col in sorted(labels,key=lambda row:not row[0]):
+            cr.set_font_size(ui.size(11))
+            sw=cr.text_extents(name).width+ui.size(12)
+            left=max(0,min(x+ui.size(10),width-sw))
+            top=max(0,min(y-ui.size(13),height-ui.size(18)))
+            if not selected and any(abs(top-t)<ui.size(17) and left<r and left+sw>l for l,t,r in occupied):continue
+            occupied.append((left,top,left+sw))
+            colour(cr,"#13212c",.9);cr.rectangle(left,top,sw,ui.size(17));cr.fill()
+            text_at(cr,left+ui.size(4),top+ui.size(12),name,ui.size(11),col,selected)
     def region_changed(self,w):
         if w.get_active()<0:return
         self.region_id=w.get_active()
-        if hasattr(self,"scene"):self.refresh();self.map.fit()
-    @staticmethod
-    def layer(o):
-        return {"player":"Actors","actor":"Actors","point":"Waypoints","prop":"Scenery","gate":"Gates","lamp":"Lamps","compound":"Scenery"}[o.get("kind","prop")]
-    def shown(self,o):
-        if not self.visible[self.layer(o)]:return False
-        where=location(self.regions,o["x"],o["z"])
-        if where and where[0]!=self.region_id:return False
-        return True
+        if hasattr(self,"scene") and not getattr(self,"syncing_regions",False):
+            self.refresh();self.map.fit()
+            for view in self.elevations.values():view.pending_fit=True;view.queue_draw()
     def layer_toggle(self,name,val,lock):
         (self.locked if lock else self.visible)[name]=val;self.refresh()
     def toggle_donors(self,val):
         self.include_donors=val;self.refresh()
     def view_option(self,key,val):
-        setattr(self,key,val);self.map.queue_draw()
+        setattr(self,key,val);self.workspace.redraw()
     def refresh(self):
-        self.regions=districts(self.k,self.p)
-        all_objects=entities(self.p)
-        self.links=[]
-        if self.p["logic"]=="custom":
-            used={"player",*self.p["objects"]}
-            for row in self.p["script"].splitlines():
-                try:w=statement(row)
-                except ValueError:continue
-                refs=[t for t in w if t in all_objects];used.update(refs)
-                if len(refs)>=2:self.links.append(tuple(refs[:2]))
-            if not self.include_donors:all_objects={i:o for i,o in all_objects.items() if i in used}
-        self.scene={**space_scene(self.k,self.p),**all_objects,**self.p["props"],**self.p.get("lamps",{})}
-        for i,r in enumerate(self.regions):
-            for kind,raw in (("gate",r.gate_records),("exit",r.link_records)):
-                for j,values in enumerate(struct.iter_unpack("<3iBBH",raw)):
-                    key=f"{i}/{kind}/{j}";x,y,z,width,dest,yaw=self.p["gates"].get(key,values)
-                    self.scene["@"+key]=dict(kind="gate",name=f"{'Entrance' if kind=='gate' else 'Exit'} {j+1}",x=x,y=y,z=z,yaw=yaw,width=width,dest=dest)
+        for view in self.elevations.values():
+            if view.drag:view.cancel()
+        self.rebuild_scene()
         self.undo_btn.set_sensitive(bool(self.history));self.redo_btn.set_sensitive(bool(self.future))
         self.selection=tuple(k for k in self.selection if k in self.scene and self.shown(self.scene[k]))
         self.selected=self.selection[-1] if self.selection else None
-        self.titlebar.set_text(self.p["title"]+("  •" if self.p!=self.saved else ""))
+        map_title = self.p["title"] + ("  •" if self.p != self.saved else "")
+        self.map_title.set_text(map_title)
+        self.map_title.set_tooltip_text(map_title)
         self.set_title(f'{self.p["title"]} — GPed')
-        self.refresh_list();self.inspector();self.map.queue_draw();self.perspective.queue_render()
+        self.refresh_list();self.inspector();self.workspace.update()
+        for browser in self.browsers.values():
+            if browser.scope.get_active_text() == "Used in map":
+                browser.refresh()
     def refresh_list(self):
         self.refreshing=True;self.list_store.clear();query=self.search.get_text().strip().lower()
         for key,o in self.scene.items():
@@ -222,15 +191,14 @@ class Studio(Gtk.Window):
         self.selection=tuple(dict.fromkeys(k for k in keys if k in self.scene))
         self.selected=self.selection[-1] if self.selection else None
         if sync:self.refresh_list()
-        self.inspector();self.map.queue_draw();self.perspective.queue_render()
-    def pick_object(self,key,extend=False):
-        if extend and key:
-            self.select_many([k for k in self.selection if k!=key] if key in self.selection else [*self.selection,key])
-        elif not extend:self.select(key)
+        self.inspector();self.workspace.selection_changed()
     def focus(self):
         o=self.scene.get(self.selected)
         self.perspective.frame(self.selected)
-        if o:self.map.cx=o["x"];self.map.cz=o["z"];self.map.zoom=max(self.map.zoom,.003);self.map.queue_draw()
+        if o:
+            self.map.pending_fit=False
+            self.map.cx=o["x"];self.map.cz=o["z"];self.map.zoom=max(self.map.zoom,.003);self.map.queue_draw()
+            for view in self.elevations.values():view.frame(o)
     def frame_reference(self,key):
         o=entities(self.p).get(key)
         if not o:return
@@ -239,27 +207,9 @@ class Studio(Gtk.Window):
         if where:self.region_choice.set_active(where[0])
         self.layer_eye[self.layer(o)].set_active(True)
         self.search.set_text("");self.select(key);self.focus()
-    def change(self,fn):
-        new=deepcopy(self.p)
-        try:fn(new);validate(new)
-        except (ValueError,KeyError,IndexError,TypeError,OSError,struct.error) as exc:self.error(exc);return False
-        if new!=self.p:
-            self.history.append(self.p);self.history=self.history[-80:];self.p=new;self.future.clear()
-            self.backup()
-        self.refresh();return True
-    def undo(self,redo):
-        a,b=(self.future,self.history) if redo else (self.history,self.future)
-        if a:
-            b.append(self.p);self.p=a.pop();self.sync_regions(self.region_id);self.refresh()
-            self.backup()
-    def backup(self):
-        try:
-            if self.p==self.saved:self.recovery.clear()
-            else:self.recovery.write(self.p)
-        except OSError as exc:self.notice(f"Unsaved recovery copy unavailable: {exc}")
     def recover(self):
         files=recovery.available()
-        if not files:self.recover_button.hide();return
+        if not files:self.recover_button.set_sensitive(False);return
         d=dialog("Recover unsaved map",self,560,240)
         titles=[]
         for path in files:
@@ -286,84 +236,34 @@ class Studio(Gtk.Window):
                 b.set_active(n==name)
         self.switching_tool=False
         if hasattr(self,"scene"):self.inspector();self.map.queue_draw()
-    def snapped(self,x,z):
-        s=self.snap
-        return (int(round(x/s)*s),int(round(z/s)*s)) if s else (x,z)
-    def next_id(self,p,prefix):
-        used={*entities(p),*p["props"],*p.get("lamps",{})};i=1
-        while prefix+str(i) in used:i+=1
-        return prefix+str(i)
-    def place(self,x,z):
-        layer={"Paint":"Terrain","Scenery":"Scenery","Actor":"Actors","Waypoint":"Waypoints","Lamp":"Lamps"}[self.tool]
-        if self.locked[layer] or not self.visible[layer]:self.notice(f"Show and unlock {layer} to place here.");return
-        if self.tool=="Paint":
-            hit=location(self.regions,x,z)
-            if hit and hit[0]==self.region_id:
-                reg,cell=hit;key=f"{reg}/{cell}"
-                scale=getattr(self,"paint_scale",0)
-                def stamp(p):
-                    if scale==0:
-                        p["cells"][key]=[self.brush,self.turn,self.rise]
-                        p.get("details",{}).pop(key,None)
-                    else:
-                        m,f=detail_index(self.k,p,reg,cell,x,z,self.regions)
-                        changes=p.setdefault("details",{}).setdefault(key,{})
-                        if scale==1:
-                            for i in range(4):changes.pop(f"f/{m}/{i}",None)
-                            changes[f"m/{m}"]=[self.medium,self.turn,self.rise]
-                        else:
-                            changes[f"f/{m}/{f}"]=[self.fine,self.turn,self.over_height,self.over,self.over_turn]
-                self.change(stamp)
-            return
-        x,z=self.snapped(x,z)
-        if self.tool=="Scenery" and not self.asset:
-            self.choose_asset();return
-        if self.tool=="Actor" and self.actor is None:self.choose_actor();return
-        prefix={"Scenery":"prop","Actor":"actor","Waypoint":"point","Lamp":"lamp"}[self.tool]
-        key=self.next_id(self.p,prefix)
-        o=dict(name=key,x=x,y=getattr(self,"place_y",0),z=z,yaw=0)
-        def add(p):
-            if self.tool=="Scenery":
-                k,rid=resolve(self.asset,"SHP");p["props"][key]={**o,"asset":self.asset,"name":k.label(rid)}
-            elif self.tool=="Lamp":
-                p.setdefault("lamps",{})[key]={**o,"kind":"lamp","colour":32767,"radius":16384}
-            elif self.tool=="Actor":
-                p["objects"][key]={**o,"kind":"actor","template":self.actor}
-                if self.actor_ref:
-                    p["objects"][key].update(donor_actor=self.actor_ref, name=self.actor_ref)
-                if p["logic"]=="custom":p["script"]=self.at_start(p["script"],f"Appear {key}")
-            else:p["objects"][key]={**o,"kind":"point"}
-        if self.change(add):self.select(key);self.notice(f"Placed {key}. Select to inspect or move it.")
-    @staticmethod
-    def at_start(script,action):
-        lines=script.splitlines()
-        for i,line in enumerate(lines):
-            if statement(line)==["start"]:lines.insert(i+1,"  "+action);break
-        return "\n".join(lines)+"\n"
-    def edit_object(self,p,key,values):
-        if key.startswith("@"):
-            o=dict(self.scene[key],**values);p["gates"][key[1:]]=[o[f] for f in ("x","y","z","width","dest","yaw")]
-        elif key in compounds(self.k):p.setdefault("orbitals",{}).setdefault(key,{}).update(values)
-        elif key in p.get("lamps",{}):p["lamps"][key].update(values)
-        elif key in p["props"]:p["props"][key].update(values)
-        else:p["objects"].setdefault(key,{}).update(values)
-    def move_selected(self,x,z):
-        key=self.selected
-        if key in self.scene:
-            obj=self.scene[key];axis=self.axis.get_active()
-            self.translate(0 if axis==2 else x-obj["x"],0,0 if axis==1 else z-obj["z"])
-    def translate(self,dx,dy,dz):
-        if not self.selection or any(self.locked[self.layer(self.scene[k])] for k in self.selection):
-            self.notice("Unlock all selected layers to move this selection.");return
-        def apply(p):
-            for key in self.selection:
-                obj=self.scene[key]
-                self.edit_object(p,key,{a:obj[a]+d for a,d in zip("xyz",(dx,dy,dz)) if d})
-        if dx or dy or dz:self.change(apply)
+    def close_browsers(self):
+        for browser in self.browsers.values():
+            browser.dispose()
+        self.browsers.clear()
+
+    def browse(self, mode, target=None):
+        from gtk_assets import Browser
+
+        key = "SHP" if mode == "Replace" else mode
+        browser = self.browsers.get(key)
+        if browser and (browser.mode, browser.target) != (mode, target):
+            browser.dispose()
+            browser = None
+        if not browser:
+            browser = self.browsers[key] = Browser(self, mode, target)
+        else:
+            browser.refresh()
+        browser.present()
+        return browser
+
     def choose_asset(self):
-        a=AssetChooser(self,"SHP").run()
-        if a:self.asset=a;self.inspector()
+        return self.browse("SHP")
+
     def choose_actor(self):
+        return self.browse("actor")
+
+    def campaign_actor(self):
+        # The original kit picker also exposes non-transferable campaign roles.
         from actors import mapping, link_actor
         from assets import AssetBank
         from media import media_key
@@ -421,19 +321,6 @@ class Studio(Gtk.Window):
         if d.run()==Gtk.ResponseType.OK and current:
             self.actor,self.actor_ref=current["template"],current["ref"]
         d.destroy();self.inspector()
-    def duplicate(self):
-        keys=list(self.selection);copies=[]
-        if not keys:return
-        if any(self.locked[self.layer(self.scene[k])] or self.scene[k].get("kind") in ("gate","player","compound") for k in keys):
-            self.notice("Choose unlocked actors, points, scenery or lamps to duplicate.");return
-        def apply(p):
-            for key in keys:
-                o=self.scene[key];new=self.next_id(p,"copy");copies.append(new)
-                target="lamps" if key in p.get("lamps",{}) else "props" if key in p["props"] else "objects"
-                values=dict(o,x=o["x"]+(self.snap or 2048),name=o["name"][:95]+" copy")
-                p[target][new]=values
-                if values.get("kind")=="actor" and p["logic"]=="custom":p["script"]=self.at_start(p["script"],f"Appear {new}")
-        if self.change(apply):self.select_many(copies)
     def import_group(self):
         path=self.choose_file(False)
         if not path:return
@@ -448,51 +335,6 @@ class Studio(Gtk.Window):
         d.add_button("Place group",Gtk.ResponseType.OK);d.show_all()
         reply=d.run();name=choices.get_active_text();d.destroy()
         if reply==Gtk.ResponseType.OK:self.place_group(donor,name)
-    def place_group(self,donor,name):
-        members=donor["placement_groups"][name]
-        records={**entities(donor),**donor["props"],**donor.get("lamps",{})}
-        target=self.scene.get(self.selected) or entities(self.p)["player"]
-        copies=[]
-        def apply(p):
-            if any(k not in records or records[k].get("kind")=="player" for k in members):
-                raise ValueError("Import groups of scenery, lamps, actors or waypoints. Player starts and orbital compounds belong to their kit.")
-            first=records[members[0]]
-            for key in members:
-                item=records[key];kind=item.get("kind")
-                layer=self.layer(item)
-                if self.locked[layer] or not self.visible[layer]:raise ValueError(f"Show and unlock {layer} before importing.")
-                if kind=="actor" and any(donor[field]!=p[field] for field in ("game","category","mission")):
-                    raise ValueError("Import actors into a map built from the same game and mission kit.")
-                if kind=="lamp" and not self.k.grid:raise ValueError("Import city lamps into an urban kit.")
-                table="props" if key in donor["props"] else "lamps" if kind=="lamp" else "objects"
-                new=self.next_id(p,"copy");copies.append(new)
-                values={**item,**{a:target[a]+item[a]-first[a] for a in "xyz"}}
-                if kind=="point":values.pop("template",None)
-                p.setdefault(table,{})[new]=values
-                if kind=="actor" and p["logic"]=="custom":p["script"]=self.at_start(p["script"],f"Appear {new}")
-            groups=p.setdefault("placement_groups",{});new_name=name;number=2
-            while new_name in groups:
-                suffix=f" ({number})";new_name=name[:80-len(suffix)]+suffix;number+=1
-            groups[new_name]=copies
-        if self.change(apply):self.select_many(copies);self.focus()
-    def delete(self):
-        keys=set(self.selection)
-        if not keys or any(self.locked[self.layer(self.scene[k])] for k in keys):return
-        if any(k in self.k.entities or k in compounds(self.k) or k.startswith("@") for k in keys):
-            self.notice("Delete works on project additions. The selection includes a kit placement.");return
-        def remove(p):
-            for key in keys:
-                table=p["lamps"] if key in p.get("lamps",{}) else p["props"] if key in p["props"] else p["objects"]
-                del table[key]
-            for name,members in list(p.get("placement_groups",{}).items()):
-                rest=[k for k in members if k not in keys]
-                if rest:p["placement_groups"][name]=rest
-                else:del p["placement_groups"][name]
-            def retained(line):
-                words=statement(line)
-                return not(len(words)==2 and words[0]=="deploy" and words[1] in keys)
-            p["script"]="\n".join(line for line in p["script"].splitlines() if retained(line))+"\n"
-        if self.change(remove):self.select(None)
     def spin(self,parent,name,value,lo,hi,step=1):
         row=pack(parent,box());pack(row,label(name),True);w=Gtk.SpinButton.new_with_range(lo,hi,step);w.set_value(value);w.set_width_chars(8);pack(row,w);return w
     def inspector(self):
@@ -530,6 +372,8 @@ class Studio(Gtk.Window):
             if self.tool=="Scenery":
                 pack(i,label(self.asset or "Choose a model from either game."))
                 pack(i,button("Browse scenery…",self.choose_asset))
+                if self.asset:
+                    pack(i,button("View in 3D…",lambda:view_model(self,self.asset)))
             elif self.tool=="Actor":
                 pack(i,label(self.actor_ref or "Template "+str(self.actor) if self.actor is not None else "Choose a vehicle or mission actor."))
                 pack(i,button("Browse actors…",self.choose_actor))
@@ -570,6 +414,7 @@ class Studio(Gtk.Window):
             apply=pack(i,button("Apply properties",commit));apply.set_sensitive(not self.locked[self.layer(o)])
             if self.selected in self.p["props"]:
                 pack(i,label(o["asset"],"coords"))
+                pack(i,button("View in 3D…",lambda:view_model(self,o["asset"])))
                 pack(i,button("Replace model…",self.replace_prop))
             pack(i,button("Frame selection",self.focus))
             if o.get("kind") not in ("gate","player","compound"):
@@ -578,29 +423,17 @@ class Studio(Gtk.Window):
             if o.get("kind") in ("player","actor") and self.p["logic"]=="custom":
                 pack(i,button("Set navigation target…",lambda:self.link(key)))
         else:pack(i,label("Select an object to edit its placement and properties."))
-        if self.p.get("placement_groups"):
-            groups=pack(i,combo(sorted(self.p["placement_groups"])))
-            def recall():
-                keys=self.p["placement_groups"][groups.get_active_text()]
-                if any(k in self.k.entities and k not in self.scene for k in keys):self.donors.set_active(True)
-                first=self.scene[keys[0]];where=location(self.regions,first["x"],first["z"])
-                if where:self.region_choice.set_active(where[0])
-                for layer in {self.layer(self.scene[k]) for k in keys}:self.layer_eye[layer].set_active(True)
-                self.select_many(keys);self.focus()
-            pack(i,button("Select placement group",recall))
-        pack(i,Gtk.Separator());pack(i,label("Map","subheading"))
-        pack(i,label(("G-Police" if self.p["game"]=="gp1" else "Weapons of Justice")+f'  ·  {self.p["category"].title()} {self.p["mission"]}',"coords"))
-        pack(i,button("Mission settings…",self.settings))
-        pack(i,button("Import placement group…",self.import_group))
-        if self.region():pack(i,button("Domes and gates…",self.domes))
-        else:pack(i,button("Orbital sectors…",self.orbital_sectors))
-        pack(i,button("Transfer material…",self.material))
-        pack(i,button("Game libraries…",self.libraries))
         if self.selected in self.scene:
             pack(i,button("Find script uses",lambda:script_dialog(self,reference=self.selected)))
-        pack(i,button("Editor display…",self.editor_display))
-        pack(i,button("Mission debugger…",self.debugger))
         self.ins.show_all()
+    def recall_group(self):
+        keys=self.p.get("placement_groups",{}).get(self.workspace.groups.get_active_text(),[])
+        if not keys:return
+        if any(k in self.k.entities and k not in self.scene for k in keys):self.donors.set_active(True)
+        first=self.scene[keys[0]];where=location(self.regions,first["x"],first["z"])
+        if where:self.region_choice.set_active(where[0])
+        for layer in {self.layer(self.scene[k]) for k in keys}:self.layer_eye[layer].set_active(True)
+        self.select_many(keys);self.focus()
     def debugger(self):
         from play_debug import show
         show(self)
@@ -627,17 +460,12 @@ class Studio(Gtk.Window):
         d.destroy()
     def replace_prop(self):
         if self.locked["Scenery"]:return
-        a=AssetChooser(self,"SHP").run()
-        if a:self.change(lambda p:p["props"][self.selected].update(asset=a))
+        return self.browse("Replace", self.selected)
     def material(self):
-        target=AssetChooser(self,"TEX",self.k)
-        for w in (target.game,target.route,target.num):w.set_sensitive(False)
-        target.d.set_title("Choose the map material to replace")
-        old=target.run()
-        if not old:return
-        other=AssetChooser(self,"TEX");other.d.set_title("Choose the replacement from either game")
-        new=other.run()
-        if new:self.change(lambda p:p["textures"].update({old.split("/")[-1]:new}))
+        slot = MaterialChooser(self).run()
+        if slot is not None:
+            return self.browse("TEX", slot)
+
     def blocks(self):
         from canvas import tile_image
         d=dialog("Terrain blocks",self,700,490);flow=Gtk.FlowBox();flow.set_max_children_per_line(8)
@@ -652,12 +480,14 @@ class Studio(Gtk.Window):
             flow.add(b)
         pack(d.get_content_area(),scrolled(flow),True);d.show_all();d.run();d.destroy();self.inspector()
     def sync_regions(self,idx):
+        self.syncing_regions=True
         self.regions=districts(self.k,self.p);self.region_choice.remove_all()
         for n,r in enumerate(self.regions):
             name=self.p["districts"][n]["name"] if "districts" in self.p else f"Dome {n+1}"
             self.region_choice.append_text(f"{name}   ·   {r.columns} × {r.rows}")
         if not self.regions:self.region_choice.append_text("Orbital space")
         self.region_id=min(idx,max(0,len(self.regions)-1));self.region_choice.set_active(self.region_id)
+        self.syncing_regions=False
     def orbital_sectors(self):
         from orbital import layout, sky_kits
         rows = deepcopy(layout(self.k, self.p))
@@ -677,7 +507,7 @@ class Studio(Gtk.Window):
         show_reach(fields["radius"])
         pack(body, label("Sky background"))
         sky = pack(body, combo(labels))
-        pack(body, label("Star catalogue · all PAL orbital kits share 371 stars"))
+        pack(body, label("Star catalogue · orbital backgrounds share 371 stars"))
         stars = pack(body, combo(labels))
         remove = d.add_button("Remove sector", 2)
         apply = d.add_button("Apply", Gtk.ResponseType.OK)
@@ -743,9 +573,15 @@ class Studio(Gtk.Window):
         elif result==2:self.change(lambda p:connect(p,self.k,self.region_id,dest.get_active(),wall.get_active(),h.get_value_as_int()))
         d.destroy()
     def settings(self):
+        if self.p["version"]>=2:
+            from custom_ui import settings
+            try:settings(self)
+            except (ValueError,OSError) as exc:self.error(exc)
+            return
         d=dialog("Mission settings",self);b=pad(dialog_body(d),14);b.set_spacing(8)
         pack(b,label("Mission title"));title=pack(b,Gtk.Entry());title.set_text(self.p["title"])
-        pack(b,label("Briefing"));brief=Gtk.TextView();brief.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        caption = "Briefing (leave empty to use retail text with original events)" if map_library.slot(self.path) else "Briefing"
+        pack(b,label(caption));brief=Gtk.TextView();brief.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         brief.get_buffer().set_text(self.p["briefing"]);pack(b,scrolled(brief,-1,85),True)
         logic=pack(b,combo(["Custom mission events","Original mission events"],int(self.p["logic"]=="original")))
         sky=None
@@ -766,7 +602,7 @@ class Studio(Gtk.Window):
     def check(self):
         try:
             from build import linked_assets
-            validate(self.p);bank=linked_assets(self.p)
+            require_games(editor=True);validate(self.p);bank=linked_assets(self.p)
             self.notice(f"Check passed  ·  {len(self.p['props'])} placed props  ·  {len(self.p['cells'])} painted cells  ·  {len(bank.changed)} linked resources")
         except Exception as e:self.error(e)
     def discard(self):
@@ -776,35 +612,46 @@ class Studio(Gtk.Window):
         result=d.run();d.destroy()
         return result==Gtk.ResponseType.NO or (result==Gtk.ResponseType.YES and self.save())
     def new(self):
-        d=dialog("Create map",self);b=pad(dialog_body(d),14);b.set_spacing(7)
-        g=pack(b,combo(["G-Police","G-Police 2 · Weapons of Justice"],1))
-        cat=pack(b,combo(["Story mission kit","Bonus mission kit"]))
-        n=self.spin(b,"Mission",1,1,30)
-        def update(*_):
-            pc=g.get_active()==0;cat.set_sensitive(not pc);n.set_range(1,35 if pc else 15 if cat.get_active() else 30)
-        g.connect("changed",update);cat.connect("changed",update)
-        mode=pack(b,combo(["New mission on source terrain","New mission with a cleared city","Edit original mission"]))
-        pack(b,label("A kit supplies the native vehicle, sounds, road blocks and actor templates."))
-        d.add_button("Create",Gtk.ResponseType.OK);d.show_all();result=d.run()
+        if self.child:
+            self.notice("Stop the current playtest before changing maps.")
+            return
+        from custom_ui import create_dialog
         try:
-            if result==Gtk.ResponseType.OK:
-                p=create("gp1" if g.get_active()==0 else "gp2",int(n.get_value()),"bonus" if cat.get_active() and g.get_active() else "story",
-                         original=mode.get_active()==2,blank=mode.get_active()==1)
-                if mode.get_active()==1 and not source(p).regions:raise ValueError("Choose an urban mission for a cleared city")
-                validate(p)
-                if self.discard():self.install(p,None)
-        except Exception as e:self.error(e)
-        d.destroy()
+            p=create_dialog(self)
+            if p and self.discard():self.install(p,None)
+        except (ValueError,OSError) as exc:self.error(exc)
     def install(self,p,path):
         self.debug=None
         self.recovery.clear()
-        self.p=p;self.path=path;self.saved=deepcopy(p);self.history=[];self.future=[];self.reset_view()
+        self.p=p;self.path=path;self.campaign_slot=map_library.slot(path);self.saved=deepcopy(p);self.history=[];self.future=[];self.reset_view()
     def choose_file(self,writing):
         action=Gtk.FileChooserAction.SAVE if writing else Gtk.FileChooserAction.OPEN
         d=Gtk.FileChooserDialog(title="Save map" if writing else "Open map",transient_for=self,action=action)
         d.add_button("Cancel",Gtk.ResponseType.CANCEL);d.add_button("Save" if writing else "Open",Gtk.ResponseType.OK)
         filt=Gtk.FileFilter();filt.set_name("GPed map projects");filt.add_pattern("*.gped");d.add_filter(filt)
-        d.set_current_folder(str(self.path.parent if self.path else ROOT/"examples/gped"))
+        folder = map_library.library_root()
+        try:
+            if writing:
+                if self.path and not map_library.slot(self.path) and self.path.parent != ROOT / "examples/gped":
+                    folder = self.path.parent
+                else:
+                    folder = custom_folder() if self.p["version"] >= 2 else folder / "Custom"
+                    folder.mkdir(parents=True, exist_ok=True)
+            else:
+                issues = map_library.prepare()
+                if self.p["version"] >= 2:
+                    folder = custom_folder()
+                    folder.mkdir(parents=True, exist_ok=True)
+                    if map_library.library_root().is_dir():
+                        d.add_shortcut_folder(str(map_library.library_root()))
+                elif custom_folder().is_dir():
+                    d.add_shortcut_folder(str(custom_folder()))
+                if issues:
+                    self.notice("Map library: " + " · ".join(issues))
+        except OSError as exc:
+            self.notice(f"Cannot prepare the map folder: {exc}")
+            folder = self.path.parent if self.path else Path.home()
+        d.set_current_folder(str(folder))
         if writing:
             d.set_do_overwrite_confirmation(True)
             d.set_current_name(self.path.name if self.path else "Untitled.gped")
@@ -820,29 +667,69 @@ class Studio(Gtk.Window):
             return path
         d.destroy()
     def open(self):
+        if self.child:
+            self.notice("Stop the current playtest before changing maps.")
+            return
         path=self.choose_file(False)
         if not path:return
         try:
-            p=load(path)
-            if self.discard():self.install(p,path)
+            installed = map_library.slot(path)
+            path = installed[2] if installed else path
+            if self.discard():self.install(load(path),path)
         except Exception as e:self.error(e)
     def save(self,as_new=False):
-        path=self.choose_file(True) if as_new or self.path is None else self.path
-        if not path:return False
-        try:save(path,self.p)
+        path = self.path
+        try:
+            choose = as_new or path is None or path.parent == ROOT / "examples/gped"
+            if choose:
+                path = self.choose_file(True)
+            if not path:return False
+            installed = map_library.slot(path)
+            if installed and choose:
+                raise ValueError("Use Save on the open campaign mission to replace it, or choose a custom filename outside the campaign folders.")
+            if installed:
+                path = installed[2]
+                map_library.publish(path, self.p, self.saved)
+            else:
+                save(path,self.p)
         except Exception as e:self.error(e);return False
-        self.saved=deepcopy(self.p);self.recovery.clear();self.path=path;self.refresh();self.notice(f"Saved {path}");return True
+        self.saved=deepcopy(self.p);self.recovery.clear();self.path=path;self.campaign_slot=installed;self.refresh();self.notice(f"Saved {path}");return True
+    def restore_retail(self):
+        if self.child:
+            self.notice("Stop the current playtest before changing maps.")
+            return
+        installed = map_library.slot(self.path)
+        if not installed:return
+        d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                              text=f"Restore {installed[1][3]} from retail media?")
+        d.format_secondary_text("This replaces the installed mission and discards unsaved edits to this map.")
+        d.add_button("Cancel",Gtk.ResponseType.CANCEL)
+        d.add_button("Restore retail mission",Gtk.ResponseType.OK)
+        confirmed = d.run() == Gtk.ResponseType.OK
+        d.destroy()
+        if confirmed:
+            try:
+                p = map_library.publish(installed[2], self.p, self.saved, restore=True)
+                self.install(p, installed[2])
+                self.notice(f"Restored {installed[1][3]}")
+            except Exception as exc:self.error(exc)
     def restart(self):
         self.restart_requested=True;self.stop()
     def play(self):
         if self.child:
             self.stop();return
         try:
-            validate(self.p);self.playview.start()
+            validate(self.p)
+            from custom_maps import hud_layout
+            profile = dict(self.graphics)
+            profile["Editor.Layout"] = hud_layout()
+            self.close_browsers()
+            self.playview.start(profile["Editor.Window"]=="embedded")
             base=ROOT/".local/gped/sessions";base.mkdir(parents=True,exist_ok=True)
             self.session=tempfile.TemporaryDirectory(prefix="play-",dir=base)
             self.run_dir=Path(self.session.name)
             save(self.run_dir/"snapshot.gped",self.p,private=True)
+            (self.run_dir/"graphics.json").write_text(json.dumps(profile))
             from play_debug import PlayDebug
             self.debug=PlayDebug(self.p)
             self.log=(self.run_dir/"play.log").open("w")
@@ -885,13 +772,16 @@ class Studio(Gtk.Window):
             # Keep the reason for a separate game window beside worker progress.
             if status is not None:self.notice(" ".join(filter(None,(self.play_status,self.playview.fallback))))
             return True
+        complete = self.debug.data.get("result")==1 and self.p["version"]>=2
         self.debug.close()
         self.child=None;self.playview.release();self.root_stack.set_visible_child_name("editor");self.log.close();self.play_btn.set_label("▶  Play map")
-        (self.perspective if self.stack.get_visible_child_name()=="3d" else self.map).grab_focus()
+        self.workspace.views[self.workspace.active].grab_focus()
         if result not in (0,-signal.SIGTERM,-signal.SIGKILL):
             keep=ROOT/".local/gped"/("error-"+self.run_dir.name+".log")
             import shutil
             shutil.copyfile(logfile,keep);self.error(f"{log.strip().splitlines()[-1:] or result}\nFull log: {keep}")
+        elif complete and not self.restart_requested:
+            self.notice("Mission complete · "+self.p["debrief"])
         else:self.notice("Playtest ended. Map edits are ready to continue.")
         self.session.cleanup()
         if self.restart_requested:self.restart_requested=False;GLib.idle_add(self.play)
@@ -910,6 +800,8 @@ class Studio(Gtk.Window):
         if not self.discard():return True
         if self.child:self.stop();self.poll()
         self.recovery.clear()
+        try:self.workspace.save()
+        except OSError as exc:print(f"GPed workspace preferences: {exc}",file=sys.stderr)
         return False
     def key(self,_w,event):
         name=Gdk.keyval_name(event.keyval) or "";ctrl=bool(event.state&Gdk.ModifierType.CONTROL_MASK)
@@ -919,12 +811,15 @@ class Studio(Gtk.Window):
         shift=bool(event.state&Gdk.ModifierType.SHIFT_MASK)
         if ctrl and name.lower() in ("s","o","n"):
             {"s":lambda:self.save(shift),"o":self.open,"n":self.new}[name.lower()]();return True
-        if isinstance(self.get_focus(),(Gtk.Entry,Gtk.TextView)):return False
+        if isinstance(_w.get_focus(),(Gtk.Entry,Gtk.TextView)):return False
         if ctrl and name.lower() in ("z","y"):self.undo(shift or name.lower()=="y");return True
         if ctrl and name.lower()=="d":self.duplicate();return True
-        if name=="Tab" and self.get_focus() in (self.perspective,self.map):self.switch_view();return True
+        if name=="Tab" and self.get_focus() in self.workspace.views.values():self.switch_view();return True
         if name=="F5":self.play();return True
         if name=="Delete":self.delete();return True
-        if name=="Home":self.map.fit();return True
-        if name=="Escape":self.set_tool("Select");return True
+        if name=="F6":self.workspace.toggle_panels();return True
+        if name=="Home":self.workspace.fit();return True
+        if name=="Escape":
+            for view in self.elevations.values():view.cancel()
+            self.set_tool("Select");return True
         return False

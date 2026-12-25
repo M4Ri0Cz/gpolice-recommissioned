@@ -1,7 +1,7 @@
 /* Independently compressed corrections to the still room. Only the frame
  * visible at presentation time is read, even after a long gameplay session. */
 #include <zlib.h>
-#include "../common/readonly_file.h"
+#include "../../../shared/readonly_file.h"
 enum { HQ_WIDTH=1280, HQ_HEIGHT=550, HQ_RATE=24, HQ_FRAMES=384,
        HQ_BYTES=4+HQ_WIDTH*HQ_HEIGHT*3 };
 static struct {
@@ -54,7 +54,7 @@ static int hq_open(double now){
         return hq_fallback("has an invalid length");
     hq.packed=malloc(largest);hq.pixels=malloc(HQ_BYTES);
     if(!hq.packed || !hq.pixels)return hq_fallback("could not allocate frame buffers");
-    gl_GenTextures(1,&hq.texture);
+    if(!new_texture_name(&hq.texture,"headquarters"))return hq_fallback("has no texture name");
     gl_BindTexture(GL_TEXTURE_2D,hq.texture);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);

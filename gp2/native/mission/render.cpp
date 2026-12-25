@@ -1,5 +1,5 @@
 #include "render.hpp"
-#include "../common/menu_target.h"
+#include "../../../shared/menu_target.h"
 #include "crt/monitor.hpp"
 #include "fps_counter.hpp"
 #include "player_view.hpp"
@@ -144,6 +144,8 @@ Renderer::Renderer(SDL_Window* window,const WorldData& world,const std::filesyst
              <<(city_path_.leaf_triangles<CityVisibility::parent_triangles?" inside 64-triangle parents":"")
              <<(city_path_.visible_lighting?", lighting refreshed for groups in view":", every lighting group refreshed")
              <<(city_path_.requested && !city_path_.invalid?", WOJ_CITY_PATH":", default")<<")\n";
+    // WOJ_EFFECTS_TRACE also logs where each cannon hit's spike stands.
+    if(const char* trace=std::getenv("WOJ_EFFECTS_TRACE"))anchor_trace_=*trace && *trace!='0';
     // Models outside the view volume are neither lit nor drawn, and the city is
     // view-culled during shadow collection too (docs/VIEW-CULLING.md).
     // WOJ_VIEW_CULLING=off restores the drawing of every model, for comparison.
@@ -295,6 +297,29 @@ void Renderer::register_emission(const Sampling& sampling) {
     }
     glBindTexture(GL_TEXTURE_2D,0);
 }
+// [Graphics] Effects (docs/WEAPON-EFFECTS.md#setting). Medium needs OpenGL
+// 3.0 post-processing and the offscreen scene target; without them Graphics
+// Setup greys it out and a saved medium runs as low. Its cast light needs a
+// program and depth copy of its own: when those fail the glare stays.
+void Renderer::set_effects(display::Effects effects,int gamma) {
+    int level=effects==display::Effects::original?0:effects==display::Effects::low?1:2;
+    if(target_)target_->set_cast_light(false);
+    if(level==2) {
+        const auto caps=query_caps();
+        std::string why;
+        if(!caps.framebuffers || !caps.post_processing)why="it needs OpenGL 3.0 and GLSL 1.30; this context is "+caps.version;
+        else if(!target_)why="the offscreen scene target is unavailable";
+        if(!why.empty()) {
+            std::fprintf(stderr,"[effects] Effects = medium is unavailable (%s); low is used\n",why.c_str());
+            level=1;
+        } else if(const auto off=target_->set_cast_light(true);!off.empty())
+            std::fprintf(stderr,"[effects] Cast light is off: %s; the glare stays\n",off.c_str());
+    }
+    remaster_.configure(level,gamma);
+    // Bullet holes and burn marks come with Low and Medium: OpenGL 1.2 client
+    // arrays and textures, so wherever Low runs (docs/MARKS-DESIGN.md).
+    marks_.configure(level>=1,query_caps().framebuffers);
+}
 void Renderer::set_graphics(display::AntiAliasing aa,display::TextureFiltering filter,ViewRange range,display::Haze haze,
                             bool want_bloom,int bloom_strength,const std::function<void()>& service) {
     graphics_notes_.clear();
@@ -328,6 +353,7 @@ void Renderer::set_graphics(display::AntiAliasing aa,display::TextureFiltering f
         filter=display::TextureFiltering::trilinear;sampling=sampling_for(filter);
     }
     filtering_=filter;
+    marks_.set_sampling(sampling);
     SceneShader::Features features{sampling.anisotropy>1,range.radial,haze==display::Haze::atmospheric,target_ && target_->bloom(),caps.post_processing};
     if(features.haze && !caps.atmosphere_shaders){
         graphics_notes_.push_back("atmospheric haze is unavailable (the driver allows "+std::to_string(caps.fragment_alu)+
@@ -386,6 +412,36 @@ void Renderer::set_graphics(display::AntiAliasing aa,display::TextureFiltering f
     }
     if(bloom())register_emission(sampling);
     register_cockpit_lit(sampling);
+}
+
+// A cannon or laser world hit at Low and Medium stands on the surface behind
+// where its search starts (a cannon hit: the contact moved across the surface
+// by the original's scatter), found as its mark's centre is, and so does a
+// missile's explosion over its scorch. Where no city surface lies there it
+// stands at that start. Found once per hit, and kept while its layers last.
+Vec3 Renderer::surface_anchor(const MeshEffect& e) const {
+    auto& a=surface_anchors_[e.surface_key];
+    if(a.frame && a.from.x==e.surface_from.x && a.from.y==e.surface_from.y && a.from.z==e.surface_from.z) {
+        a.frame=anchor_frame_;return a.at;
+    }
+    a.from=a.at=e.surface_from;a.frame=anchor_frame_;
+    const double from[3]={e.surface_from.x,e.surface_from.y,e.surface_from.z};
+    const Vec3& n=e.surface_blast?e.surface_normal:e.normal;
+    const float normal[3]={float(n.x),float(n.y),float(n.z)};
+    const bool path=e.surface_path[0] || e.surface_path[1] || e.surface_path[2];
+    double at[3];
+    const bool found=marks::find_surface(effects_surface_,from,normal,path?e.surface_path:nullptr,at);
+    if(found)a.at={at[0],at[1],at[2]};
+    if(anchor_trace_) {
+        // A missile's blast is measured from its contact, a hit from where the original put its spike.
+        const Vec3& ref=e.surface_blast?e.surface_from:e.surface_ref;
+        const double moved=std::sqrt((ref.x-a.at.x)*(ref.x-a.at.x)+(ref.y-a.at.y)*(ref.y-a.at.y)+(ref.z-a.at.z)*(ref.z-a.at.z));
+        std::cerr<<"[effects] "<<(e.surface_blast?"missile":e.weapon_fx==WeaponFx::laser?"laser":"cannon")<<" hit "<<e.surface_key
+                 <<(found?" stands on the surface at ":" finds no surface; at its contact's plane at ")
+                 <<long(a.at.x)<<" "<<long(a.at.y)<<" "<<long(a.at.z)<<", "<<long(moved)
+                 <<(e.surface_blast?" units from its contact\n":" units from the original's place\n");
+    }
+    return a.at;
 }
 
 void Renderer::light_origin(LitMesh::LightOrigin& origin) const {
@@ -545,7 +601,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
             int material=mesh.batches.back().texture;
             const auto anim=world_.animations.find(material);
             if(anim!=world_.animations.end())
-                material=anim->second.frames[(animation_ms_/anim->second.period_ms)%anim->second.frames.size()];
+                material=anim->second.frames[material_frame(anim->second.period_ms,anim->second.frames.size())];
             const auto tex=textures_.find(material);
             if(tex!=textures_.end()) {glEnable(GL_TEXTURE_2D);scene_gl::bind_texture(GL_TEXTURE_2D,tex->second.name);}
             else if(lit) {glEnable(GL_TEXTURE_2D);scene_gl::bind_texture(GL_TEXTURE_2D,textures_.at(-1).name);}
@@ -586,7 +642,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
     const auto* runs=city_faces!=region_faces_.end()?&city_faces->second:nullptr;
     const bool translucent=runs?!runs->empty():std::any_of(mesh.face_flags.begin(),mesh.face_flags.end(),
                                      [](auto flags){return flags&0x100;});
-    if(shadow_collect_ && translucent && !shadow_only_ && !capture_only) {
+    if((shadow_collect_ || defer_blended_) && translucent && !shadow_only_ && !capture_only) {
         std::array<double,16> pose;glGetDoublev(GL_MODELVIEW_MATRIX,pose.data());
         std::vector<std::array<float,3>> saved;
         // The active region is submitted once before its transparent replay.
@@ -702,7 +758,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
     };
     std::optional<StencilShadows::Pose> shadow_pose;
     for(int pass=0;pass<(translucent?2:1);++pass) {
-    if((shadow_collect_ && pass==1) || (transparent_replay_ && pass==0))continue;
+    if(((shadow_collect_ || defer_blended_) && pass==1) || (transparent_replay_ && pass==0))continue;
     if(translucent) {
         if(pass) {
             scene_gl::enable(GL_BLEND);scene_gl::blend_func(GL_ONE,GL_ONE);glDepthMask(GL_FALSE);
@@ -719,7 +775,7 @@ void Renderer::mesh(const WorldMesh& mesh,const std::vector<std::array<float,3>>
             const auto anim=world_.animations.find(batch.texture);
             if(anim==world_.animations.end())return batch.texture;
             const auto& sequence=anim->second;
-            return sequence.frames[(animation_ms_/sequence.period_ms)%sequence.frames.size()];
+            return sequence.frames[material_frame(sequence.period_ms,sequence.frames.size())];
         };
         auto set_material=[&] {
             if(material_ready)return;
@@ -1289,6 +1345,10 @@ void Renderer::motion_object(const void* key,const MotionPose& current) const {
 void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& p) const {
     shadow_collect_=shadow_only_=transparent_replay_=false;
     shadow_owner_=0;shadow_category_=0;shadow_effects_.clear();
+    // [Graphics] Effects = medium: with lights to cast, the blended world
+    // draws wait until the light pass has lit the opaque world, as they wait
+    // for the stencil shadows (docs/WEAPON-EFFECTS.md#cast-light).
+    defer_blended_=remaster_.lights_pending() && target_ && target_->cast_light_on();
     const auto scripted=scenario.scriptedView();
     // The presentation-only side-area shake applies when the original one is idle.
     const auto& shake=p.camera_shake.active ? p.camera_shake : p.wide_shake;
@@ -1468,6 +1528,8 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             const auto it=p.collision->removed_placements.find(draw_region);
             if(it!=p.collision->removed_placements.end()) removed=&it->second;
         }
+        // The surface cannon hits' spikes stand on at Low and Medium.
+        if(remaster_.enabled())effects_surface_={&region.geometry,&region.placed_ranges,removed,&world_.textures,&city_visibility_.at(&region.geometry)};
         if(shadows_)shadow_collect_=shadows_->begin(eye,view_range_.black);
         // Off-camera shadow casters can affect visible pixels: their pass
         // keeps the complete region.
@@ -1501,6 +1563,16 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             const auto entry=scenario.placed_replacements.find({int(draw_region),variant.key[0],variant.key[1]});
             if(entry!=scenario.placed_replacements.end() && entry->second==variant.model) mesh(variant.geometry);
         }
+        // Bullet holes and burn marks: new contacts are laid, then the soot
+        // is multiplied into the opaque city before shadows and cast light.
+        if(marks_.on()) {
+            auto& f=marks_frame_;
+            f.now=double(pal_clock(p.elapsed_fields))-present_lag_*20.8;
+            f.region=unsigned(draw_region);f.world=&world_;f.space=!world_.sky.stars.empty();
+            f.surface={&region.geometry,&region.placed_ranges,removed,&world_.textures,&city_visibility_.at(&region.geometry)};
+            marks_.update(f,p.marks,p.mark_serial);
+            marks_.draw_soot(f,light_view_.data(),haze_==display::Haze::atmospheric && sky_shown && !frame_parts::skip(Part::sky)?&haze_frame_:nullptr);
+        }
         }
         frame_parts::mark(Part::city);
         auto fields=[this,&p,&region,draw_region,eye,field_visible,lighting=scene_lighting_] {
@@ -1517,7 +1589,7 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         scene_gl::disable(GL_BLEND);scene_lighting_=previous;
         };
         if(frame_parts::skip(Part::fields)) {}
-        else if(shadow_collect_)shadow_effects_.push_back(fields);else fields();
+        else if(shadow_collect_ || defer_blended_)shadow_effects_.push_back(fields);else fields();
         frame_parts::mark(Part::fields);
     }
     for(const auto& s:scenario.civilians.slots) {
@@ -1604,7 +1676,7 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
                 if(using_motion_)scene_shader_->motion_view(own_craft?nullptr:movement.data(),own_craft?2:1);
                 glPushMatrix();glLoadMatrixd(pose.data());craft_glows(actor,scales);glPopMatrix();
             };
-            if(shadow_collect_)shadow_effects_.push_back(glow);else glow();
+            if(shadow_collect_ || defer_blended_)shadow_effects_.push_back(glow);else glow();
         }
         shadow_only_=false;
         glPopMatrix();
@@ -1641,8 +1713,23 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
     }
     model_local_={};model_local_extra_={};
     shadow_owner_=0;shadow_category_=0;
-    if(shadow_collect_) {
-        shadow_collect_=false;shadows_->finish();
+    if(shadow_collect_ || defer_blended_) {
+        if(shadow_collect_){shadow_collect_=false;shadows_->finish();}
+        if(defer_blended_) {
+            defer_blended_=false;
+            // The last frame's effect lights, moved on to now, over the opaque world.
+            GLdouble view[16],projection[16];GLint viewport[4];
+            glGetDoublev(GL_MODELVIEW_MATRIX,view);glGetDoublev(GL_PROJECTION_MATRIX,projection);glGetIntegerv(GL_VIEWPORT,viewport);
+            RemasterEffects::CastLight lights[RemasterEffects::CAST_LIGHTS];int area[4];
+            const unsigned n=remaster_.cast_lights(double(pal_clock(p.elapsed_fields))-present_lag_*20.8,view,projection,viewport,lights,area);
+            if(n) {
+                float position[RemasterEffects::CAST_LIGHTS][4],colour[RemasterEffects::CAST_LIGHTS][3];
+                for(unsigned i=0;i<n;++i)for(int k=0;k<4;++k){position[i][k]=lights[i].position[k];if(k<3)colour[i][k]=lights[i].colour[k];}
+                const float lens[4]={float(projection[0]),float(projection[5]),float(projection[8]),float(projection[9])};
+                const float planes[2]={float(projection[14]/(projection[10]-1.)),float(projection[14]/(projection[10]+1.))};
+                target_->cast_light(lens,planes,viewport,area,position,colour,n);
+            }
+        }
         const bool lighting=scene_lighting_;scene_lighting_=false;
         motion_world();
         for(const auto& draw:shadow_effects_)draw();
@@ -1673,6 +1760,127 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         return true;
     };
     GLdouble projectile_view[16];glGetDoublev(GL_MODELVIEW_MATRIX,projectile_view);
+    // [Graphics] Effects = low: the clock at the presented moment (docs/WEAPON-EFFECTS.md).
+    remaster_.set_space(!world_.sky.stars.empty());   // as session.cpp's collision_.space
+    remaster_.begin(double(pal_clock(p.elapsed_fields))-present_lag_*20.8,projectile_view);
+    // A missile's engine glow as the first game's flame, along the missile's
+    // own axes. The tinted exhausts keep the original's (a design choice).
+    auto remaster_flame=[&](const auto& shot,Vec3 tail,MissileHalo halo,unsigned tint) {
+        if(!remaster_.enabled() || tint)return false;
+        const double speed=std::sqrt(shot.velocity.x*shot.velocity.x+shot.velocity.y*shot.velocity.y+shot.velocity.z*shot.velocity.z);
+        steering::Matrix basis{};
+        if(std::any_of(shot.launch_pose.begin(),shot.launch_pose.end(),[](auto v){return v!=0;}))basis=shot.launch_pose;
+        else if(speed)basis=steering::direction_basis(space_math_,{int(shot.velocity.x*16384/speed),
+            int(shot.velocity.y*16384/speed),int(shot.velocity.z*16384/speed)});
+        else return false;
+        const std::uint32_t seed=std::uint32_t(shot.launch_clock)*2654435761u^std::uint32_t(shot.type)*97u^std::uint32_t(shot.launch_pose[0]);
+        glPushMatrix();apply_space_transform({tail,basis,{}});
+        const bool drawn=remaster_.missile_flame(halo.model,halo.scale,seed);
+        glPopMatrix();
+        // Its lingering thread and shed sparks (docs/WEAPON-EFFECTS.md#flight).
+        if(drawn) {
+            const double world[3]={tail.x,tail.y,tail.z};
+            // Shots and rounds hold units per second.
+            const float velocity[3]={float(shot.velocity.x/1000.),float(shot.velocity.y/1000.),float(shot.velocity.z/1000.)};
+            // In a city a missile whose engine light (urban_missile_light) is
+            // the wide one lights the city itself for its whole flight.
+            const bool engine_light=world_.sky.stars.empty() &&
+                std::max(urban_missile_light(shot.type,3).radius,urban_missile_light(shot.type,0).radius)>=44767;
+            remaster_.missile_path(halo.model,halo.scale,seed,world,velocity,engine_light);
+        }
+        return drawn;
+    };
+    // [Graphics] Effects = low: a falling bomb's glow as the first game's bomb
+    // light, with its thread and shed sparks (docs/WEAPON-EFFECTS.md#falls).
+    auto remaster_fall=[&](const FlightProjectile& shot,Vec3 pos,BombHalo halo) {
+        if(!remaster_.enabled())return false;
+        const std::uint32_t seed=std::uint32_t(shot.launch_clock)*2654435761u^std::uint32_t(shot.type)*97u^std::uint32_t(shot.launch_pose[0]);
+        const double world[3]={pos.x,pos.y,pos.z};
+        const float velocity[3]={float(shot.velocity.x/1000.),float(shot.velocity.y/1000.),float(shot.velocity.z/1000.)};
+        glPushMatrix();glLoadIdentity();
+        glTranslated(projectile_view[0]*pos.x+projectile_view[4]*pos.y+projectile_view[8]*pos.z+projectile_view[12],
+                     projectile_view[1]*pos.x+projectile_view[5]*pos.y+projectile_view[9]*pos.z+projectile_view[13],
+                     projectile_view[2]*pos.x+projectile_view[6]*pos.y+projectile_view[10]*pos.z+projectile_view[14]);
+        // The Warhead (a mine) does not fall: its two glows pulse where it lies.
+        const bool drawn=shot.type==10?remaster_.mine_glow(halo.model,halo.scale)
+                                      :remaster_.bomb_fall(halo.model,halo.scale,seed,shot.age*1000.,world,velocity);
+        glPopMatrix();
+        return drawn;
+    };
+    // A seed of each shot's own for its shimmer.
+    auto shot_seed=[](const auto& shot) {
+        return std::uint32_t(shot.launch_clock)*2654435761u^std::uint32_t(shot.type)*97u^std::uint32_t(shot.launch_pose[0]);
+    };
+    // [Graphics] Effects = low: a Gouraud bolt (untextured cannon and laser
+    // meshes) gets the first game's tracer layers in its own colours; the
+    // mesh itself is still drawn as the original (docs/WEAPON-EFFECTS.md#bolts).
+    auto remaster_bolt=[&](Vec3 pos,Vec3 velocity,ProjectileVisual visual,const steering::Matrix& launch,bool laser,std::uint32_t seed) {
+        if(!remaster_.enabled())return;
+        const auto found=world_.models.find(visual.model);
+        if(found==world_.models.end() || (found->second.shape_flags&0x20) || found->second.vertices.empty())return;
+        const auto& model=found->second;
+        if(std::any_of(model.batches.begin(),model.batches.end(),[](const auto& b){return b.texture>=0;}))return;
+        // A bolt mesh holds one needle or several (the Venom's rounds are three,
+        // side by side and staggered): triangles whose cross-sections overlap
+        // are one needle. Each needle's layers cover what it lights: from its
+        // last black corner behind its lit band (where its fade begins) to its
+        // furthest lit corner, the hot head. A round is black over its rear half.
+        struct Needle {float cx=0,cy=0,tail=-1e30f,head=-1e30f,lit=1e30f,lowest=1e30f,width=0;bool any=false;};
+        const std::size_t triangles=model.vertices.size()/3;
+        std::vector<std::size_t> group(triangles);
+        std::vector<std::array<float,4>> box(triangles);
+        for(std::size_t i=0;i<triangles;++i) {
+            group[i]=i;box[i]={1e30f,1e30f,-1e30f,-1e30f};
+            for(std::size_t k=0;k<3;++k) {
+                const auto& v=model.vertices[i*3+k];
+                box[i]={std::min(box[i][0],v.x),std::min(box[i][1],v.y),std::max(box[i][2],v.x),std::max(box[i][3],v.y)};
+            }
+        }
+        auto root=[&](std::size_t i){while(group[i]!=i)i=group[i]=group[group[i]];return i;};
+        for(std::size_t i=0;i<triangles;++i)for(std::size_t j=i+1;j<triangles;++j)
+            if(box[i][0]<=box[j][2]+1 && box[j][0]<=box[i][2]+1 && box[i][1]<=box[j][3]+1 && box[j][1]<=box[i][3]+1)group[root(i)]=root(j);
+        std::map<std::size_t,Needle> needles;
+        std::map<std::size_t,std::array<float,3>> sums;
+        std::vector<std::array<float,3>> colours;
+        for(std::size_t i=0;i<triangles*3;++i) {
+            const auto& v=model.vertices[i];auto& sum=sums[root(i/3)];
+            sum[0]+=v.x;sum[1]+=v.y;sum[2]+=1;
+            if(v.r+v.g+v.b>.02f && std::none_of(colours.begin(),colours.end(),[&](const auto& c){return c[0]==v.r && c[1]==v.g && c[2]==v.b;}))
+                colours.push_back({v.r,v.g,v.b});
+        }
+        for(const auto& [g,sum]:sums){auto& n=needles[g];n.cx=sum[0]/sum[2];n.cy=sum[1]/sum[2];}
+        for(std::size_t i=0;i<triangles*3;++i) {
+            const auto& v=model.vertices[i];auto& n=needles[root(i/3)];
+            n.width=std::max({n.width,std::fabs(v.x-n.cx),std::fabs(v.y-n.cy)});n.lowest=std::min(n.lowest,v.z);
+            if(v.r+v.g+v.b>.02f){n.any=true;n.lit=std::min(n.lit,v.z);n.head=std::max(n.head,v.z);}
+        }
+        for(std::size_t i=0;i<triangles*3;++i) {
+            const auto& v=model.vertices[i];auto& n=needles[root(i/3)];
+            if(v.r+v.g+v.b<=.02f && v.z<n.lit)n.tail=std::max(n.tail,v.z);
+        }
+        if(visual.tint) {
+            const auto t=projectile_tint(visual.tint,16);
+            colours={{t[0]*.45f,t[1]*.45f,t[2]*.45f},{t[0]*.75f,t[1]*.75f,t[2]*.75f},t};
+        }
+        if(colours.empty())return;
+        std::sort(colours.begin(),colours.end(),[](const auto& a,const auto& b){return a[0]+a[1]+a[2]<b[0]+b[1]+b[2];});
+        const auto& edge=colours.front();const auto& core=colours.back();
+        const auto mid=colours.size()>2?colours[colours.size()/2]:
+            std::array<float,3>{(edge[0]+core[0])*.5f,(edge[1]+core[1])*.5f,(edge[2]+core[2])*.5f};
+        RemasterEffects::BoltLook look{};look.laser=laser;
+        for(int k=0;k<3;++k){look.edge[k]=std::uint8_t(edge[k]*255.f+.5f);look.mid[k]=std::uint8_t(mid[k]*255.f+.5f);look.core[k]=std::uint8_t(core[k]*255.f+.5f);}
+        const double speed=std::sqrt(velocity.x*velocity.x+velocity.y*velocity.y+velocity.z*velocity.z);
+        if(!speed && std::all_of(launch.begin(),launch.end(),[](auto v){return v==0;}))return;
+        auto basis=speed?steering::direction_basis(space_math_,
+            {int(velocity.x*16384/speed),int(velocity.y*16384/speed),int(velocity.z*16384/speed)}):steering::Matrix{};
+        if(std::any_of(launch.begin(),launch.end(),[](auto v){return v!=0;}))basis=launch;
+        glPushMatrix();apply_space_transform({pos,basis,{}});
+        const double scale=visual.scale/256.;glScaled(scale,scale,scale);
+        const float moving[3]={float(velocity.x/1000.),float(velocity.y/1000.),float(velocity.z/1000.)};   // units per millisecond
+        for(const auto& [g,n]:needles)if(n.any)
+            remaster_.bolt(n.cx,n.cy,n.tail>-1e29f?n.tail:n.lowest,n.head,n.width,look,seed^std::uint32_t(g)*977u,moving);
+        glPopMatrix();
+    };
     auto billboard_mesh=[&](Vec3 pos,ProjectileVisual visual,int rotation=0) {
         const auto found=world_.models.find(visual.model);
         if(found==world_.models.end())return false;
@@ -1698,13 +1906,34 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         glDepthMask(GL_TRUE);scene_gl::disable(GL_BLEND);glPopMatrix();
         return true;
     };
+    // The orbital enemy cannon at Low: the first game's bolt mesh, placed as projectile_mesh places the shape.
+    auto orbital_bolt=[&](const auto& shot,ProjectileVisual visual) {
+        if(!remaster_.enabled() || visual.model<5055 || visual.model>5057)return false;
+        const double speed=std::sqrt(shot.velocity.x*shot.velocity.x+shot.velocity.y*shot.velocity.y+shot.velocity.z*shot.velocity.z);
+        const bool posed=std::any_of(shot.launch_pose.begin(),shot.launch_pose.end(),[](auto v){return v!=0;});
+        if(!speed && !posed)return false;
+        auto basis=speed?steering::direction_basis(space_math_,
+            {int(shot.velocity.x*16384/speed),int(shot.velocity.y*16384/speed),int(shot.velocity.z*16384/speed)}):steering::Matrix{};
+        if(posed)basis=shot.launch_pose;
+        glPushMatrix();apply_space_transform({shot.position,basis,{}});
+        const double scale=visual.scale/256.;
+        glScaled(scale,scale,scale);
+        // Shots and rounds hold units per second.
+        const float velocity[3]={float(shot.velocity.x/1000.),float(shot.velocity.y/1000.),float(shot.velocity.z/1000.)};
+        const bool drawn=remaster_.orbital_bolt(visual.model,shot_seed(shot),velocity);
+        glPopMatrix();
+        return drawn;
+    };
     auto cannon_mesh=[&](const auto& shot,bool player) {
         const auto visual=cannon_visual(shot.type,player);
         if(!visual.model && player && (shot.type==17 || shot.type==18))return true;
         const auto found=world_.models.find(visual.model);
         if(found!=world_.models.end() && (found->second.shape_flags&0x20))
             return billboard_mesh(shot.position,visual);
-        return projectile_mesh(shot.position,shot.velocity,visual,&shot.launch_pose);
+        if(orbital_bolt(shot,visual))return true;
+        const bool drawn=projectile_mesh(shot.position,shot.velocity,visual,&shot.launch_pose);
+        if(drawn)remaster_bolt(shot.position,shot.velocity,visual,shot.launch_pose,false,shot_seed(shot));
+        return drawn;
     };
     const bool shots_shown=!frame_parts::skip(Part::shots);
     std::vector<bool> player_mesh(flight.projectiles.size(),!shots_shown),npc_mesh(scenario.rounds().size(),!shots_shown);
@@ -1723,7 +1952,8 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
                           shot.position.z+b[8]*double(halo.z)/16384};
                 const auto appearance=missile_exhaust(shot.type,shot.exhaust_salvo,shot.exhaust_colour_slot,
                                                      shot.exhaust_display_updates);
-                billboard_mesh(tail,{halo.model,halo.scale,appearance.tint},appearance.rotation);
+                if(!remaster_flame(shot,tail,halo,appearance.tint))
+                    billboard_mesh(tail,{halo.model,halo.scale,appearance.tint},appearance.rotation);
             }
         }
         else if(shot.weapon==FlightWeapon::bomb) {
@@ -1733,10 +1963,14 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
                 Vec3 pos{shot.position.x+(b[0]*double(halo.x)+b[3]*double(halo.y)+b[6]*double(halo.z))/16384,
                          shot.position.y+(b[1]*double(halo.x)+b[4]*double(halo.y)+b[7]*double(halo.z))/16384,
                          shot.position.z+(b[2]*double(halo.x)+b[5]*double(halo.y)+b[8]*double(halo.z))/16384};
-                billboard_mesh(pos,{halo.model,halo.scale});
+                if(!remaster_fall(shot,pos,halo))billboard_mesh(pos,{halo.model,halo.scale});
             }
         }
-        else if(shot.weapon==FlightWeapon::laser)player_mesh[i]=projectile_mesh(shot.position,shot.velocity,laser_visual(shot.type,!world_.sky.stars.empty()),&shot.launch_pose);
+        else if(shot.weapon==FlightWeapon::laser) {
+            const auto visual=laser_visual(shot.type,!world_.sky.stars.empty());
+            player_mesh[i]=projectile_mesh(shot.position,shot.velocity,visual,&shot.launch_pose);
+            if(player_mesh[i])remaster_bolt(shot.position,shot.velocity,visual,shot.launch_pose,true,shot_seed(shot));
+        }
     }
     for(std::size_t i=0;shots_shown && i<scenario.rounds().size();++i) {
         const auto& shot=scenario.rounds()[i];
@@ -1746,10 +1980,15 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         else if(shot.weapon==FlightWeapon::missile) {
             npc_mesh[i]=projectile_mesh(shot.position,shot.velocity,missile_visual(shot.type),&shot.launch_pose);
             const auto halo=missile_halo(shot.type,shot.phase);const auto& b=shot.launch_pose;
-            if(halo.model)billboard_mesh({shot.position.x+b[6]*double(halo.z)/16384,
-                shot.position.y+b[7]*double(halo.z)/16384,shot.position.z+b[8]*double(halo.z)/16384},{halo.model,halo.scale});
+            const Vec3 tail{shot.position.x+b[6]*double(halo.z)/16384,
+                shot.position.y+b[7]*double(halo.z)/16384,shot.position.z+b[8]*double(halo.z)/16384};
+            if(halo.model && !remaster_flame(shot,tail,halo,0))billboard_mesh(tail,{halo.model,halo.scale});
         }
-        else if(shot.weapon==FlightWeapon::laser)npc_mesh[i]=projectile_mesh(shot.position,shot.velocity,laser_visual(shot.type,!world_.sky.stars.empty()),&shot.launch_pose);
+        else if(shot.weapon==FlightWeapon::laser) {
+            const auto visual=laser_visual(shot.type,!world_.sky.stars.empty());
+            npc_mesh[i]=projectile_mesh(shot.position,shot.velocity,visual,&shot.launch_pose);
+            if(npc_mesh[i])remaster_bolt(shot.position,shot.velocity,visual,shot.launch_pose,true,shot_seed(shot));
+        }
     }
     glLineWidth(tracer_line_width_);
     // Bloom: tracer lines are the first game's tracer cores (gain 1).
@@ -1788,18 +2027,37 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
         glDepthMask(GL_FALSE);
         scene_lighting_=false;
         // Original effects first, then Hor+ side-area effects (empty at 4:3).
-        for(const auto* effects:{&p.effects,&p.wide_effects})for(const auto& effect:*effects) {
-            const unsigned since=pal_clock(p.elapsed_fields)-effect.start;
-            if(since<unsigned(effect.delay) || (effect.orbit_actor>=0 ? since>unsigned(effect.duration+effect.delay) : since>=unsigned(effect.duration+effect.delay)))continue;
-            const unsigned age=since-unsigned(effect.delay);
-            if(using_motion_)motion_object(&effect,{effect.origin,effect.use_basis?MotionRotation::basis(effect.basis):MotionRotation{}});
+        ++anchor_frame_;
+        for(const auto* effects:{&p.effects,&p.wide_effects})for(const auto& listed:*effects) {
+            const unsigned since=pal_clock(p.elapsed_fields)-listed.start;
+            if(since<unsigned(listed.delay) || (listed.orbit_actor>=0 ? since>unsigned(listed.duration+listed.delay) : since>=unsigned(listed.duration+listed.delay)))continue;
+            const unsigned age=since-unsigned(listed.delay);
+            // [Graphics] Effects = low and medium: a cannon or laser world
+            // hit's spike, with its sparks, hot spot, scar and light, its haze
+            // dome and its thrown bits, stand on the surface where its mark lies.
+            // A missile's blast on a wall or street is drawn where the
+            // original draws it, and its explosion stands over its scorch.
+            MeshEffect moved;
+            const bool lay=listed.on_surface && remaster_.enabled(),blast=listed.surface_blast && remaster_.enabled();
+            if(lay || blast)moved=listed;
+            if(lay) {
+                const Vec3 at=surface_anchor(listed);
+                moved.origin={listed.origin.x+at.x-listed.surface_ref.x,listed.origin.y+at.y-listed.surface_ref.y,listed.origin.z+at.z-listed.surface_ref.z};
+            }
+            if(blast)moved.blast_at=surface_anchor(listed);
+            const MeshEffect& effect=lay || blast?moved:listed;
+            if(using_motion_)motion_object(&listed,{effect.origin,effect.use_basis?MotionRotation::basis(effect.basis):MotionRotation{}});
             auto model=world_.models.find(effect.frame(age));
             scene_gl::blend_func(GL_SRC_ALPHA,effect.alpha?GL_ONE_MINUS_SRC_ALPHA:GL_ONE);
             if(model==world_.models.end())continue;
             const auto& o=effect.origin;
             glPushMatrix();
             const auto& normal=effect.normal;
-            if(effect.use_basis && !(model->second.shape_flags&0x20)) {
+            // [Graphics] Effects = low and medium: a laser hit's spike stands
+            // on the surface's normal, as a cannon hit's does. The original's
+            // basis points it into the street (laser_effects.hpp).
+            const bool on_normal=remaster_.enabled() && effect.weapon_fx==WeaponFx::laser && (normal.x || normal.y || normal.z);
+            if(effect.use_basis && !(model->second.shape_flags&0x20) && !on_normal) {
                 apply_space_transform({o,effect.basis,{}});
             } else if(!(model->second.shape_flags&0x20) && (normal.x || normal.y || normal.z)) {
                 const auto orientation=steering::direction_basis(space_math_,
@@ -1810,6 +2068,10 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
                 glTranslated(view[0]*o.x+view[4]*o.y+view[8]*o.z+view[12],
                              view[1]*o.x+view[5]*o.y+view[9]*o.z+view[13],
                              view[2]*o.x+view[6]*o.y+view[10]*o.z+view[14]);
+            }
+            // [Graphics] Effects = low: a weapon's shape drawn as the first game's remastered effect.
+            if(effect.weapon_fx!=WeaponFx::none && remaster_.effect(effect,model->first,model->second.shape_flags&0x20)) {
+                glPopMatrix();continue;
             }
             glRotated(double(effect.rotation+effect.spin*int(age/20))*360/65536,0,0,1);
             const double scale=effect.scale(age)/256.;
@@ -1829,8 +2091,20 @@ void Renderer::scene(const Scenario& scenario,const Flight& flight,const Panel& 
             glPopMatrix();
         }
         glDepthMask(GL_TRUE);scene_gl::disable(GL_BLEND);
+        // Spikes no longer drawn give up their place on the surface.
+        for(auto it=surface_anchors_.begin();it!=surface_anchors_.end();)
+            if(it->second.frame!=anchor_frame_)it=surface_anchors_.erase(it);else ++it;
     }
+    effects_surface_={};
     motion_world();
+    // What the remastered effects leave behind: sparks, embers, hot spots, scars.
+    if(effects_shown)remaster_.aftermath();
+    // The marks' ember texels go out last, under the aftermath; a scorch takes
+    // its blast's patches and fires (the notes are taken even with marks off).
+    if(const auto notes=remaster_.take_char_notes();marks_.on() && !frame_parts::skip(Part::city)) {
+        marks_.notes(marks_frame_,notes);
+        if(effects_shown)marks_.draw_embers(marks_frame_,light_view_.data(),remaster_);
+    }
     if (effects_shown && !p.explosions.empty()) {
         // Sprites face the active view, including scripted cameras and rolled flight.
         // Transform only their centres to eye space; player attitude is independent
@@ -2066,7 +2340,10 @@ void Renderer::frame(const Scenario& sc,const Flight& fl,const Panel& panel,cons
     if(offscreen) {
         const int rect[]={scene_rect.x,scene_rect.y,scene_rect.w,scene_rect.h};
         target_->set_blur_intensity(blur_intensity_);
-        target_->finish(using_motion_?rect:nullptr);
+        // [Graphics] Effects = medium: the hot layers' rectangle feeds the glare.
+        int glare[4];
+        target_->set_glare(remaster_.medium() && remaster_.glare_rect(glare)?glare:nullptr);
+        target_->finish(using_motion_?rect:nullptr,rect);
     }
     if(window_msaa_)glDisable(GL_MULTISAMPLE);
     scene_gl::enable(GL_BLEND);

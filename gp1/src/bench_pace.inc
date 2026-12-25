@@ -1,4 +1,5 @@
-/* Shared with the deterministic clock test; included after the pacer state. */
+/* Included by bench_input.c and the clock fixtures after the declarations
+ * of frequency, pace_ms, pace_last and the two SDL timer functions. */
 static void pace(int game){
     if(!pace_ms||!game)return;
     const uint64_t now=SDL_GetPerformanceCounter(),span=frequency*pace_ms/1000u;
@@ -6,8 +7,8 @@ static void pace(int game){
         const uint64_t until=pace_last+span;
         for(;;){
             const uint64_t current=SDL_GetPerformanceCounter();
-            /* A sleep may wake at or after the deadline. Compare before
-             * unsigned subtraction so an overshoot cannot wrap to a long wait. */
+            /* A sleep or preemption can cross the deadline. Check the same
+             * sample we subtract, or the unsigned remainder can wrap. */
             if(current>=until)break;
             const uint64_t left=until-current;
             if(left*1000u/frequency<2u)break;

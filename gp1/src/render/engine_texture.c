@@ -1,6 +1,8 @@
 #include "engine_texture.h"
-#include "menu_target.h"
+#include "../../../shared/menu_target.h"
 #include "smoke_catalog.h"
+#define GP_WEAPON_FX_FLARE_ONLY
+#include "weapon_fx_catalog.h"
 #include "bloom_gamma_catalog.h"
 #include "cockpit_lit_catalog.h"
 #include "shadows/cockpit_shadows.h"
@@ -281,6 +283,11 @@ int gp_engine_texture_register(gp_engine_textures *cache,uint32_t handle,int nea
         int registered=gp_render_texture_cockpit_lit(gpu,mask,pixels,GP_COCKPIT_LIT_GAIN);free(mask);
         if(!registered){gp_render_texture_release(gpu);fail(error,error_size,gp_render_error());goto done;}
         if(getenv("GP_BLOOM_TRACE"))fprintf(stderr,"[cockpit-lit] handle=%u gpu=%u size=%ux%u\n",handle,gpu,d.width,d.height);
+    }
+    /* The lens flare images, for the remastered effects (docs/WEAPON-EFFECTS.md#flare). */
+    const unsigned flare=hud||font?0:gp_weapon_fx_flare(d.width,d.height,image.rgba,image.bytes);
+    if(flare&&!gp_render_texture_tag(gpu,flare)){
+        gp_render_texture_release(gpu);fail(error,error_size,gp_render_error());goto done;
     }
     int diffuse=gp_smoke_image(d.width,d.height,image.rgba,image.bytes);
     if(diffuse&&!gp_render_texture_diffuse_smoke(gpu,1)){

@@ -9,8 +9,9 @@ The replacement IDs are 1422 (general), 1434 (debriefing), 1454 (briefing),
 The pack appends loading artwork after the previous five records, retaining their exact
 pixel bytes. `manifest.json` specifies the pack order and current/previous hashes.
 
+The [contributor build](../../BUILDING.md#menu-artwork-and-crt) creates the pack automatically.
 Rebuild losslessly with `python3 scripts/build_menu_pack.py --output <new-file>`
-from the repository root. This requires Pillow and refuses an existing output.
+from `gp1/`. This requires Pillow and refuses an existing output.
 The native reader checks IDs, dimensions, length, CRC and EOF, then uploads
 source-sized RGBA textures. No intermediate 640×480 image is created.
 

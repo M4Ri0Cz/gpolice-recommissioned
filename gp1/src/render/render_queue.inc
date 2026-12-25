@@ -28,6 +28,7 @@
  * 1/on forces the thread; 0/off calls the driver directly; inplace records
  * and runs the commands on the game thread, to measure the recording cost. */
 #include <stdatomic.h>
+#include "texture_name_pool.h"
 enum { Q_DIRECT, Q_THREAD, Q_INPLACE };
 enum { Q_CAPACITY=1u<<25, Q_HEADER=16, Q_PUBLISH=16u<<10 };
 #define Q_INLINE_MAX ((size_t)4<<20)
@@ -50,7 +51,7 @@ static struct {
     int scissor,unpack_alignment,unpack_row_length;
     GLint max_texture_size,max_samples,stencil_bits,samples;
     int have_max_texture_size,have_max_samples,have_stencil_bits,have_samples;
-    GLuint name_pool[64];unsigned name_count;
+    gp_texture_name_pool textures;
     struct { GLuint program;GLint location;char name[48];int used; } uniforms[512];
     legacy_array_vertex *rt_array;
     /* Statistics: game-thread counters, render-thread busy ticks. */
@@ -262,12 +263,12 @@ static void APIENTRY rec_gl_PixelStorei(GLenum name,GLint value){
 static GLenum APIENTRY rec_gl_GetError(void){return recgen_gl_GetError();}
 /* Texture names are reserved in blocks; a name is opaque to the pictures. */
 static void APIENTRY rec_gl_GenTextures(GLsizei count,GLuint *names){
-    if(count<=0||count>64){recgen_gl_GenTextures(count,names);return;}
-    if(q.name_count<(unsigned)count){
-        GLuint block[64];recgen_gl_GenTextures(64,block);
-        for(unsigned i=0;i<64;i++)q.name_pool[q.name_count++]=block[63-i];
+    if(!gp_texture_names_take(&q.textures,count,names,recgen_gl_GenTextures,rec_gl_DeleteTextures)){
+        /* The GL dispatch signature is void. No caller may use partial output. */
+        memset(names,0,(size_t)count*sizeof *names);
+        fail("Texture name reservation failed (request=%d, available=%u, capacity=%d)",
+             count,q.textures.available,GP_TEXTURE_NAME_CAPACITY);
     }
-    for(GLsizei i=0;i<count;i++)names[i]=q.name_pool[--q.name_count];
 }
 static unsigned q_uniform_hash(GLuint program,const char *name){
     unsigned h=2166136261u^program;
@@ -612,6 +613,7 @@ static void queue_stop(void){
     q_dispatch(0);
     if(legacy_array)q_point_legacy_arrays(legacy_array);
     q_error_report();
+    gp_texture_names_close(&q.textures,gl_DeleteTextures);
     free(q.ring);free(q.rt_array);
     memset(&q,0,sizeof q);
 }

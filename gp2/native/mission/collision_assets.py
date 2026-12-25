@@ -80,6 +80,7 @@ def sector_data(disc, group_id, grid_id, gate_records=None, replacement_records=
     grid = disc.resource(group_id, grid_id)
     ptr = {p: u32(grid, p) for p in range(4, 140, 4)}
     sine = boot_sine(disc)
+    ext=getattr(grid,"ext",None)
     planes = []
     substitutes={}
     @lru_cache(None)
@@ -177,6 +178,7 @@ def sector_data(disc, group_id, grid_id, gate_records=None, replacement_records=
                 cx = ox+col*131072+65536
                 cell = min(max(row,0),h-1)*w+min(max(col,0),w-1)
                 coarse, packed = struct.unpack_from("<Bb", grid, rows+2*cell)
+                if ext:coarse=ext[0].get((ox,oz,cell),coarse)
                 cy,heading = (packed>>2)*2048,(packed&3)*16384
                 partition = (cx,cy,cz,65536,0)
                 records.extend(instances(coarse,(cx,cy,cz),heading,65536,0x30,0x40,partition))
@@ -187,12 +189,18 @@ def sector_data(disc, group_id, grid_id, gate_records=None, replacement_records=
                         lx,lz = quarter(dx,dz,-heading)
                         mi = ((65536-lz)>>15)*4+((lx+65536)>>15)
                         medium, mp = struct.unpack_from("<Bb",grid,medtab+2*mi)
+                        if ext:medium=ext[1].get((coarse,mi),medium)
                         mx,my,mz = cx+dx,cy+(mp>>2)*2048,cz+dz
                         part = (mx,my,mz,16384,1)
                         if not u16(grid,ptr[0x44]+4*medium+2)&2:
                             records.extend(instances(medium,(mx,my,mz),heading+(mp&3)*16384,16384,
                                                      0x34,0x44,part))
-                        if not uniform:
+                        if ext and any((medium,j) in ext[3] for j in range(4)):
+                            for j in range(4):
+                                a,b=quarter((j%2)*16384-8192,8192-(j//2)*16384,heading+(mp&3)*16384)
+                                height=my+ext[3].get((medium,j),0)
+                                records.append((0,mx+a,height-65536,mz+b,8192,65536,8192,0,0,mx+a,height,mz+b,8192,2))
+                        elif not uniform:
                             bottom = (my-129024)>>1
                             records.append((0,mx,bottom,mz,16384,bottom+129024,16384,0,0,mx,my,mz,16384,2))
                 if uniform:

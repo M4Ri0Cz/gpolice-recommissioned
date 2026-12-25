@@ -37,5 +37,4 @@ bool selected(const Source&,int x,int y,const unsigned char* rgba);
 struct Emission { float gain=0; std::vector<unsigned char> mask; };
 enum class Match { none, matched, different_image };
 Match emission_for(int id,int width,int height,const unsigned char* rgba,Emission&);
-const char* to_string(Kind);
 }

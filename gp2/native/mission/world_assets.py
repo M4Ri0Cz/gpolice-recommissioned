@@ -215,12 +215,19 @@ def placements(grid, ground_cells=None, perimeter=False, region=None, road_cells
         w += west+east
         d += north+south
         middle = (middle[0]+(east-west)*65536,0,middle[2]+(north-south)*65536,0)
-    for coarse, pose in cells(rows, w, d, 131072, middle):
+    ext=getattr(grid,"ext",None)
+    for index,(coarse, pose) in enumerate(cells(rows, w, d, 131072, middle)):
+        if ext:
+            row,col=divmod(index,w)
+            if perimeter:row-=north;col-=west
+            j=max(0,min(region.rows-1,row))*region.columns+max(0,min(region.columns-1,col))
+            coarse=ext[0].get((ox,oz,j),coarse)
         coarse_key = (int(pose[0])>>17,int(pose[2])>>17)
         collect_lamps(coarse,pose,0x6c,0x78)
         yield from instances(coarse, pose, 0x30, 0x40, 4)
         start = ptr[0x18] + coarse * 32
-        for medium, mpose in cells(grid[start:start + 32], 4, 4, 32768, pose):
+        for mi,(medium, mpose) in enumerate(cells(grid[start:start + 32], 4, 4, 32768, pose)):
+            if ext:medium=ext[1].get((coarse,mi),medium)
             collect_lamps(medium,mpose,0x70,0x7c)
             yield from instances(medium, mpose, 0x34, 0x44, 4)
             start = ptr[0x20] + medium * 8
@@ -228,16 +235,21 @@ def placements(grid, ground_cells=None, perimeter=False, region=None, road_cells
                 # At the fine level the high six bits supply the upper overlay's
                 # height. The floor, including its mesh, uses the subblock Y.
                 fx, _, fz, heading = fpose
-                fpose = (fx, mpose[1], fz, heading)
+                dy=0
+                if ext:
+                    fine=ext[2].get((medium,index),fine)
+                    dy=ext[3].get((medium,index),0)
+                fpose = (fx, mpose[1]+dy, fz, heading)
                 if ground_cells is not None:
-                    ground_cells[int(fx), int(fz)] = (fine, int(mpose[1]), heading // 16384)
+                    ground_cells[int(fx), int(fz)] = (fine, int(mpose[1])+dy, heading // 16384)
                 if road_cells is not None:
                     overlay = grid[ptr[0x2c] + medium * 4 + index]
                     lower = (fine-1) % 50 + 1 if fine else 0
+                    if ext:lower=ext[4][fine]
                     upper = 50 + (overlay >> 2) if overlay else 0
                     rise = (grid[start + index * 2 + 1] >> 2) * 2048
                     road_cells[int(fx) // 16384, int(fz) // 16384] = (
-                        lower, heading // 16384, int(mpose[1]), upper,
+                        lower, heading // 16384, int(mpose[1])+dy, upper,
                         ((mpose[3] // 16384) + (overlay & 3)) & 3, int(mpose[1]) + rise)
                 yield from instances(fine, fpose, 0x3c, 0x4c, 2)
 

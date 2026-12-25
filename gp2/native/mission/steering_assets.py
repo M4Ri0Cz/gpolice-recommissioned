@@ -32,11 +32,13 @@ def export_steering(disc, stage, mission=None):
         roads = {}
         for _ in range(count):
             nxt, kind = struct.unpack_from("<Ii",script,entity)
-            if kind >= 0 and script[entity+9] == 0:
+            if kind >= 0 and script[entity+9] in (0, 14):
                 # Story 7 hands the player over to a second class-0 record (the
                 # Rhino); export its own mounts as player-weapons-MODEL.bin.
                 other, = struct.unpack_from("<I",script,entity+12)
                 if other != player_model and other in PLAYER_MOUNTS:
+                    if other==3483:
+                        export_raptor_gait(disc,stage / "raptor-gait.bin")
                     export_weapons(disc,mission.group,other,stage / f"player-weapons-{other}.bin")
             if kind >= 0 and script[entity+9] in (4, 5):
                 model, = struct.unpack_from("<I",script,entity+12)

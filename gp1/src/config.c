@@ -1,5 +1,5 @@
 #include "config.h"
-#include "opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
@@ -63,7 +63,6 @@ static int valid(const struct option *o,const char *value) {
 }
 static int legacy_fallback;
 void gp_config_set_legacy_fallback(int enabled) {legacy_fallback=!!enabled;}
-int gp_config_legacy_fallback(void) {return legacy_fallback;}
 int gp_config_legacy_renderer(const GPConfig *config) {
     const char *renderer=gp_config_string(config,"Native","Renderer");
     const int version=gp_gl_version_parse(gp_config_string(config,"Native","OpenGLVersion"));
@@ -141,6 +140,20 @@ int gp_config_read_stream(GPConfig *config,FILE *file,const char *path,char *err
      * master wins; zero intensity must not disable remastered geometry/art. */
     if(!result&&!seen[find("HUD","Remastered")]&&seen[find("HUD","Phosphor")])
         strcpy(next.values[find("HUD","Remastered")],next.values[find("HUD","Phosphor")]);
+    /* Effects (13 December 2026) is newer than the saved presets, and for a
+     * few hours it was WeaponEffects = original | remastered. An explicit
+     * Effects wins. Otherwise the old key is mapped (remastered is now
+     * medium); an INI with neither that names the Original preset keeps the
+     * original effects, as that preset sets them; every other INI takes the
+     * default. Medium needs the full renderer, so a default that lands on
+     * the legacy renderer is low (docs/WEAPON-EFFECTS.md#setting). */
+    if(!result&&!seen[find("Graphics","Effects")]){
+        char *effects=next.values[find("Graphics","Effects")];
+        if(seen[find("Graphics","WeaponEffects")])
+            strcpy(effects,!strcmp(next.values[find("Graphics","WeaponEffects")],"original")?"original":"medium");
+        else if(!strcmp(next.values[find("Graphics","Preset")],"original"))strcpy(effects,"original");
+        if(!strcmp(effects,"medium")&&gp_config_legacy_renderer(&next))strcpy(effects,"low");
+    }
     /* Explicit Setting wins. Old Enabled=false meant the original projection. */
     if(!result&&!seen[find("Shadows","Setting")]&&seen[find("Shadows","Enabled")])
         strcpy(next.values[find("Shadows","Setting")],gp_config_int(&next,"Shadows","Enabled")?"5":"1");
@@ -219,9 +232,66 @@ void gp_config_resolve(GPConfig *c) {
     S("Camera","DrawDistanceMode",gp_config_int(c,"Camera","UnlockedDrawDistance")?"unlimited":!strcmp(V("Camera","ViewDepth"),"further")?"atmosphere":"original");
     S("Camera","DrawDistanceScalePercent",V("Camera","FurtherScalePercent"));
     S("Camera","DrawDistanceUnits",V("Camera","UnlockedDistanceUnits"));
-    S("HUD","Remastered",!strcmp(V("HUD","Style"),"hd")?"true":"false");
-    S("Frontend","Enabled",strcmp(V("Frontend","Style"),"original")?"true":"false");
-    S("CRT","Enabled",!strcmp(V("Frontend","Style"),"recommissioned")?"true":"false");
+    /* The saved styles stay as written; the runtime fields take what this
+     * system can show (docs/GRAPHICS-MENU.md#hd-presentation). */
+    const int menus=gp_config_menus_shown(c);
+    S("HUD","Remastered",gp_config_hud_shown(c)?"true":"false");
+    S("Frontend","Enabled",menus?"true":"false");
+    S("CRT","Enabled",menus==2?"true":"false");
 #undef V
 #undef S
+}
+
+static unsigned char packs[GP_PACK_COUNT];
+static const char *const pack_paths[GP_PACK_COUNT]={"assets/hud/GPoliceHUD.bin","assets/menus/GPoliceMenus.bin",
+    "assets/fonts/GPoliceMenuFonts.bin","assets/monitor/GPoliceMonitor.bin"};
+static const char *const pack_names[GP_PACK_COUNT]={"HUD pack","Menu pack","Menu font pack","Monitor pack"};
+void gp_config_set_pack(int pack,int state) {
+    if(pack>=0&&pack<GP_PACK_COUNT&&state>=GP_PACK_PRESENT&&state<=GP_PACK_OFF)packs[pack]=(unsigned char)state;
+}
+int gp_config_pack(int pack) {return pack>=0&&pack<GP_PACK_COUNT?packs[pack]:GP_PACK_MISSING;}
+const char *gp_config_pack_path(int pack) {return pack>=0&&pack<GP_PACK_COUNT?pack_paths[pack]:"";}
+static int pack_why(int pack,char *why,size_t size) {
+    if(packs[pack]==GP_PACK_PRESENT)return 0;
+    if(!why||!size)return 1;
+    if(packs[pack]==GP_PACK_OFF)snprintf(why,size,"%s switched off by GP_HUD_PHOSPHOR=0",pack_names[pack]);
+    else snprintf(why,size,"%s %s: %s",pack_names[pack],packs[pack]==GP_PACK_DAMAGED?"damaged":"missing",pack_paths[pack]);
+    return 1;
+}
+int gp_config_presentation_unavailable(const GPConfig *c,int menus,int choice,char *why,size_t size) {
+    if(why&&size)*why=0;
+    if(choice<1)return 0;
+    if(!menus)return pack_why(GP_PACK_HUD,why,size);
+    /* HD 4:3 needs the menu artwork and its lettering; Recommissioned adds the
+     * monitor room and the OpenGL 3.0+ renderer's CRT programs. */
+    if(pack_why(GP_PACK_MENUS,why,size)||pack_why(GP_PACK_FONTS,why,size))return 1;
+    if(choice<2)return 0;
+    if(pack_why(GP_PACK_MONITOR,why,size))return 1;
+    if(gp_config_legacy_renderer(c)) {
+        if(why&&size)snprintf(why,size,"Recommissioned needs the OpenGL 3.0+ renderer");
+        return 1;
+    }
+    return 0;
+}
+int gp_config_hud_shown(const GPConfig *c) {
+    return !strcmp(gp_config_string(c,"HUD","Style"),"hd")&&!gp_config_presentation_unavailable(c,0,1,NULL,0);
+}
+int gp_config_menus_shown(const GPConfig *c) {
+    const char *style=gp_config_string(c,"Frontend","Style");
+    int shown=!strcmp(style,"recommissioned")?2:!strcmp(style,"hd-4x3")?1:0;
+    while(shown&&gp_config_presentation_unavailable(c,1,shown,NULL,0))--shown;
+    return shown;
+}
+void gp_config_settle_presentation(GPConfig *c) {
+    if(!c)return;
+    if(gp_config_int(c,"Native","ConfigVersion")>=2){gp_config_resolve(c);return;}
+    /* Schema 1 has no styles. A switch that falls back takes the CRT with it,
+     * so the menus are never the original ones inside the monitor. */
+    if(gp_config_int(c,"HUD","Remastered")&&gp_config_presentation_unavailable(c,0,1,NULL,0))
+        gp_config_set(c,"HUD","Remastered","false",NULL,0);
+    if(gp_config_int(c,"Frontend","Enabled")&&gp_config_presentation_unavailable(c,1,1,NULL,0)) {
+        gp_config_set(c,"Frontend","Enabled","false",NULL,0);gp_config_set(c,"CRT","Enabled","false",NULL,0);
+    }
+    if(gp_config_int(c,"CRT","Enabled")&&(packs[GP_PACK_MONITOR]!=GP_PACK_PRESENT||gp_config_legacy_renderer(c)))
+        gp_config_set(c,"CRT","Enabled","false",NULL,0);
 }

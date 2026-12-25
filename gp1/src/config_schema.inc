@@ -145,6 +145,10 @@
 {"Graphics","TrafficDensity","high",'E',0,0,"low|medium|high",1},
 {"Graphics","Lensflare","true",'B',0,1,"",1},
 {"Graphics","AnimatedTextures","extreme",'E',0,0,"low|normal|high|extreme",1},
+{"Graphics","Effects","medium",'E',0,0,"original|low|medium",1},
+/* Retired: the first name of Effects (13 December 2026). Still read from an
+ * older INI; gp_config_read maps it and nothing writes it. */
+{"Graphics","WeaponEffects","remastered",'E',0,0,"original|remastered",2},
 {"HUD","Style","hd",'E',0,0,"original|hd",1},
 {"Frontend","Style","recommissioned",'E',0,0,"original|hd-4x3|recommissioned",1},
 {"Audio","ReducedScannerNoise","true",'B',0,1,"",1},

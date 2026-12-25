@@ -1,6 +1,5 @@
 """Keep the last committed unsaved edit per open window in the editor's state directory."""
-import fcntl
-import os
+from desktop_io import lock_file
 from pathlib import Path
 import tempfile
 
@@ -20,17 +19,30 @@ class Recovery:
     def write(self,project):
         if self.folder is None:
             base=directory();base.mkdir(parents=True,exist_ok=True)
-            self.folder=Path(tempfile.mkdtemp(prefix="window-",dir=base))
-            self.lock=(self.folder/"lock").open("a")
-            fcntl.flock(self.lock,fcntl.LOCK_EX)
+            folder = Path(tempfile.mkdtemp(prefix="window-", dir=base))
+            try:
+                lock = (folder/"lock").open("a")
+                try:
+                    lock_file(lock)
+                    save(folder/"unsaved.gped", project, private=True)
+                except Exception:
+                    lock.close()
+                    raise
+            except Exception:
+                (folder/"lock").unlink(missing_ok=True)
+                folder.rmdir()
+                raise
+            self.folder, self.lock = folder, lock
+            return
         save(self.folder/"unsaved.gped",project,private=True)
 
     def clear(self):
         if self.folder:
             (self.folder/"unsaved.gped").unlink(missing_ok=True)
-            (self.folder/"lock").unlink(missing_ok=True)
             self.lock.close()
-            try:self.folder.rmdir()
+            try:
+                (self.folder/"lock").unlink(missing_ok=True)
+                self.folder.rmdir()
             except OSError:pass
             self.folder=None;self.lock=None
 
@@ -38,7 +50,7 @@ class Recovery:
     def claim(cls,snapshot):
         recovery=cls()
         lock=(snapshot.parent/"lock").open("r")
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:lock_file(lock,blocking=False)
         except OSError:
             lock.close();raise
         recovery.lock=lock;recovery.folder=snapshot.parent

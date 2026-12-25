@@ -80,6 +80,9 @@ def clone_tables(parts,tables,source,target):
 
 
 def detail_key(p,reg,cell):
+    if f"{reg}/{cell}" in p.get("blocks",{}):
+        from construction import snapshot
+        return snapshot(p["blocks"][f"{reg}/{cell}"]["recipe"])
     edits=p.get("details",{}).get(f"{reg}/{cell}",{})
     return tuple(sorted((key,tuple(v)) for key,v in edits.items()))
 
@@ -229,3 +232,27 @@ def rebuild(k,project,bank):
         rel.append(newstarts[p]+off-u32(raw,p))
     for i in range(u32(raw,12),len(parts[136])//12):rel.append(newstarts[136]+12*i)
     return bytes(header),rel
+
+
+def view_cell(h,j):
+    """Use a transient preview pose without changing history, scripts or the save."""
+    ui=getattr(h,"construction",None)
+    key=f"{h.region_id}/{j}"
+    if ui and h.scope=="Cells" and ui.ghost and key in ui.ghosts:return ui.ghosts[key]
+    if key in h.p.get("blocks",{}):
+        from construction import visible_recipe,snapshot
+        d=h.p["blocks"][key]["recipe"]
+        try:return (*h.p["cells"][key],snapshot(visible_recipe(d)))
+        except (KeyError,ValueError,IndexError,OSError):pass
+    return (*cell_value(h.k,h.p,h.region_id,j,h.regions),detail_key(h.p,h.region_id,j))
+
+
+def display_cell(k,tile,detail):
+    if isinstance(detail,str):
+        from block_link import display
+        try:return display(k,tile,detail)
+        except (ValueError,KeyError,IndexError,struct.error,TypeError,OSError):
+            # A missing dependency remains an editable, unbuildable recipe.
+            from block_library import library
+            return library("W-M1"),0,()
+    return k,tile,detail

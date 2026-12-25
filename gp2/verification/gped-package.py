@@ -11,7 +11,7 @@ import time
 from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[1]
-MAPS=("urban-clearance","gate-watch","orbital-formation")
+MAPS=("urban-clearance","gate-watch","orbital-formation","relay-shift","outer-beacon")
 
 
 def run(*args,**kwargs):
@@ -24,6 +24,9 @@ def desktop(dest):
     from gi.repository import Gio
     entry=Gio.DesktopAppInfo.new("gped.desktop")
     assert entry and Path(entry.get_filename())==dest/"home/share/applications/gped.desktop"
+    icon=dest/"home/share/icons/hicolor/256x256/apps/gped.png"
+    assert entry.get_string("Icon")==str(icon)
+    assert icon.read_bytes()==(dest/"Installed GPed/assets/icons/gped.png").read_bytes()
     project=dest/"Installed GPed/examples/gped/gate-watch.gped"
     assert entry.launch([Gio.File.new_for_path(str(project))],None)
     limit=time.monotonic()+40
@@ -77,6 +80,7 @@ def main():
         result["checks"].append(run("./GPed","--check",f"examples/gped/{name}.gped",cwd=installed,env=env))
     result["build"]=run("./GPed","examples/gped/gate-watch.gped","--build",str(dest/"native-build"),cwd=installed,env=env)
     result["installer"]=run(sys.executable,"tools/install-app-shortcut.py",cwd=installed,env=env)
+    assert not (home/"share/applications/gpolice-maps.desktop").exists()
     for name in ("gped","gpolice-woj"):
         run("desktop-file-validate",str(home/f"share/applications/{name}.desktop"),env=env)
     result["desktop"]=run("xvfb-run","-a","-s","-screen 0 1600x1000x24 -nolisten tcp","dbus-run-session","--",

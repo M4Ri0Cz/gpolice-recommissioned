@@ -459,18 +459,22 @@ bool FrameInterpolation::draw(Session& s,Renderer& renderer,display::BlurMode mo
         const auto open=shutter(speed(s,alpha),impact);
         {
             const auto pose=apply(s,alpha-open.fields,true);
+            renderer.set_present_lag(stats_.blended?std::clamp(1.-(alpha-open.fields),0.,2.):0.);
             renderer.record_shutter_open(s.scenario,s.flight,s.panel);
         }
         const auto pose=apply(s,alpha,true);
+        renderer.set_present_lag(stats_.blended?std::clamp(1.-alpha,0.,1.):0.);
         renderer.motion_frame(s.scenario,s.flight,s.panel,float(open.rotation),cursor);
         return stats().blended;
     }
     if(alpha<1) {
         const auto pose=apply(s,alpha);
+        renderer.set_present_lag(stats_.blended?std::clamp(1.-alpha,0.,1.):0.);
         renderer.frame(s.scenario,s.flight,s.panel,cursor);
         return stats().blended;
     }
     stats_={};
+    renderer.set_present_lag(0);
     renderer.frame(s.scenario,s.flight,s.panel,cursor);
     return false;
 }

@@ -518,7 +518,7 @@ Max, the city sections, fixed clock, 1,920 × 1,080. Each switch flight also wro
   - The texture cache list held the same 4,841 textures with the switch off and on, but five of them were in a different order. The slower flight's order differed from each of them by 12 and 14 textures.
 
 <a id="guest-dumps-at-an-equal-pace"></a>
-**Guest dumps at an equal pace.** To take speed out, a benchmark-only switch was added: `GP_BENCH_PACE_MS` ([BENCH-DETERMINISM-20261209.md](BENCH-DETERMINISM-20261209.md#fixed-clock)). It holds every gameplay frame to a fixed wall-clock time, so the real-time threads see the same time per frame in both builds. Four x86-64 flights at 50 ms a frame (player `d5eb6ef9…`), alternating switch off and on, all started at 1,645 frames. They drew the same captures (`ac7f7649…`) and the same frame logs.
+**Guest dumps at an equal pace.** [Wall-clock pacing](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) gives the real-time threads a similar amount of time each frame when comparing builds. `GP_BENCH_PACE_MS` sets a nominal interval. Late wakes and thread order can still affect guest state. Four x86-64 flights at 50 ms a frame (player `d5eb6ef9…`), alternating switch off and on, all started at 1,645 frames. They drew the same captures (`ac7f7649…`) and the same frame logs.
 
 - **Identical in all four flights at passes 2,000, 5,000 and 7,000:** the radio timer (2,002 ms), the texture cache list (4,839 textures, same order) and the main guest stack below the stack pointer.
 - **What still differs beyond the noise:**

@@ -4,6 +4,11 @@ The technical guides preserve the observations, conclusions and limits of their 
 
 Selected portable [measurement summaries](measurements/) retain historical test results and benchmark fields. For a new build use the [contributor guide](../BUILDING.md). The six private conversation records are described in the [archive policy](conversations/README.md).
 
+<a id="ref-67e05c4c6919"></a>
+**`../AGENTS.md#main-game-and-expansion`**
+
+SHA-256 `fcbc99c3a2c1ea5b012884ebc1a10f9ef32d068464bfa5013d5a8ecc9ebcac41`.
+
 <a id="ref-8c49fefb6a4d"></a>
 **`../ROADMAP.md`**
 
@@ -14,10 +19,20 @@ SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
 
 SHA-256 `ecbd35cecc87841a45a99d3cd588f2812697926b5f6fb9f1d1c7d0bbc0e14718`.
 
+<a id="ref-8d754bd6628b"></a>
+**`../ROADMAP.md#legacy-glow-20261213`**
+
+SHA-256 `78bba9f0fc57307aa851a0cc9edf5b5ad9baf3224a0638869b54312ca3c8451d`.
+
 <a id="ref-f56270895376"></a>
 **`../ROADMAP.md#optimisation-review-20261213`**
 
 SHA-256 `e8cbc7ae7be450b980d59470598b28e6e623301dffa8728f03a159b81028dd16`.
+
+<a id="ref-a2693c7dbcdc"></a>
+**`../ROADMAP.md#shared-code-20261216`**
+
+SHA-256 `ed2af23773f049514fe1abf215afb6be1f7bb203aae431e95ab5ceecb54261a3`.
 
 <a id="ref-14313e6c9452"></a>
 **`../ROADMAP.md#t43-follow-up-after-beta-2`**
@@ -33,6 +48,11 @@ SHA-256 `8d6636fba3e2794a3e923af16347a37935569ea7bd0648d4bb405abccc44fe86`.
 **`../gp2/docs/BLOOM.md#cockpit-screens-and-lamps`**
 
 SHA-256 `827e6df0320b0d8f514f552c3d2bcd52ca78b100cc386356ffa3ff94efb97ad9`.
+
+<a id="ref-269989f00617"></a>
+**`../gp2/docs/DEBUG-TOOLS.md`**
+
+SHA-256 `aaf9a9c54f9c6c47b7a9d9308c356c3d768e99a43410bf1357ad916d2bb1e04e`.
 
 <a id="ref-4829cd5aa34a"></a>
 **`../gp2/docs/DEVELOPMENT.md#blur-intensity`**
@@ -84,6 +104,21 @@ SHA-256 `5480db1f39786d10d45d0c2dddec4b05eb29c226ebebfed091176c03a9d8eafc`.
 
 SHA-256 `cdcd188f33f6ca18ffe31f2d0aae90fd64c6fd057584d1de54e53e19e3970309`.
 
+<a id="ref-951f8f9c1b61"></a>
+**`../gp2/docs/MARKS-DESIGN.md`**
+
+SHA-256 `cb08c367e38ab3a8670425bd7d672202b15393c28ff309e628dc2ca175d97e6a`.
+
+<a id="ref-d0dbc1d6277a"></a>
+**`../gp2/docs/MARKS-DESIGN.md#missile-scorch`**
+
+SHA-256 `bb53aaad10c4737759331f5f0e65ff04c7b4b6e2b89c8aaad5fa7102178aab0b`.
+
+<a id="ref-5d3125084c02"></a>
+**`../gp2/docs/MARKS-DESIGN.md#spike-on-surface`**
+
+SHA-256 `cb08c367e38ab3a8670425bd7d672202b15393c28ff309e628dc2ca175d97e6a`.
+
 <a id="ref-5d5dd419d36e"></a>
 **`../gp2/docs/SHADOWS.md#cockpit-shadows`**
 
@@ -108,6 +143,11 @@ SHA-256 `4c988119abb652b624d082c1507affd3cac3e7c299950a71eb73cbbcaed007db`.
 **`../gp2/docs/VIDEO-EXPORT-ASSESSMENT-20261209.md`**
 
 SHA-256 `bea23bf37ab9d9830e5f69dbc4fb64812e4cd8a4d55631a4ec4d8164ecde688c`.
+
+<a id="ref-1647dbd306f3"></a>
+**`../gp2/docs/WEAPON-EFFECTS.md#cannon-on-surface`**
+
+SHA-256 `c64b1a1ce891c8ea17a4377c001f49549f8a128fd5054ce61ef356901578af5a`.
 
 <a id="ref-972919effdf1"></a>
 **`../gp2/tools/t43/bench-summary.py`**
@@ -218,6 +258,16 @@ SHA-256 `e8e1eb1be296feffdb8cc5a1d5bfd762918975c0d1d9a3cd81474b6557c88956`.
 
 SHA-256 `9c87713b07b60b3f077c1b3071b671b956dae59b87b07e4223adfc9f0afb20fc`.
 
+<a id="ref-59bdb789f9a0"></a>
+**`docs/DEVELOPMENT.md#bomb-effects-installed-20261216`**
+
+SHA-256 `9dcbc969b21363b610b690a9a506fc8cc67c3c20da074994e6f53a4b1d9d4f7f`.
+
+<a id="ref-70b55974cae9"></a>
+**`docs/DEVELOPMENT.md#effects-levels-installed-20261213`**
+
+SHA-256 `502571bfaf09fa01ff336a551d1fb24290ba25940cd338a59664a94951b5f448`.
+
 <a id="ref-ec8b19858f8d"></a>
 **`docs/DEVELOPMENT.md#installed-20261210b`**
 
@@ -243,10 +293,50 @@ SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
 
 SHA-256 `def21a238108d0ef51b70bef017a675d2be9cb1d602920971cf129243423756d`.
 
+<a id="ref-fa47c1f2a370"></a>
+**`docs/DEVELOPMENT.md#laser-effects-installed-20261216`**
+
+SHA-256 `9dcbc969b21363b610b690a9a506fc8cc67c3c20da074994e6f53a4b1d9d4f7f`.
+
+<a id="ref-20fc047757d8"></a>
+**`docs/DEVELOPMENT.md#match-public-20261217`**
+
+SHA-256 `e02da429db31efd5dad130b86fdf84e0924b15076cd5601fe098e099d60c3cad`.
+
+<a id="ref-3515a436407f"></a>
+**`docs/DEVELOPMENT.md#match-public-ini`**
+
+SHA-256 `e02da429db31efd5dad130b86fdf84e0924b15076cd5601fe098e099d60c3cad`.
+
 <a id="ref-47411f9492fa"></a>
 **`docs/DEVELOPMENT.md#merged-20261211`**
 
 SHA-256 `d8b405185ad089cfcf5093d0bec8c675dbe9dc406de2aa6c80d4ff352ae13766`.
+
+<a id="ref-5b0d5d71788b"></a>
+**`docs/DEVELOPMENT.md#missile-effects-installed-20261214`**
+
+SHA-256 `502571bfaf09fa01ff336a551d1fb24290ba25940cd338a59664a94951b5f448`.
+
+<a id="ref-0e8b98e85556"></a>
+**`docs/DEVELOPMENT.md#missile-flight-installed-20261215`**
+
+SHA-256 `9dcbc969b21363b610b690a9a506fc8cc67c3c20da074994e6f53a4b1d9d4f7f`.
+
+<a id="ref-baf9ded4bac5"></a>
+**`docs/DEVELOPMENT.md#missile-scorch-installed-20261217`**
+
+SHA-256 `751f31dd8841b63711ffa4b36fa3b690173a71ef9c7ece87cd102554f6b1ecbb`.
+
+<a id="ref-bfa023de3a81"></a>
+**`docs/DEVELOPMENT.md#published-20261214`**
+
+SHA-256 `9dcbc969b21363b610b690a9a506fc8cc67c3c20da074994e6f53a4b1d9d4f7f`.
+
+<a id="ref-aad8269b182b"></a>
+**`docs/DEVELOPMENT.md#surface-marks-installed-20261217`**
+
+SHA-256 `9dcbc969b21363b610b690a9a506fc8cc67c3c20da074994e6f53a4b1d9d4f7f`.
 
 <a id="ref-7c4eff562e21"></a>
 **`docs/DEVELOPMENT.md#t43-usb-v7`**
@@ -257,6 +347,11 @@ SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
 **`docs/DEVELOPMENT.md#t43-usb-v7-results`**
 
 SHA-256 `4a60993e25fee7972acf06248b5d008d5db3f2f589a0362035d7c214f7bd9974`.
+
+<a id="ref-4c1101eff6b0"></a>
+**`docs/DEVELOPMENT.md#weapon-effects-installed-20261213`**
+
+SHA-256 `502571bfaf09fa01ff336a551d1fb24290ba25940cd338a59664a94951b5f448`.
 
 <a id="ref-dcbc540f5793"></a>
 **`docs/FLIGHT-BLUR.md`**
@@ -293,10 +388,40 @@ SHA-256 `3fda596abf4ba405bd1604c20d9d041e6ef6e27d3d35561e8d6c7a6ee61a6312`.
 
 SHA-256 `03636d0e189b5de5581044090958e4d5bed5dec99463845898be9998ba0b5026`.
 
+<a id="ref-9b522e6515bf"></a>
+**`docs/HANDOFF.md#effects-stopped-20261216`**
+
+SHA-256 `15c80953b7eaad343080d0d381727f687f1891c0b978443832de6d7fd200366e`.
+
+<a id="ref-7322db77ba7d"></a>
+**`docs/HANDOFF.md#remaining-rows-20261216`**
+
+SHA-256 `15c80953b7eaad343080d0d381727f687f1891c0b978443832de6d7fd200366e`.
+
+<a id="ref-f26b3d401963"></a>
+**`docs/HANDOFF.md#shared-folder-20261217`**
+
+SHA-256 `15c80953b7eaad343080d0d381727f687f1891c0b978443832de6d7fd200366e`.
+
+<a id="ref-a4ddf9319228"></a>
+**`docs/HANDOFF.md#surface-marks-20261216`**
+
+SHA-256 `15c80953b7eaad343080d0d381727f687f1891c0b978443832de6d7fd200366e`.
+
+<a id="ref-685da3eceb7c"></a>
+**`docs/HANDOFF.md#surface-stand-20261216`**
+
+SHA-256 `15c80953b7eaad343080d0d381727f687f1891c0b978443832de6d7fd200366e`.
+
 <a id="ref-fe35ee0d8531"></a>
 **`docs/LEGACY-HARDWARE.md`**
 
 SHA-256 `ec1a8480ec0d3b4e6a6a40985ec58c2f37b8f19ca8629dab358d5470313bdf29`.
+
+<a id="ref-bc7df6ea1c8d"></a>
+**`docs/LEGACY-SUBMISSION-20261128.md`**
+
+SHA-256 `ed9f417e6aba2aedb69a86006015b69afd4875869db7a2110b1cfc0f3c4b2f3f`.
 
 <a id="ref-e35345e28bf1"></a>
 **`docs/LIFTED-REGISTERS.md`**
@@ -312,6 +437,16 @@ SHA-256 `d3f9a8261d8eb74348992d687457a71fa9f18a9670b5f94e6101241c0e94ff05`.
 **`docs/LIFTED-REGISTERS.md#repaired-release-qualification`**
 
 SHA-256 `d3f9a8261d8eb74348992d687457a71fa9f18a9670b5f94e6101241c0e94ff05`.
+
+<a id="ref-1cc70e62f84e"></a>
+**`docs/LOW-MEMORY.md`**
+
+SHA-256 `65161c23629d5795b2f386e6b98c541b017e986b05a37f21d43590332dfeb30c`.
+
+<a id="ref-0262b9d4fe57"></a>
+**`docs/OPENGL-VERSION.md`**
+
+SHA-256 `7c690efe0748e632565388d8965f1257b7b4622b3fa67d9a022dad932acf0fdf`.
 
 <a id="ref-22495be41dd5"></a>
 **`docs/RENDERER-TIERS.md`**
@@ -382,6 +517,16 @@ SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
 **`docs/T43-BENCHMARK.md#settings`**
 
 SHA-256 `9097f440dc95888f2221c5392d9ad1a5f9c582379c8949bf27f210a00a05cf79`.
+
+<a id="ref-747f3fb84116"></a>
+**`docs/TESTING.md#oem-disc`**
+
+SHA-256 `a045fe5504d5a4edcf44667515f0ce1afc2cb2d2c6e736be46f08eb245c2df0c`.
+
+<a id="ref-80a58ac5617d"></a>
+**`docs/TESTING.md#startup-presentation-4-december-2026`**
+
+SHA-256 `a045fe5504d5a4edcf44667515f0ce1afc2cb2d2c6e736be46f08eb245c2df0c`.
 
 <a id="ref-e99ca9805c6b"></a>
 **`evidence/animated-textures-20261107.json`**
@@ -662,6 +807,11 @@ SHA-256 `bf0c9d9eb5954b70796d4df361382b585ea49ac32b77c28afd1b6b6dd2a29d7b`.
 **`evidence/demo-transport-20261103.json`**
 
 SHA-256 `1bc65a3f10462c5788b8f651a76089a65d763b04dcc61df11e7d5579d8ce15ef`.
+
+<a id="ref-83eccd9a7b48"></a>
+**`evidence/demo-world-replay-20261204.json`**
+
+SHA-256 `817dd2a94cdde75a4e6025660f09d0abb1099985c4e2b9691a9d72b492f05968`.
 
 <a id="ref-8a62592a68d3"></a>
 **`evidence/dialog-x11-result.json`**
@@ -1885,5 +2035,10 @@ SHA-256 `e0c8ae82330d44e249d4636f74fae8faf491f39ba4ece29fbb618f777858e973`.
 **`src/render/smoke_catalog.h`**
 
 SHA-256 `c090f81242908decf696ad4d14162c251f6cfd4fd0d3f7ed5d29aa9606eb0e93`.
+<a id="ref-2656f52f7b4d"></a>
+**`src/render/weapon_fx_catalog.h`**
+
+SHA-256 `a6680653e6cde1619e3f85e000af09e8ffcb889a2485901f46e8f81948b57741`.
+
 <a id="ref-95eebe6b11da"></a>
 **`third_party/pcrecomp/runtime/win32hle/mss.c`**

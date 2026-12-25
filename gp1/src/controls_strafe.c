@@ -9,7 +9,7 @@ static unsigned left_scan=255,right_scan=255,last_sim,has_sim,input_at;
 static uint32_t owner,transform;
 static int command,sliding;
 static unsigned tick_remainder;
-enum { GP_STRAFE_TICK_MS = 20 };
+enum { GP_STRAFE_TICK_MS = GP_STRAFE_TIMER_END };
 static struct gp_strafe_binding_gate gate={0,0,1,1};
 
 static void binding_reset(void) {
@@ -150,4 +150,8 @@ int gp_controls_strafe_record_direction(void){return allowed?direction:0;}
 void gp_controls_strafe_replay_direction(int value){
     replay_input=1;allowed=ordinary()&&!MEM32(0x532494);
     direction=allowed?(value<0?-1:value>0?1:0):0;input_at=hle_ticks_ms();
+}
+unsigned gp_controls_strafe_record_timer(void){return owner?tick_remainder:GP_STRAFE_TIMER_NONE;}
+void gp_controls_strafe_replay_timer(unsigned timer){
+    if(timer<GP_STRAFE_TIMER_END)tick_remainder=timer;else reset();
 }

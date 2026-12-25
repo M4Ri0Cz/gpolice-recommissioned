@@ -99,7 +99,19 @@ int main(void) {
     sample(0,80,0,0,0,0);assert(gp_controls_strafe_lean()==-3078);
     MEM32(0x532494)=0;sample(0,20,0,0,0,0);
     sample(0,20,0,0,0,0);assert(gp_controls_strafe_lean()==gp_strafe_bank(-380));
-    input(0,0,0);assert(!gp_controls_strafe_lean());
+    assert(gp_controls_strafe_record_timer()==0);sample(0,13,0,0,0,0);assert(gp_controls_strafe_record_timer()==13);
+    mask=0x800;input(0,0,1);mask=0; /* The pause key clears the slide and its timer. */
+    assert(gp_controls_strafe_record_timer()==GP_STRAFE_TIMER_NONE&&!gp_controls_strafe_lean());
+    sample(0,20,0,0,0,0);assert(gp_controls_strafe_record_timer()==0);
+    input(0,0,0);assert(gp_controls_strafe_record_timer()==GP_STRAFE_TIMER_NONE&&!gp_controls_strafe_lean());
+
+    /* Replay takes the timer from the recording: 19 ms counted, 1 ms to the next update. */
+    setup();keys[0x12]=0;sample(0,20,0,0,0,0);gp_controls_strafe_replay_timer(19);assert(gp_controls_strafe_record_timer()==19);
+    gp_controls_strafe_replay_direction(1);ticks+=1;MEM32(frame+0x7a)+=1;
+    gp_controls_strafe_flight(0,0,player,frame);
+    assert(gp_controls_strafe_lean()==gp_strafe_bank(-20)&&gp_controls_strafe_record_timer()==0);
+    gp_controls_strafe_replay_timer(GP_STRAFE_TIMER_NONE);
+    assert(!gp_controls_strafe_lean()&&gp_controls_strafe_record_timer()==GP_STRAFE_TIMER_NONE);
 
     for(unsigned branch=0;branch<=1;++branch) {
         setup();sample(branch,0,0,1,0,0);

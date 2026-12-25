@@ -44,3 +44,4 @@ cd "$root/third_party/pcrecomp"
 "$python" "$root/scripts/integrate_model_oracle.py"
 "$python" "$root/scripts/integrate_resident_world.py"
 "$python" "$root/scripts/integrate_register_handoffs.py"
+"$python" "$root/scripts/integrate_projection_range.py" --verify

@@ -44,3 +44,15 @@ endif()
 set(CMAKE_C_COMPILER "${GPOLICE_CLANG}" CACHE FILEPATH "LLVM/Clang compiler" FORCE)
 set(CMAKE_C_COMPILER_TARGET "x86_64-w64-windows-gnu" CACHE STRING "GNU Windows x64 target" FORCE)
 set(CMAKE_RC_COMPILER "${GPOLICE_WINDRES}" CACHE FILEPATH "LLVM MinGW resource compiler" FORCE)
+
+# C++17 surface marks share the same validated GNU/UCRT compiler and sysroot.
+find_program(GPOLICE_CLANGXX NAMES c++ c++.exe clang++ clang++.exe
+  PATHS "${_gpolice_bin_dir}" NO_DEFAULT_PATH REQUIRED)
+execute_process(COMMAND "${GPOLICE_CLANGXX}" -dumpmachine
+  RESULT_VARIABLE _gpolice_cxx_status OUTPUT_VARIABLE _gpolice_cxx_target
+  OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT _gpolice_cxx_status EQUAL 0 OR NOT _gpolice_cxx_target STREQUAL "x86_64-w64-windows-gnu")
+  message(FATAL_ERROR "C++ compiler must use the validated Windows GNU target")
+endif()
+set(CMAKE_CXX_COMPILER "${GPOLICE_CLANGXX}" CACHE FILEPATH "LLVM/Clang C++ compiler" FORCE)
+set(CMAKE_CXX_COMPILER_TARGET "x86_64-w64-windows-gnu" CACHE STRING "GNU Windows x64 target" FORCE)

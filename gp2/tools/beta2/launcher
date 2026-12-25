@@ -19,7 +19,7 @@ gpolice-woj|gpolice-editor)
         echo 'Run setup again with the European Weapons of Justice raw disc image beside the installer.' >&2
         exit 1
     fi
-    if [ "$name" = gpolice-editor ]; then exec "$version/gp2/GPed" "$@"; fi
+    if [ "$name" = gpolice-editor ]; then exec /usr/bin/python3 "$version/gp2/GPed" "$@"; fi
     if [ "$#" -eq 0 ]; then set -- --menu; fi
     exec "$version/gp2/play" "$@";;
 esac

@@ -1,10 +1,11 @@
 // Original PAL front-end artwork, native PC campaign UI (docs/SAVES.md).
 #include "render.hpp"
-#include "../common/settings_layout.h"
-#include "../common/settings_type.h"
+#include "../../../shared/settings_layout.h"
+#include "../../../shared/settings_type.h"
 #include "crt/monitor.hpp"
 #include "ui_art_pack.hpp"
 #include "fonts.hpp"
+#include "presentation.hpp"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -334,6 +335,17 @@ bool Renderer::menu_backdrop(const std::filesystem::path& assets,int picture) {
             tex.width=tw;tex.height=th;menu_art_width_=w;menu_art_height_=h;
             break;
         }
+        if(!menu_art_width_ && !menu_art_pack_.empty()) {
+            // A picture that passed the start-up check but fails here (its pixel
+            // checksum, or a file changed since) takes the whole HD menus with it:
+            // Original lettering and pictures, no monitor, never one retail picture
+            // among HD ones (docs/GRAPHICS-SETUP.md#hd-presentation).
+            presentation::menu_art_failed("Menu art damaged: menu-scenes-v1");
+            std::cerr<<"[presentation] Menus show Original menus: Menu art damaged: menu-scenes-v1 (picture "<<picture<<")\n";
+            set_menu_fonts(false);
+            if(monitor_)monitor_->set_enabled(false);
+            return false;
+        }
     }
     if(!menu_art_width_)return false;
     region(slot,0,0,512,256,.5f,.5f,float(menu_art_width_-1),float(menu_art_height_-1));
@@ -557,7 +569,7 @@ void Renderer::frontend_page(const Panel::Frontend& page) {
         glColor3f(float((t.colour>>16)&255)/255,float((t.colour>>8)&255)/255,float(t.colour&255)/255);
         // Large settings labels use the active menu atlas, just like the root menu.
         if(use_settings_font && (!t.large || !(frontend_ready_ || remastered_menu_fonts_))) {
-            settings_text(t.text,t.x,t.y,t.large?18:12);continue;
+            settings_text(t.text,t.x,t.y,t.size>0?t.size:t.large?18:12);continue;
         }
         if(remastered_menu_fonts_ && t.auxiliary!=fonts::Auxiliary::count) {
             const bool briefing=t.auxiliary==fonts::Auxiliary::briefing;

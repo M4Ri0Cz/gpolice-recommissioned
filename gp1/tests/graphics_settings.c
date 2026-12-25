@@ -33,6 +33,7 @@ int main(void){
   for(int i=0;i<6;i++)assert(!strcmp(gp_config_string(&c,sections[i],keys[i]),values[i]));
   assert(gp_config_int(&c,"HUD","Remastered")==!!to);assert(gp_config_int(&c,"CRT","Enabled")==!!to);
   assert(!strcmp(gp_config_string(&c,"Graphics","AnimatedTextures"),"extreme"));
+  assert(!strcmp(gp_config_string(&c,"Graphics","Effects"),!to?"original":to==1?"low":"medium"));
   assert(!strcmp(gp_config_string(&c,"Graphics","TrafficDensity"),"high"));
   assert(gp_config_int(&c,"Overlay","ShowFPS"));
  }
@@ -91,6 +92,56 @@ int main(void){
   file=fopen(name,"w");assert(file);fprintf(file,"[Native]\nConfigVersion=2\n[Camera]\nFOVDegrees=%d\n",degrees);fclose(file);
   assert(!gp_config_read(&reread,name,error,sizeof error));assert(gp_config_int(&reread,"Camera","FOVDegrees")==90);
  }
+ /* Effects is newer than saved presets: an INI without the key keeps the
+  * original effects only when it names the Original preset. Its first name,
+  * WeaponEffects = original | remastered, still loads and is mapped; an
+  * explicit Effects wins over it. */
+ {const char *const presets[]={"original","medium","custom"};
+  for(int i=0;i<3;i++){
+   file=fopen(name,"w");assert(file);fprintf(file,"[Native]\nConfigVersion=2\n[Graphics]\nPreset=%s\n",presets[i]);fclose(file);
+   assert(!gp_config_read(&reread,name,error,sizeof error));
+   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),i?"medium":"original"));
+  }
+  const char *const old[][2]={{"Remastered","medium"},{"original","original"}};
+  for(int i=0;i<2;i++){
+   file=fopen(name,"w");assert(file);fprintf(file,"[Native]\nConfigVersion=2\n[Graphics]\nPreset=%s\nWeaponEffects=%s\n",i?"medium":"original",old[i][0]);fclose(file);
+   assert(!gp_config_read(&reread,name,error,sizeof error));
+   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),old[i][1]));
+  }
+  file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\n[Graphics]\nWeaponEffects=remastered\nEffects=Low\n",file);fclose(file);
+  assert(!gp_config_read(&reread,name,error,sizeof error));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
+  file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\n[Graphics]\nEffects=high\n",file);fclose(file);
+  assert(gp_config_read(&reread,name,error,sizeof error));   /* High does not exist yet */
+  /* Medium needs the full renderer. On the legacy renderer a default is low,
+   * the presets above Low set low, and Medium cannot be stepped to; a saved
+   * medium is kept as written and shown as unavailable. */
+  file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\nRenderer=legacy\n[Graphics]\nPreset=custom\nWeaponEffects=remastered\n",file);fclose(file);
+  assert(!gp_config_read(&reread,name,error,sizeof error));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
+  assert(gp_graphics_value_available(&reread,GP_GRAPHICS_EFFECTS));
+  assert(!gp_graphics_can_step(&reread,GP_GRAPHICS_EFFECTS,1)&&gp_graphics_can_step(&reread,GP_GRAPHICS_EFFECTS,-1));
+  for(int preset=0;preset<5;preset++){
+   assert(gp_graphics_preset(&reread,preset));
+   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),preset?"low":"original"));
+   assert(gp_graphics_identify(&reread)==preset);
+  }
+  file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\nRenderer=legacy\n[Graphics]\nEffects=medium\n",file);fclose(file);
+  assert(!gp_config_read(&reread,name,error,sizeof error));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"medium"));
+  assert(!gp_graphics_value_available(&reread,GP_GRAPHICS_EFFECTS)&&!gp_graphics_disabled(&reread,GP_GRAPHICS_EFFECTS));
+  assert(gp_graphics_step(&reread,GP_GRAPHICS_EFFECTS,-1));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
+  /* On the full renderer every level can be chosen and a change leaves the preset. */
+  file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\n[Graphics]\nPreset=original\n",file);fclose(file);
+  assert(!gp_config_read(&reread,name,error,sizeof error));
+  gp_graphics_preset(&reread,0);assert(gp_graphics_identify(&reread)==0);
+  assert(gp_graphics_step(&reread,GP_GRAPHICS_EFFECTS,1));assert(gp_graphics_identify(&reread)==-1);
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
+  assert(gp_graphics_step(&reread,GP_GRAPHICS_EFFECTS,1));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"medium"));
+  assert(!gp_graphics_can_step(&reread,GP_GRAPHICS_EFFECTS,1));
+  assert(!gp_graphics_disabled(&reread,GP_GRAPHICS_EFFECTS));}
  assert(gp_config_set(&c,"Camera","FOVDegrees","91",error,sizeof error));unlink(name);
  /* A newer profile can be opened under an older ceiling. Unrelated edits
   * preserve its preferences and the available window formats can have holes. */

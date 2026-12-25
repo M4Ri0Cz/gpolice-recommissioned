@@ -152,7 +152,7 @@ void Session::reset(bool briefing) {
     // slots for the wider area.
     auto traffic=civilian_config_;
     traffic.capacity=woj::mission::civilian_capacity(density_capacity(civilian_config_.capacity,traffic_density_),civilian_range_);
-    scenario=Scenario(source_.script,source_.objectives,source_.profiles,&collision_,!source_.cinematic,&traffic,difficulty_,play_entry_);
+    scenario=Scenario(source_.script,source_.objectives,source_.profiles,&collision_,!source_.cinematic,&traffic,difficulty_,play_entry_,source_.custom_required);
     scenario.setCivilianRange(civilian_range_);scenario.setCivilianSight(civilian_sight_);
     loading_drawables_=false;
     scenario.cinematic=source_.cinematic;
@@ -178,6 +178,8 @@ void Session::reset(bool briefing) {
     panel.screen=briefing?Screen::briefing:Screen::flight;
     panel.briefing=brief_;panel.title=source_.title;
     panel.weapon_names=source_.weapon_names;
+    panel.gp1_layout=source_.gp1_hud;
+    if(source_.custom_required>=0)panel.custom_debrief=debrief_;
     next_message_=0;radio_fields_=0;pending_.clear();pending_training_.reset();audio_.restart();
     if (briefing) audio_.play("briefing",.94,true);
     const auto& player=scenario.actors.at(scenario.player_id);
@@ -228,6 +230,13 @@ void Session::transfer_player() {
     if(!std::filesystem::exists(mounts))throw std::runtime_error("Missing handover weapon mounts "+mounts.string());
     collision_.weapon_assets=WeaponAssets::load(mounts);
     flight.set_vehicle(a.model);
+    if(source_.custom_required>=0) {
+        std::ifstream labels(assets_dir_/("weapons-"+std::to_string(a.model)+".txt"));
+        panel.weapon_names.clear();
+        for(std::string line;std::getline(labels,line);)panel.weapon_names.push_back(line);
+        panel.external=false;
+        panel.radar={};
+    }
     for(std::size_t i=0;i<world_.regions.size();++i) {
         const auto& b=world_.regions[i].play_bounds;
         if(a.spawn.x>=b.min.x && a.spawn.x<=b.max.x && a.spawn.z>=b.min.z && a.spawn.z<=b.max.z) {enter_region(int(i));break;}
@@ -763,10 +772,16 @@ void Session::field(const PlayerInput& in) {
         }
     }
     const unsigned effect_clock=pal_clock(panel.elapsed_fields);
+    // Effects = low: mark what each weapon builder adds (docs/WEAPON-EFFECTS.md).
+    auto weapon_fx=[&](std::vector<MeshEffect>& list,std::size_t first,WeaponFx kind) {
+        for(auto n=first;n<list.size();++n){list[n].weapon_fx=kind;list[n].fx_serial=++panel.fx_serial;}
+    };
     for(const auto& launch:scenario.roundLaunches()) {
         play_at(npc_launch_sound(launch.weapon,launch.collision_class,launch.turret,launch.special_cannon),launch.position);
+        const auto first=panel.effects.size();
         npc_muzzle_flash(panel.effects,launch.weapon,launch.turret,launch.position,launch.muzzle_velocity,
                          std::min(effect_clock,unsigned(std::max(0,launch.clock))));
+        weapon_fx(panel.effects,first,WeaponFx::muzzle);
     }
     for(const auto& actor:scenario.actors) {
         if(!actor.active || (actor.destroyed && !actor.death_until)) {panel.craft_glow_scales.erase(actor.id);continue;}
@@ -864,6 +879,7 @@ void Session::field(const PlayerInput& in) {
         else if(emission.weapon==FlightWeapon::missile)missile_trail_effects(effects,emission.type,
             emission.position,emission.previous,raw_velocity,emission.age_clock,emission.raw_speed,
             effect_clock+emission.clock_offset,steering_tables_);
+        if(emission.weapon==FlightWeapon::missile)weapon_fx(effects,first,WeaponFx::trail);
         for(auto n=first;n<effects.size();++n)effects[n].advance(effect_clock);
     }
     auto epp=[&](const FlightImpact& impact) {
@@ -878,6 +894,29 @@ void Session::field(const PlayerInput& in) {
     };
     for(const auto& impact:flight.impacts)epp(impact);
     for(const auto& impact:scenario.impacts())epp(impact);
+    // Bullet holes and burn marks (surface_marks.hpp, docs/MARKS-DESIGN.md):
+    // one per world contact, whether or not its effect is drawn. Presentation
+    // only; the renderer lays them at Effects = low and medium.
+    // Bullet holes and burn marks (docs/MARKS-DESIGN.md): world contacts only,
+    // presentation only. `scatter`: how far across the surface the hit's light
+    // was moved from the contact (a cannon round's spike).
+    auto leave_mark=[&](const FlightImpact& impact,std::uint8_t kind,Vec3 scatter={},float reach=0) {
+        if(impact.expired || impact.actor_id>=0 || !(impact.normal.x || impact.normal.y || impact.normal.z))return;
+        MarkHit hit;hit.kind=kind;hit.type=std::uint8_t(impact.type);hit.reach=reach;
+        hit.position[0]=impact.position.x;hit.position[1]=impact.position.y;hit.position[2]=impact.position.z;
+        hit.scatter[0]=float(scatter.x);hit.scatter[1]=float(scatter.y);hit.scatter[2]=float(scatter.z);
+        hit.normal[0]=float(impact.normal.x);hit.normal[1]=float(impact.normal.y);hit.normal[2]=float(impact.normal.z);
+        hit.path[0]=float(impact.velocity.x);hit.path[1]=float(impact.velocity.y);hit.path[2]=float(impact.velocity.z);
+        hit.serial=++panel.mark_serial;
+        panel.marks.push_back(hit);
+        if(panel.marks.size()>256)panel.marks.erase(panel.marks.begin(),panel.marks.end()-256);
+    };
+    // Effects = low and medium: an effect of a world contact drawn on the
+    // surface behind `from` (docs/MARKS-DESIGN.md#spike-on-surface).
+    auto on_surface=[&](const FlightImpact& impact,MeshEffect& e,const Vec3& from,std::uint32_t key) {
+        e.on_surface=true;e.surface_from=from;e.surface_ref=e.origin;e.surface_key=key;
+        e.surface_path[0]=float(impact.velocity.x);e.surface_path[1]=float(impact.velocity.y);e.surface_path[2]=float(impact.velocity.z);
+    };
     auto cannon=[&](const FlightImpact& impact,bool player_shot) {
         if(impact.weapon!=FlightWeapon::cannon || impact.expired)return;
         unsigned peek=panel.effect_random;
@@ -890,7 +929,25 @@ void Session::field(const PlayerInput& in) {
         else for(const auto& target:collision_.targets)if(target.id==impact.actor_id){drift=target.velocity;break;}
         const std::array<int,3> raw_velocity={int(std::lround(drift.x*256/1040)),int(std::lround(drift.y*256/1040)),int(std::lround(drift.z*256/1040))};
         auto random=[&] {panel.effect_random=panel.effect_random*12345u+1u;return panel.effect_random&32767;};
+        const auto first=panel.effects.size();
         cannon_impact_effects(panel.effects,impact,effect_clock,player_shot,basis,raw_velocity,target_player,random,collision_.space);
+        // The original scatters the spike, whose hot spot is the light the
+        // mark cools from, by up to 1,000 units along a surface tangent and
+        // along the normal (rows 0 and 2 of the contact basis). At Low and
+        // Medium the spike's remastered form keeps the move across the surface
+        // and stands on the surface behind it, and the mark lies there too.
+        weapon_fx(panel.effects,first,WeaponFx::cannon);
+        if(panel.effects.size()>first && panel.effects[first].model==5021 && impact.actor_id<0) {
+            auto& spike=panel.effects[first];
+            const Vec3 d{spike.origin.x-impact.position.x,spike.origin.y-impact.position.y,spike.origin.z-impact.position.z};
+            const double off=d.x*n.x+d.y*n.y+d.z*n.z;
+            const Vec3 across{d.x-n.x*off,d.y-n.y*off,d.z-n.z*off};
+            on_surface(impact,spike,{impact.position.x+across.x,impact.position.y+across.y,impact.position.z+across.z},spike.fx_serial);
+            // Its haze dome, at the contact, stands on the surface under it.
+            if(panel.effects.size()>first+1 && panel.effects[first+1].model==4972)
+                on_surface(impact,panel.effects[first+1],impact.position,panel.effects[first+1].fx_serial);
+            leave_mark(impact,marks::BULLET,across);
+        } else leave_mark(impact,marks::BULLET);
     };
     for(const auto& impact:flight.impacts)cannon(impact,true);
     for(const auto& impact:scenario.impacts())cannon(impact,false);
@@ -900,10 +957,18 @@ void Session::field(const PlayerInput& in) {
         for(auto sound:contact_weapon_sounds(impact,false,0))play_at(sound,impact.position);
     auto laser=[&](const FlightImpact& impact,bool player_shot) {
         if(impact.weapon!=FlightWeapon::laser || impact.expired)return;
+        // The lasers whose contact draws a hit (laser_contact_effects).
+        if(impact.type==10 || impact.type==12 || impact.type==16 || impact.type==24)leave_mark(impact,marks::LASER);
         const auto& n=impact.normal;
         const auto basis=cannon_contact_basis(steering_tables_,{int(std::lround(n.x*16384)),int(std::lround(n.y*16384)),int(std::lround(n.z*16384))});
         auto random=[&] {panel.effect_random=panel.effect_random*12345u+1u;return panel.effect_random&32767;};
+        const auto first=panel.effects.size();
         laser_contact_effects(panel.effects,impact,effect_clock,player_shot,basis,random,&steering_tables_);
+        weapon_fx(panel.effects,first,WeaponFx::laser);
+        // Its haze dome, its spike (whose scar the burn cools from) and its
+        // thrown bits are drawn on the surface where the burn lies.
+        if(impact.actor_id<0)
+            for(auto k=first;k<panel.effects.size();++k)on_surface(impact,panel.effects[k],impact.position,panel.effects[first].fx_serial);
     };
     for(const auto& impact:flight.impacts)laser(impact,true);
     for(const auto& impact:scenario.impacts())laser(impact,false);
@@ -917,17 +982,69 @@ void Session::field(const PlayerInput& in) {
         const auto& n=impact.normal;
         const auto basis=cannon_contact_basis(steering_tables_,{int(std::lround(n.x*16384)),int(std::lround(n.y*16384)),int(std::lround(n.z*16384))});
         auto random=[&] {panel.effect_random=panel.effect_random*12345u+1u;return panel.effect_random&32767;};
+        const auto first=panel.effects.size();
         explosive_contact_effects(panel.effects,impact,effect_clock,basis,random,&steering_tables_,collision_.space);
+        weapon_fx(panel.effects,first,WeaponFx::explosive);
+        // Presentation only: which of the first game's bomb blasts it carries at Low.
+        const std::uint8_t bomb_blast=impact.weapon!=FlightWeapon::bomb?0:impact.type==11 || impact.type==12?1:impact.type==2?2:0;
+        // A scorch only where the first game's blast is drawn: bomb 2's contact
+        // draws no shape, so no scorch disc glows for its mark to cool from.
+        if(bomb_blast==1)leave_mark(impact,marks::SCORCH);
+        for(auto n=first;n<panel.effects.size();++n)panel.effects[n].bomb_blast=bomb_blast;
         // MAING80096bac returns before its blast layers when the contact was
         // off the PAL screen. In a Hor+ side area, create what that gate
         // skipped (not the earlier unarmed type17 smoke, not bombs).
         const bool skipped=impact.weapon!=FlightWeapon::bomb && !(impact.type==17 && impact.age_clock<200);
+        auto side_first=panel.wide_effects.size();
         if(skipped && !impact.presentation_visible && impact.wide_visible) {
             auto side=impact;side.presentation_visible=true;
             const auto side_light=missile_contact_light(side,player,effect_clock);
             if(side_light.duration)panel.wide_lights.push_back(side_light);
             auto side_random=[&] {panel.wide_random=panel.wide_random*12345u+1u;return panel.wide_random&32767;};
+            side_first=panel.wide_effects.size();
             explosive_contact_effects(panel.wide_effects,side,effect_clock,basis,side_random,&steering_tables_,collision_.space);
+            weapon_fx(panel.wide_effects,side_first,WeaponFx::explosive);
+        }
+        // A missile's or seeker's blast on a wall or street leaves a scorch,
+        // whose reach is cooling::MISSILE_SCORCH of the explosion its fire
+        // layers start at Low and Medium, and that explosion stands over it
+        // (docs/MARKS-DESIGN.md#missile-scorch). Type 7's blast stands up to
+        // 7,000 units beyond its contact (type7_contact_effects) and the
+        // unarmed type 17 makes no blast: neither leaves one. Presentation only.
+        const bool missile=(impact.weapon==FlightWeapon::missile || impact.weapon==FlightWeapon::seeker) && impact.actor_id<0 &&
+            !impact.expired && !impact.pulse && !collision_.space && impact.type!=7 && skipped &&
+            (impact.normal.x || impact.normal.y || impact.normal.z);
+        if(missile) {
+            // The first fire layer drawn starts the explosion: the smallest delay, then the first listed.
+            auto blast=[](const std::vector<MeshEffect>& list,std::size_t from) {
+                const MeshEffect* fire=nullptr;
+                for(auto k=from;k<list.size();++k)
+                    if(explosion_size(list[k].model,list[k].start_scale)>0 && (!fire || list[k].delay<fire->delay))fire=&list[k];
+                return fire?explosion_size(fire->model,fire->start_scale):0.f;
+            };
+            auto stand=[&](std::vector<MeshEffect>& list,std::size_t from) {
+                std::uint32_t key=0;
+                for(auto k=from;k<list.size();++k) {
+                    auto& e=list[k];
+                    if(!(explosion_size(e.model,e.start_scale)>0))continue;
+                    if(!key)key=e.fx_serial;
+                    e.surface_blast=true;e.surface_from=impact.position;e.surface_normal=impact.normal;e.surface_key=key;
+                    e.surface_path[0]=float(impact.velocity.x);e.surface_path[1]=float(impact.velocity.y);e.surface_path[2]=float(impact.velocity.z);
+                }
+            };
+            float size=blast(panel.effects,first);
+            if(!(size>0))size=blast(panel.wide_effects,side_first);
+            if(!(size>0)) {
+                // Off the screen nothing is drawn, but the scorch is left as
+                // if it were, from a copy of the effects' random state.
+                std::vector<MeshEffect> unseen;auto shown=impact;shown.presentation_visible=true;
+                unsigned state=panel.effect_random;
+                auto copy=[&] {state=state*12345u+1u;return state&32767;};
+                explosive_contact_effects(unseen,shown,effect_clock,basis,copy,&steering_tables_,collision_.space);
+                size=blast(unseen,0);
+            }
+            stand(panel.effects,first);stand(panel.wide_effects,side_first);
+            if(size>0)leave_mark(impact,marks::MISSILE,{},size*cooling::MISSILE_SCORCH);
         }
     };
     for(const auto& impact:flight.impacts)explosive(impact,true);
@@ -1081,6 +1198,8 @@ void Session::report(std::ostream& os) const {
         os<<" berths "<<std::count_if(scenario.berths.begin(),scenario.berths.end(),[](const auto& b){return b.visited;})
           <<'/'<<scenario.berths.size()<<" dock_start "<<flight.dock_start<<" camera_setup "<<flight.camera_distance<<','<<flight.camera_height
           <<','<<flight.camera_tilt<<" flash_start "<<panel.dock_flash_start;
+    if(source_.custom_required>=0)
+        os<<" model "<<collision_.player_model<<" hud "<<(panel.first_game_hud(flight.inventory.vehicle)?"GP1":"GP2");
     os<<" audible "<<audio_.audible_frames<<" result "<<int(scenario.result)<<" events";
     for (int i:scenario.fired) os<<" "<<i;
     os<<" messages";

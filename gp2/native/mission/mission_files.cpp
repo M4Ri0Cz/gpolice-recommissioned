@@ -42,6 +42,14 @@ MissionFiles load_mission_files(const std::filesystem::path& dir) {
         if (parsed.ec!=std::errc{} || parsed.ptr!=end || id<=0 || id==script_id || id==objective_id) continue;
         result.profiles.emplace(id,read(entry.path()));
     }
+    if(std::filesystem::exists(dir/"custom-map.txt")) {
+        std::ifstream rules(dir/"custom-map.txt"),hud(dir/"custom-hud.txt");
+        std::string layout;
+        if(!(rules>>result.custom_required) || result.custom_required<0 || result.custom_required>65535 ||
+           !(hud>>layout) || (layout!="GP1" && layout!="GP2" && layout!="Auto"))
+            throw std::runtime_error("Invalid custom map settings");
+        result.gp1_hud=layout!="GP2";
+    }
     return result;
 }
 }

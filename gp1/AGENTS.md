@@ -1,6 +1,6 @@
 # G-Police: Recommissioned development rules
 
-Windows fork guidance: [BUILDING](../BUILDING.md), [Windows notes](docs/WINDOWS.md) and [CONTRIBUTING](../CONTRIBUTING.md) govern Windows GP1 changes. GP2/GPed and installers are separate scope. Keep original media, translated code, saves and optional artwork out of commits.
+Windows fork guidance: [BUILDING](../BUILDING.md), [Windows notes](docs/WINDOWS.md) and [CONTRIBUTING](../CONTRIBUTING.md) govern Windows GP1 changes. GP2/GPed and installers are separate scope. Keep original media, translated code, saves and privately supplied assets out of commits. Preserve unchanged public upstream source assets and attribution.
 
 This repository is G-Police: Recommissioned, the active native Linux G-Police port. The parent project's
 synced sources and the retired Wine/DLL restoration are read-only references.

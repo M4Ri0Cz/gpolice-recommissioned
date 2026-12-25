@@ -1,5 +1,7 @@
 # Selective bloom — updated 2026-11-07
 
+**13 December 2026 · Glare for remastered effects.** With **Effects** at **Medium**, the hottest layers of a remastered weapon effect are written into the emission buffer with a gain of 3 (`GP_RENDER_FX_GLARE_GAIN`), and a second step of the bloom pass turns what lies above 1.25 into a wide, soft glare in the effect's own colour. The limit on a material's emission gain was raised from 1 to 8 (`GP_RENDER_EMISSION_MAX` in [native_render.h](../src/render/native_render.h)) for this; every other emitter still writes at most 1, and the ordinary bloom is composited exactly as before. `bloom_note()` records while the world is drawn that such a layer was drawn and where; `bloom_glare()` in [bloom_pass.inc](../src/render/bloom_pass.inc) then runs once after the ordinary composite, inside that rectangle plus the glare's reach: three blurs at the bloom radius, 2.4 times and 6 times it, at the bloom's half resolution, added at 0.4 times the Bloom Strength and capped at 0.32 per pixel with the hue kept. With Effects at Original or Low, or in a Medium frame without a hot layer on screen, the step does not run and the bloom is what it was; with Bloom off there is no glare. The legacy renderer has no bloom and Medium is greyed out there. Installed at 17:56 on 13 December 2026; not committed; not yet play-tested. [Glare](WEAPON-EFFECTS.md#glare) · [Record](DEVELOPMENT.md#effects-levels-20261213)
+
 **10 December 2026 · Cockpit screens and lamps glow.** The Havoc and Venom cockpit's animated displays and indicator lamps now glow in the interface bloom, and they stay bright inside the new [cockpit shadows](SHADOWS.md#cockpit-shadows). Only their coloured texels glow: the text, graphs, symbols and lamps, not the dark glass or grey panels. [Selection and checks](#cockpit-screens-and-lamps--10-december-2026)
 
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
@@ -29,6 +31,8 @@ lights and tracer/missile cores. This is the result of a complete review of the
 3,682 decodable OEM texture entries, rather than a selection based on one mission.
 Unknown artwork remains non-emissive. Existing effects and simulation stay active;
 this does not restore the cancelled weapon-effects replacements.
+
+*(13 December 2026: weapon fire has a new, separate replacement behind Graphics Setup → Effects; see the note at the top and [Remastered effects](WEAPON-EFFECTS.md). The sentence above describes 5 to 7 November.)*
 
 Coverage is source-based throughout the game. It does not guarantee that every
 possible luminous detail has been correctly interpreted or visually exercised in

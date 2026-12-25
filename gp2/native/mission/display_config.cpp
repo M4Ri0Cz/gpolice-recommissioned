@@ -1,5 +1,5 @@
 #include "display_config.hpp"
-#include "../common/opengl_version.h"
+#include "../../../shared/opengl_version.h"
 #include "config_template.hpp"
 #include "controls_config.hpp"
 #include <algorithm>
@@ -74,6 +74,7 @@ constexpr Key keys[]={
     {"Graphics","FullDetail",Kind::boolean,0,1,"","true"},
     {"Graphics","TrafficDensity",Kind::choice,0,0,"low|medium|high","high"},
     {"Graphics","Haze",Kind::choice,0,0,"off|original|atmospheric","original"},
+    {"Graphics","Effects",Kind::choice,0,0,"original|low|medium","medium"},
     {"Graphics","GammaCorrection",Kind::choice,0,0,"-4|-3|-2|-1|normal|+1|+2|+3|+4|+5|+6|+7|+8|+9|+10","normal"},
     {"Graphics","HazeStrength",Kind::integer,min_haze_strength,max_haze_strength,"","213"},
     {"Graphics","HDMenuFonts",Kind::boolean,0,1,"","true"},
@@ -97,6 +98,7 @@ constexpr const char* view_depth_names[]={"original","further"};
 constexpr const char* traffic_density_names[]={"low","medium","high"};
 constexpr const char* gamma_names[]={"-4","-3","-2","-1","normal","+1","+2","+3","+4","+5","+6","+7","+8","+9","+10"};
 constexpr const char* haze_names[]={"off","original","atmospheric"};
+constexpr const char* effects_names[]={"original","low","medium"};
 // The first game's original PC depths. The PAL sequel has a single original
 // depth, so a value copied from that game's INI reads as `original`.
 bool first_game_depth(std::string_view value) {
@@ -234,7 +236,7 @@ bool Settings::operator==(const Settings& o) const {
            vsync==o.vsync && antialiasing==o.antialiasing && filtering==o.filtering && frame_rate==o.frame_rate && frame_queue==o.frame_queue && show_fps==o.show_fps &&
            view_depth==o.view_depth && unlocked_draw_distance==o.unlocked_draw_distance && unlocked_distance_units==o.unlocked_distance_units &&
            extend_civilian_range==o.extend_civilian_range && full_detail==o.full_detail &&
-           traffic_density==o.traffic_density && gamma==o.gamma && haze==o.haze && haze_strength==o.haze_strength &&
+           traffic_density==o.traffic_density && gamma==o.gamma && haze==o.haze && haze_strength==o.haze_strength && effects==o.effects &&
            shadows==o.shadows && shadow_distance==o.shadow_distance && shadow_opacity==o.shadow_opacity && shadow_softness==o.shadow_softness &&
            abandoned_soft_shadows==o.abandoned_soft_shadows &&
            bloom==o.bloom && bloom_strength==o.bloom_strength;
@@ -254,6 +256,7 @@ Settings source99_presentation() {
     s.full_detail=false;
     s.shadows=0;
     s.bloom=false;
+    s.effects=Effects::original;
     return s;
 }
 
@@ -391,6 +394,8 @@ Parsed parse(std::string_view text) {
         } else if(id=="Graphics.HazeStrength") {
             if(const auto v=parse_int(value,key->low,key->high))s.haze_strength=*v;
             else invalid();
+        } else if(id=="Graphics.Effects") {
+            if(const auto v=named<Effects>(value,effects_names))s.effects=*v;else invalid();
         } else if(id=="Graphics.Haze") {
             if(const auto v=named<Haze>(value,haze_names))s.haze=*v;
             else invalid();
@@ -462,7 +467,7 @@ Parsed parse(std::string_view text) {
 bool Overrides::any() const {
     return resolution || width || height || fullscreen || aspect || monitor || hud_lines || hd_instruments || phosphor_intensity || gameplay_view || cockpit || fov_degrees ||
            vsync || blur_mode || blur_intensity || antialiasing || filtering || frame_rate || frame_queue || show_fps || crt ||
-           view_depth || unlocked_draw_distance || unlocked_distance_units || extend_civilian_range || full_detail || traffic_density || haze || haze_strength || gamma ||
+           view_depth || unlocked_draw_distance || unlocked_distance_units || extend_civilian_range || full_detail || traffic_density || haze || haze_strength || effects || gamma ||
            shadows || shadow_distance || shadow_opacity || shadow_softness || bloom || bloom_strength;
 }
 void apply(Settings& s,const Overrides& o) {
@@ -495,6 +500,7 @@ void apply(Settings& s,const Overrides& o) {
     if(o.traffic_density)s.traffic_density=*o.traffic_density;
     if(o.gamma)s.gamma=*o.gamma;
     if(o.haze)s.haze=*o.haze;
+    if(o.effects)s.effects=*o.effects;
     if(o.haze_strength)s.haze_strength=*o.haze_strength;
     if(o.shadows)s.shadows=*o.shadows;
     if(o.shadow_distance)s.shadow_distance=*o.shadow_distance;
@@ -624,6 +630,12 @@ std::optional<std::string> parse_traffic_density(std::string_view text,Overrides
     o.traffic_density=*v;
     return std::nullopt;
 }
+std::optional<std::string> parse_effects(std::string_view text,Overrides& o) {
+    const auto v=named<Effects>(trim(text),effects_names);
+    if(!v)return "effects must be 'original', 'low' or 'medium', not '"+std::string(text)+"'";
+    o.effects=*v;
+    return std::nullopt;
+}
 std::optional<std::string> parse_haze(std::string_view text,Overrides& o) {
     const auto v=named<Haze>(trim(text),haze_names);
     if(!v)return "haze must be 'off', 'original' or 'atmospheric', not '"+std::string(text)+"'";
@@ -742,6 +754,7 @@ std::vector<Change> changes_for(const Overrides& o) {
     if(o.traffic_density)out.push_back({"Graphics","TrafficDensity",to_string(*o.traffic_density)});
     if(o.gamma)out.push_back({"Graphics","GammaCorrection",gamma_to_string(*o.gamma)});
     if(o.haze)out.push_back({"Graphics","Haze",to_string(*o.haze)});
+    if(o.effects)out.push_back({"Graphics","Effects",to_string(*o.effects)});
     if(o.haze_strength)out.push_back({"Graphics","HazeStrength",std::to_string(*o.haze_strength)});
     if(o.crt)out.push_back({"CRT","Enabled",*o.crt?"true":"false"});
     if(o.show_fps)out.push_back({"Overlay","ShowFPS",*o.show_fps?"true":"false"});
@@ -805,6 +818,7 @@ std::string frame_rate_to_string(int rate) {
 std::string to_string(ViewDepth d) {return view_depth_names[int(d)];}
 std::string to_string(TrafficDensity d) {return traffic_density_names[int(d)];}
 std::string to_string(Haze h) {return haze_names[int(h)];}
+std::string to_string(Effects e) {return effects_names[int(e)];}
 std::string view_depth_to_string(const Settings& s) {
     if(!s.unlocked_draw_distance)return to_string(s.view_depth);
     return "unlocked "+std::to_string(s.unlocked_distance_units)+" ("+to_string(s.view_depth)+" when locked)";
@@ -824,7 +838,7 @@ std::string describe(const Settings& s) {
        <<", gameplay view "<<to_string(s.gameplay_view)<<", cockpit "<<to_string(s.cockpit)<<", FOV "<<fov_to_string(s.fov_degrees)
        <<", view depth "<<view_depth_to_string(s)<<", civilian range "<<(s.extend_civilian_range?"extended":"original")
        <<", V-Sync "<<vsync_to_string(s.vsync)<<", anti-aliasing "<<to_string(s.antialiasing)
-       <<", gamma "<<gamma_to_string(s.gamma)<<", texture filtering "<<to_string(s.filtering)<<", frame rate "<<frame_rate_to_string(s.frame_rate)<<", frame queue "<<frame_queue_to_string(s.frame_queue)<<", full detail "<<(s.full_detail?"on":"off")<<", traffic "<<to_string(s.traffic_density)<<", haze "<<to_string(s.haze)<<(s.haze==Haze::atmospheric?" "+std::to_string(s.haze_strength)+"%":std::string())
+       <<", gamma "<<gamma_to_string(s.gamma)<<", texture filtering "<<to_string(s.filtering)<<", frame rate "<<frame_rate_to_string(s.frame_rate)<<", frame queue "<<frame_queue_to_string(s.frame_queue)<<", full detail "<<(s.full_detail?"on":"off")<<", traffic "<<to_string(s.traffic_density)<<", haze "<<to_string(s.haze)<<(s.haze==Haze::atmospheric?" "+std::to_string(s.haze_strength)+"%":std::string())<<", effects "<<to_string(s.effects)
        <<", shadows "<<s.shadows<<" (distance "<<s.shadow_distance<<"%, opacity "<<s.shadow_opacity<<"%, "
        <<(effective_shadow_softness(s)?"abandoned soft edges "+std::to_string(s.shadow_softness)+" px":std::string("hard edges"))<<")"
        <<", bloom "<<(s.bloom?std::to_string(s.bloom_strength):std::string("off"))

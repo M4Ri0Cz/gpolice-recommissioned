@@ -23,7 +23,11 @@ when arrival Proximity player survey 9000 12000 9000
 '''
 
 
-def create(game="gp2",number=1,category="story",original=False,blank=False):
+def create(game=None,number=1,category="story",original=False,blank=False):
+    if game is None:
+        from custom_maps import new_map
+        return new_map()
+    # Explicit retail sources remain available to the original-program tools.
     k=kit(game,number,category)
     player=k.entities["player"]
     x,y,z=(player[a] for a in "xyz")
@@ -50,11 +54,19 @@ def create(game="gp2",number=1,category="story",original=False,blank=False):
     return project
 
 
-def source(p):return kit(p["game"],p["mission"],p["category"])
+def source(p):
+    if p["version"] >= 2:
+        from custom_maps import resource_library
+        return resource_library(p)
+    return kit(p["game"], p["mission"], p["category"])
 
 
 def entities(p):
-    out=deepcopy(source(p).entities)
+    library = source(p)
+    if p["version"] >= 2:
+        out = {"player": dict(library.entities["player"], name=p["vehicle"])}
+    else:
+        out = deepcopy(library.entities)
     for key,values in p["objects"].items():
         out[key]={**out.get(key,{}),**values}
     return out
@@ -66,11 +78,19 @@ def integer(x,lo,hi,label):
 
 
 def validate(p):
-    if not isinstance(p,dict) or p.get("format")!="GPed" or type(p.get("version")) is not int or p["version"]!=1:
-        raise ValueError("Expected a GPed version 1 project")
+    if not isinstance(p,dict) or p.get("format")!="GPed" or type(p.get("version")) is not int or p["version"] not in (1, 2, 3):
+        raise ValueError("Expected a GPed version 1, 2 or 3 project")
     required={"format","version","game","mission","category","title","logic","fill","briefing","script",
               "objects","props","cells","skies","gates","textures"}
+    unified = p["version"] >= 2
+    if unified:
+        required -= {"game", "mission", "category"}
+        required |= {"vehicle", "environment", "loadout", "debrief"}
+    if p["version"]==3:required.add("blocks")
     if set(p)-{"districts","details","lamps","orbitals","sectors","event_edits","placement_groups"}!=required:raise ValueError("Unexpected or missing project fields: "+", ".join(sorted(required^p.keys())))
+    if unified:
+        from custom_maps import validate_mission
+        validate_mission(p)
     if p["logic"] not in ("original","custom"):raise ValueError("Unknown mission logic mode")
     for name,limit in (("title",100),("briefing",4096),("script",131072)):
         v=p[name]
@@ -115,6 +135,8 @@ def validate(p):
         identifier(key)
         if not isinstance(o,dict):raise ValueError(f"Invalid object {key}")
         if set(o)-{"name","x","y","z","yaw","kind","template","donor_actor"}:raise ValueError(f"Unknown property on {key}")
+        if unified and key != "player" and key in k.entities:
+            raise ValueError(f"{key} is reserved by the source library. Give the placement a new ID.")
         if "donor_actor" in o:
             from actors import mapping
             if (key in k.entities or o.get("kind") != "actor" or not isinstance(o["donor_actor"],str)
@@ -126,6 +148,8 @@ def validate(p):
         elif o.get("kind") not in ("actor","point"):raise ValueError(f"{key} needs an actor or point type")
         elif o["kind"]=="actor":
             idx=integer(o.get("template"),0,len(k.records)-1,"actor template")
+            if unified and k.script[k.records[idx]+9] in (0,14):
+                raise ValueError("Use Transfer with a city vehicle and a waypoint for a player vehicle")
             if not any(v["template"]==idx and v["kind"]=="actor" for v in k.entities.values()):
                 raise ValueError(f"{key} needs a placeable donor actor")
     all_objects=entities(p)
@@ -179,6 +203,9 @@ def validate(p):
             tile,turn,level=val
         except (TypeError,ValueError):raise ValueError(f"Invalid cell {key}") from None
         integer(tile,0,k.block_count-1,"Block");integer(turn,0,3,"Rotation");integer(level,-32,31,"Elevation")
+    if p["version"]==3:
+        from construction import validate_blocks
+        validate_blocks(p)
     details=p.get("details",{})
     if not isinstance(details,dict) or len(details)>2048:raise ValueError("Invalid terrain detail collection")
     for key,edits in details.items():
@@ -218,7 +245,19 @@ def validate(p):
     if "event_edits" in p:
         from stock_events import apply
         apply(k,p["event_edits"])
-    if p["logic"]=="custom":parse(p["script"],all_objects,len(regions),k.game,special_entities(k))
+    if p["logic"] == "custom":
+        events, _, _, _ = parse(p["script"], all_objects, len(regions), k.game,
+                                special_entities(k), unified=unified)
+        if unified:
+            if p["loadout"] and len(events[1].actions) >= 255:
+                raise ValueError("Leave one Startup action free for the starting loadout")
+            if regions:
+                starts = ["player"] + [args[1] for event in events for code,args in event.actions if code == "transfer"]
+                for key in starts:
+                    o = all_objects[key]
+                    where = location(regions, o["x"], o["z"])
+                    if where is None or not 0 < o["y"] < p["districts"][where[0]]["ceiling"]:
+                        raise ValueError(f"Place {key} inside a dome, above the floor and below the ceiling")
 
 
 def load(path):
@@ -242,11 +281,15 @@ def save(path,p,private=False):
     path=Path(path).resolve()
     if path.suffix.lower()!=".gped":raise ValueError("Projects use the .gped extension")
     data=json.dumps(p,indent=2,ensure_ascii=False)+"\n"
+    if len(data.encode("utf-8"))>8*1024*1024:raise ValueError("Project exceeds 8 MiB")
     try:mode=stat.S_IMODE(path.stat().st_mode)
     except FileNotFoundError:mode=0o600 if private else default_mode()
     with tempfile.NamedTemporaryFile("w",dir=path.parent,prefix=".gped-",delete=False,encoding="utf-8") as f:
         tmp=Path(f.name)
         try:
-            f.write(data);f.flush();os.fchmod(f.fileno(),mode);os.fsync(f.fileno())
+            f.write(data)
+            f.flush()
+            if hasattr(os,"fchmod"):os.fchmod(f.fileno(),mode)
+            os.fsync(f.fileno())
             f.close();os.replace(tmp,path)
         finally:tmp.unlink(missing_ok=True)

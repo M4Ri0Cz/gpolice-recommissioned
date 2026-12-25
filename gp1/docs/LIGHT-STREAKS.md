@@ -1,5 +1,13 @@
 # Projection range correction for light streaks
 
+**Historical Windows implementation.** This report describes the previously
+accepted local repair. The current upstream-1002 candidate replaces its helper
+and tests with the expanded upstream implementation; the commands and copy
+counts below belong to that earlier checkpoint. Follow
+[the current integration guide](WINDOWS-UPSTREAM1002.md) and upstream
+[projection generation contract](BUILD-REPRODUCIBILITY.md) for a new lift.
+
+
 This correction prevents screen-spanning faces caused by signed 32-bit overflow
 in the original GP1 object projection. It retains the original geometry,
 materials, clipping and power-of-two range reduction. It is not a z-fighting

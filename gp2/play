@@ -18,7 +18,7 @@ REPLAY_PRESENTATION = ["--no-config", "--windowed", "--resolution", "960x720", "
                        "--gameplay-view", "4:3", "--cockpit", "original", "--fov", "original",
                        "--vsync", "off", "--anti-aliasing", "off", "--texture-filtering", "nearest",
                        "--frame-rate", "original", "--view-depth", "original", "--extend-civilian-range", "false",
-                       "--full-detail", "false", "--traffic-density", "high", "--haze", "original",
+                       "--full-detail", "false", "--traffic-density", "high", "--haze", "original", "--effects", "original",
                        "--hd-instruments", "off", "--bloom", "false", "--shadows", "0", "--blur-mode", "false", "--crt", "false"]
 
 # A launch-only preset. Explicit options below override it; controls still
@@ -88,6 +88,8 @@ def display_arguments(args):
         out += ["--haze", args.haze]
     if args.haze_strength is not None:
         out += ["--haze-strength", str(args.haze_strength)]
+    if args.effects:
+        out += ["--effects", args.effects]
     if args.shadows is not None:
         out += ["--shadows", str(args.shadows)]
     if args.shadow_distance is not None:
@@ -218,6 +220,10 @@ def main():
     graphics.add_argument("--haze-strength", type=int, choices=range(50, 401), metavar="50..400",
                           help="atmospheric haze colour, percent of the dome's stored colour (213, the default, "
                                "matches the first game; 100 is the colour as stored)")
+    graphics.add_argument("--effects", choices=("original", "low", "medium"),
+                          help="weapon effects: medium (default) is low with the first game's glare and light cast "
+                               "on the world (OpenGL 3.0; low without it); low draws the first game's remastered "
+                               "fire, sparks and embers; original the PlayStation's shapes (see docs/WEAPON-EFFECTS.md)")
     graphics.add_argument("--shadows", type=int, choices=range(0, 6), metavar="0..5",
                           help="[Shadows] Setting; see docs/SHADOWS.md")
     graphics.add_argument("--shadow-distance", type=int, choices=range(0, 101), metavar="0..100",
@@ -310,7 +316,8 @@ def main():
         if not exe.is_file():
             raise ValueError("Build the native mission with ./build.sh" + (" --32" if args.bits32 else " --native"))
         sys.path.insert(0, str(ROOT / "native/mission"))
-        from import_mission import prepare
+        from campaign_storage import campaign_menu, pin_campaign, prepare_world
+        pin_campaign()
         cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
         frontend = []
         menu_page = args.menu_page or ("root" if args.menu else "boot" if not (args.first_mission or args.mission or args.bonus or args.attract or movie_selected or args.replay or args.briefing or args.load) else None)
@@ -321,6 +328,8 @@ def main():
             if not cache.is_absolute():
                 raise ValueError("WOJ_MENU_CACHE must be absolute")
             menu_assets = (prepare_emblem if deferred else prepare_menu)(cue, cache)
+            if not deferred:
+                menu_assets = campaign_menu(menu_assets)
             frontend += ["--menu-assets", str(menu_assets)]
         if menu_page: frontend += ["--menu-page", menu_page]
         if args.return_menu: frontend += ["--return-menu", args.return_menu]
@@ -343,14 +352,14 @@ def main():
             os.execv(exe, [str(exe), *display, *frontend, "--save-route", f"{kind}:{number}",
                            str(menu_assets), "prepare-" + mode, "", ""])
         from mission_loading import mission_cache
-        assets = prepare(cue, mission_cache(),
+        assets = prepare_world(cue, mission_cache(),
                          "attract" if args.attract else "movie" if args.movie else "bonus" if args.bonus else "story", args.attract or args.movie or args.bonus or args.mission or 1)
         if args.check_save:
             checked = subprocess.run([str(exe), *private_config, "--validate-save-assets", str(load_path), str(assets)])
             if checked.returncode: raise ValueError("Saved mission assets are incompatible or unavailable")
             return
         from font_assets import prepare_fonts
-        prepare_fonts(cue, assets)
+        prepare_fonts(cue, assets.resolve())
         if args.capture_dir:
             args.capture_dir.mkdir(parents=True, exist_ok=True)
         direct=(args.first_mission or args.mission or args.bonus or args.attract or args.movie or args.replay) and not args.briefing and not load_path

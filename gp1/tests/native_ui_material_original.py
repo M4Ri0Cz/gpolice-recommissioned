@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Differential ordered OEM command/cache oracle for three UI callbacks."""
 import argparse
-import ast
 import hashlib
 import json
 import os

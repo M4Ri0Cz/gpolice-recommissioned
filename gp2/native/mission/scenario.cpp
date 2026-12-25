@@ -37,7 +37,7 @@ int resolve(const Index& index, int raw) {
 
 }
 
-Scenario::Scenario(const Bytes& data, const Bytes& objectives, const Profiles& profiles, const FlightWorld* world,bool skip_flyin,const AmbientTraffic* initial_traffic,int selected_difficulty,bool staged_entry) : difficulty(selected_difficulty),world_(world) {
+Scenario::Scenario(const Bytes& data, const Bytes& objectives, const Profiles& profiles, const FlightWorld* world,bool skip_flyin,const AmbientTraffic* initial_traffic,int selected_difficulty,bool staged_entry,int required) : difficulty(selected_difficulty),world_(world) {
     if(difficulty<0 || difficulty>2)throw std::runtime_error("Invalid PAL difficulty");
     // PAL seeds both streams with zero before constructing the scene. Urban
     // traffic schedules its first dormant wakes before the startup Appear actions.
@@ -45,7 +45,8 @@ Scenario::Scenario(const Bytes& data, const Bytes& objectives, const Profiles& p
         turret_schedule_order_=civilians.slots.size();}
     steering_tables_=world?world->math_tables:nullptr;
     auto program = decode_program(data);
-    player_id=program.player;
+    custom_required=required;
+    original_player=player_id=program.player;
     viewpoint=player_id;
     const int count = static_cast<int>(program.objects.size());
     if (count < 5) throw std::runtime_error("No player in PAL mission");
@@ -223,6 +224,19 @@ void Scenario::adopt_player(int id) {
     // collider, the 800b5708 capacity for the new vehicle). The previous
     // player record was removed by its own script action.
     auto& a=actors.at(std::size_t(id));
+    if(custom_required>=0 && id!=player_id) {
+        actors.at(player_id).active=false;
+        for(auto& object:objects) {
+            if(object.kind!=-1 && object.kind!=-5)continue;
+            for(auto& member:object.members)if(member==player_id)member=id;
+            if(object.leader==player_id)object.leader=id;
+        }
+        unregisterTarget(player_id);
+        for(auto& other:actors) {
+            if(other.target==player_id)other.target=id;
+            if(other.ground_target==player_id)other.ground_target=id;
+        }
+    }
     player_id=viewpoint=id;view_target=-1;view_mode=0;
     a.profile=1421;a.side=0;a.hostile=false;
     const auto body=player_collider(a.model);
@@ -286,6 +300,8 @@ void Scenario::fire(int id) {
 }
 
 int Scenario::resolveActor(int ref) const {
+    if(custom_required>=0 && ref==original_player)
+        return player_transfer>=0 ? player_transfer : player_id;
     if(ref==-1 || ref==-2) return mission_variables.at(-ref-1);
     if(ref<0) return -1;
     if(objects.at(ref).kind==-3) return event_first;
@@ -364,10 +380,35 @@ bool Scenario::matches(const Trigger& t) {
         event_first=event_second=-1;
         return !inside;
     }
-    case 8: case 11: case 12:
-        // The PAL activation and poll tables skip these entries. PC Seen/NotSeen
-        // have their own geometry test at 00462132 in the first game's player.
-        return false;
+    case 8: return false;
+    case 11: case 12: {
+        // PAL campaigns skip both tests. Custom sight uses the same static
+        // collision mesh as flight, independent of camera or draw distance.
+        if(custom_required<0 || !world_ || !world_->retail)return false;
+        const auto region=[&](Vec3 at) {
+            if(world_->space)return int(world_->retail->orbital_region(flight_math::fixed(at)));
+            for(std::size_t i=0;i<world_->dome_domains.size();++i) {
+                const auto& d=world_->dome_domains[i];
+                if(at.x>=d.min.x && at.x<=d.max.x && at.z>=d.min.z && at.z<=d.max.z)return int(i);
+            }
+            return -1;
+        };
+        bool live_pair=false;
+        event_first=event_second=-1;
+        for(int a:members(p[0]))for(int b:members(p[1])) {
+            if(!actors[a].active || !actors[b].active)continue;
+            live_pair=true;
+            const auto from=actors[a].position,to=actors[b].position;
+            const int r=region(from);
+            if(r>=0 && r==region(to) && flight_math::retail_projectile_world(
+                    *world_,from,flight_math::sub(to,from),1040,0,nullptr,r)>=1) {
+                if(t.test==12)return false;
+                event_first=a;event_second=b;
+                return true;
+            }
+        }
+        return live_pair && t.test==12;
+    }
     case 9: case 23: return false; // Dispatched for each individual attack by damage().
     case 17: return flag(p[0]);
     case 18: return !flag(p[0]);
@@ -608,7 +649,9 @@ void Scenario::action(const Action& action,const Trigger* source) {
             }
             objects[id].flags&=~16;
             a.velocity={}; a.identified=false; a.target_classified=false;
-            if(a.actor_class==0 && id!=player_id && !cinematic) {
+            if((a.actor_class==0 || (custom_required>=0 && a.actor_class==14)) && id!=player_id && !cinematic) {
+                if(custom_required>=0 && player_transfer>=0 && player_transfer!=id)
+                    throw std::runtime_error("Two custom vehicle transfers fired in the same frame");
                 switch(a.model) {case 3038: case 3365: case 782: case 3483: case 953: player_transfer=id; break; default: break;}
             }
             if(player_transfer!=id)registerTarget(a);
@@ -639,7 +682,6 @@ void Scenario::action(const Action& action,const Trigger* source) {
         messages.push_back(std::move(m));
         return;
     }
-    case 10: objective.at(p[0])=ObjectiveState::complete; return;
     case 11:
         // 8009ce60 ignores FailObjective once success is pending (800b56f8)
         // or end state 4 has begun (800b5ab4 & 0x80).
@@ -650,7 +692,16 @@ void Scenario::action(const Action& action,const Trigger* source) {
             discard_radio_before=messages.size();
         }
         return;
+    case 10:
+        objective.at(p[0])=ObjectiveState::complete;
+        if(custom_required<=0)return;
+        [[fallthrough]];
     case 12:
+        if(custom_required>=0) {
+            if(failure_request_clock>=0 || failure_scene_clock>=0)return;
+            for(int i=0;i<16;++i)
+                if((custom_required & (1<<i)) && objective.at(i)!=ObjectiveState::complete)return;
+        }
         if(cinematic) {
             if(cinematic_end_clock<0)cinematic_end_clock=action_clock_.value_or(source_clock());
         } else if(success_request_clock<0) {
@@ -1269,7 +1320,8 @@ void Scenario::tick(double seconds, Vec3 player, const FlightWorld* world,bool r
         for(int i=0;i<static_cast<int>(triggers.size());++i) {
             const auto test=triggers[i].test;
             if(test==39 || test==40 || test==27)continue; // Activation and change callbacks only.
-            const bool proximity=test==2 || test==4 || test==5 || test==31 || test==32;
+            const bool proximity=test==2 || test==4 || test==5 || test==31 || test==32 ||
+                                 (custom_required>=0 && (test==11 || test==12));
             if(proximity && !proximity_due)continue;
             if(triggers[i].armed && matches(triggers[i])) {
                 const auto previous=action_clock_;

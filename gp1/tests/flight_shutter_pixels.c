@@ -85,6 +85,44 @@ static void yaw(gp_shutter_pose *p,double angle){
     const int16_t basis[9]={c,0,s,0,16384,0,(int16_t)-s,0,c};
     memcpy(p->basis,basis,sizeof basis);
 }
+/* Release and recreate the shutter across real frame boundaries. Alternate
+ * drawable sizes and sample configurations while a native image is live. */
+static void lifecycle(SDL_Window *window,gp_render_options selected,gp_shutter_pose pose){
+    const float black[]={0,0,0};
+    const uint8_t red[]={255,0,0,255},green[]={0,255,0,255};
+    const gp_render_vertex quad[]={
+        {0,0,.5f,1,0,0,{255,255,255,255}},{W,0,.5f,1,1,0,{255,255,255,255}},
+        {W,H,.5f,1,1,1,{255,255,255,255}},{0,H,.5f,1,0,1,{255,255,255,255}}};
+    const uint32_t indices[]={0,1,2,0,2,3};
+    uint32_t previous=0;
+    for(unsigned i=0;i<32;i++){
+        uint32_t handle=gp_render_texture_rgba(1,1,red,sizeof red,GP_SAMPLE_NEAREST);
+        check(handle&&handle!=previous,"texture creation or generation");
+        gp_render_options next=selected;
+        if(i%2)next.msaa=next.smaa=0;
+        check(gp_render_update(&next),"change graphics options");
+        int w=i%4<2?W:W/2,h=i%4<2?H:H/2;
+        SDL_SetWindowSize(window,w,h);
+        for(int enabled=0;enabled<=1;enabled++){
+            gp_render_shutter_enable(enabled);
+            if(enabled)check(gp_render_texture_update_rgba(handle,1,1,green,sizeof green),"update native image");
+            check(gp_render_begin(GP_RENDER_GAME,W,H,black),"lifecycle begin");
+            gp_render_info info;
+            check(gp_render_get_info(&info)&&info.drawable_width==w&&info.drawable_height==h&&
+                  info.samples==next.msaa,"lifecycle dimensions or samples");
+            check(gp_render_draw(GP_RENDER_OPAQUE,handle,quad,4,indices,6),"draw native image");
+            pose.time_ms+=DT;pose.mission=i;
+            gp_render_shutter_pose(&pose);
+            check(gp_render_bloom_world_end()&&gp_render_end(),"lifecycle composite");
+            check(gp_render_shutter_enabled()==enabled,"shutter unexpectedly unavailable");
+            check(gp_render_read_rgb(image,(size_t)w*h*3),"lifecycle readback");
+            uint8_t *pixel=image+(h/2*w+w/2)*3;
+            check(pixel[enabled]>250&&pixel[1-enabled]<5,"native texture lost across shutter allocation");
+        }
+        check(gp_render_texture_release(handle),"release native image");
+        previous=handle;
+    }
+}
 static void run(unsigned msaa,int smaa){
     gp_render_options options={.msaa=msaa,.smaa=smaa,.anisotropy=1};
     check(gp_render_configure(&options)&&gp_render_prepare_window(),"configure");
@@ -167,8 +205,9 @@ static void run(unsigned msaa,int smaa){
     p.time_ms+=DT;yaw(&p,.5);p.health-=500;frame(&p,image,0);
     if(getenv("GP_FIXTURE_TRACE"))fprintf(stderr,"spill: turn %.1f turn with a hit %.1f\n",turn,spill(image));
     check(spill(image)>turn*1.5,"a hit did not let the whole turn blur");
+    lifecycle(window,options,p);
     gp_render_close();SDL_DestroyWindow(window);
-    printf("PASS msaa=%u smaa=%d: %u checks of still, hover, speed, trail, hit, HUD, gap, stall, cut, toggle, intensity, craft and turn\n",msaa,smaa,checks);
+    printf("PASS msaa=%u smaa=%d: %u checks of still, hover, speed, trail, hit, HUD, gap, stall, cut, toggle, intensity, craft, turn and resource lifecycle\n",msaa,smaa,checks);
 }
 int main(int argc,char **argv){
     if(SDL_Init(SDL_INIT_VIDEO)){fprintf(stderr,"%s\n",SDL_GetError());return 1;}

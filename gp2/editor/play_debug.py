@@ -54,7 +54,7 @@ def pc_script_values(observer, sample):
 
 class PlayDebug:
     def __init__(self,project):
-        self.game=project["game"]
+        self.game=project.get("game", "gp2")
         self.lines=index(project["script"])[2] if project["logic"]=="custom" else {}
         self.data={}
         self.note="Waiting for the native mission."
@@ -68,6 +68,10 @@ class PlayDebug:
                 return
             if self.observer is False:return
             if self.observer is None:
+                if not Path("/proc").is_dir():
+                    self.note="PC observer requires a supported Linux player."
+                    self.observer=False
+                    return
                 binary=(PC_ROOT/"build/gpolice-native").resolve()
                 if Path(f"/proc/{pid}/exe").resolve()!=binary:return
                 path=PC_ROOT/"scripts/observe_native.py"

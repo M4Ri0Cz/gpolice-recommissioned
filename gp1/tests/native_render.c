@@ -1,5 +1,5 @@
 #include "native_render.h"
-#include "../src/opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include "engine_geometry.h"
 #include "engine_texture.h"
 #include "engine_quad_family.h"

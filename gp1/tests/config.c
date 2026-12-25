@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "config.h"
-#include "opengl_version.h"
+#include "../../shared/opengl_version.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,11 +177,15 @@ int main(int argc,char **argv) {
     assert(gp_config_int(&config,"Mouse","InvertY")==1);
     assert(!strcmp(gp_config_string(&config,"Display","ScalingFilter"),"linear"));
     FILE *report=tmpfile();assert(report);gp_config_report(&config,report);rewind(report);
-    char line[256];int retired=0,pending=0;
+    /* WeaponEffects was the first name of Effects for a few hours on 13 December
+     * 2026: it is reported as retired, never as an active setting. */
+    char line[256];int retired=0,pending=0,old_effects=0,effects=0;
     while(fgets(line,sizeof line,report)){
         if(strstr(line,"retired [Graphics] TextureFiltering="))retired++;
+        if(strstr(line,"retired [Graphics] WeaponEffects="))old_effects++;
+        if(strstr(line,"active [Graphics] Effects="))effects++;
         if(strstr(line," pending "))pending++;
     }
-    assert(!fclose(report));assert(retired==1&&!pending);
+    assert(!fclose(report));assert(retired==1&&old_effects==1&&effects==1&&!pending);
     puts("native config: migration values, atomic validation and manual overrides pass");
 }

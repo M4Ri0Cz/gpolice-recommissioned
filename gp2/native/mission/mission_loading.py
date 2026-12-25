@@ -9,6 +9,7 @@ import signal
 import tempfile
 
 from disc_assets import ROOT
+from campaign_storage import campaign_menu, prepare_world
 from pal_disc import DEFAULT_CUE, data_track
 from presentation_assets import read_xa
 from remaster_assets import write_pair, AudioPack
@@ -64,15 +65,20 @@ def main():
         out = prepare_menu(cue, args.menu.parent)
         prepare_pal_caption(cue, out)
         prepare_fonts(cue, out)
+        out = campaign_menu(out)
     elif args.phase == 'briefing':
-        out = prepare_voice(cue, args.menu, args.kind, args.number)
+        base = args.menu / '.base'
+        text = args.menu / 'briefings' / f'{args.kind}-{args.number}.txt'
+        if base.exists() and text.resolve().name == '.campaign-briefing':
+            out = text
+        else:
+            out = prepare_voice(cue, base.resolve() if base.exists() else args.menu, args.kind, args.number)
     else:
-        from import_mission import prepare
         from font_assets import prepare_fonts
         print('stage 0', flush=True)
-        out = prepare(cue, mission_cache(), args.kind, args.number,
+        out = prepare_world(cue, mission_cache(), args.kind, args.number,
                       progress=lambda stage: print('stage', stage, flush=True))
-        prepare_fonts(cue, out)
+        prepare_fonts(cue, out.resolve())
         print('stage 9', flush=True)
     print('ready', out, flush=True)
 

@@ -1,48 +1,88 @@
+/* Mathematical oracle for signed object projection. Keep division and the
+ * historical wrap model here, outside the player's setup loop. */
 #include "projection_range.h"
+#include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
-#define CHECK(x) do { if(!(x)){fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;} } while(0)
-static int32_t wrap(int64_t v){return (int32_t)(uint32_t)(uint64_t)v;}
-static int projected(int x,int focal,int64_t translation,int depth,unsigned shift){
-    int64_t n=((int64_t)x*focal>>shift)+(translation>>shift)*focal;
-    return (int)(n/(depth>>shift))>>1;
+
+static uint32_t magnitude(int32_t t)
+{
+    return (uint32_t)llabs((long long)t);
 }
-int main(void){
-    CHECK(gp_light_projection_limit(319u<<16)==6500000u);
-    CHECK(gp_light_projection_limit(0)==6500000u);
-    CHECK(gp_light_projection_limit(1919u<<16)==1086295u);
-    CHECK(gp_light_projection_limit((uint32_t)(uint16_t)-1919<<16)==1086295u);
-    /* Mission 9 capture: the object translation multiplication wraps first,
-     * then the negative local corner crosses back into the positive domain.
-     * One physical light becomes a 956-pixel-wide one-pixel-high quad. */
-    int focal=1919,translation=1119671,depth=2242926;
-    int32_t old_offset=wrap((int64_t)translation*focal);
-    CHECK(old_offset==-2146318647);
-    CHECK((wrap((int64_t)-1869*focal+old_offset)/depth>>1)==478);
-    CHECK((wrap((int64_t)1868*focal+old_offset)/depth>>1)==-478);
-    unsigned shift=0;int t=translation;
-    while(abs(t)>(int)gp_light_projection_limit((uint32_t)focal<<16)){t>>=1;shift++;}
-    CHECK(shift==1);
-    CHECK(abs(projected(-1869,focal,translation,depth,shift)-projected(1868,focal,translation,depth,shift))<=1);
-    /* Follow-up real frame 12707: the 487988 product itself still fits.
-     * Adding the first local corner at 4892F4 is the first overflow; the
-     * other three corners stay near x=-1655, creating a false long face. */
-    CHECK((int64_t)-557919*3839==-2141851041LL);
-    CHECK((wrap((int64_t)-2077*3839-2141851041LL)/645856>>1)==1660);
-    CHECK(projected(-2077,3839,-557919,645856,1)==-1664);
-    CHECK(abs(-557919)>(int)gp_light_projection_limit(3839u<<16));
-    /* The same overflow contract governs vertical projection. Exercise every
-     * signed-16 coefficient including INT16_MIN, both translation signs and
-     * the two extreme local corners after the OEM range-reduction loop. */
-    unsigned long checks=0;
-    for(int f=-32768;f<=32767;f++){
-        uint32_t limit=gp_light_projection_limit((uint32_t)(uint16_t)f<<16);
-        CHECK(limit>0&&limit<=6500000u);
-        for(int sign=-1;sign<=1;sign+=2)for(int c=-32768;c<=32767;c+=65535){
-            int64_t n=(int64_t)sign*limit*f+(int64_t)c*f;
-            CHECK(n>=INT32_MIN&&n<=INT32_MAX);checks++;
-        }
+
+static int64_t floor_shift(int64_t n, unsigned s)
+{
+    int64_t d = INT64_C(1) << s;
+    return n / d - (n % d < 0);
+}
+
+static void boundary(int32_t f, int32_t t, int64_t limit)
+{
+    unsigned shift = 0;
+    int32_t value = t;
+    for (;;) {
+        int safe = gp_object_projection_safe(magnitude(value), (uint16_t)f);
+        assert(safe == (magnitude(value) <= limit));
+        if (safe) break;
+        assert(++shift <= 17);
+        value = (int32_t)floor_shift(t, shift);
     }
-    printf("Projection range passed: captured horizontal/vertical contract, %lu boundary cases\n",checks);
-    return 0;
+    int64_t product = (int64_t)value * f;
+    assert(llabs(product) <= INT32_MAX);
+    for (int v = INT16_MIN; v <= INT16_MAX; v += 65535) {
+        int64_t sum = product + floor_shift((int64_t)v * f, shift);
+        assert(llabs(sum) <= INT32_MAX);
+    }
+}
+
+static int64_t project(int32_t t, int f, int v, int depth, int guarded)
+{
+    unsigned shift = 0;
+    while (guarded ? !gp_object_projection_safe(magnitude(t), (uint16_t)f)
+                   : magnitude(t) > 6500000u) {
+        t = (int32_t)floor_shift(t, 1);
+        ++shift;
+    }
+    int64_t n = (int64_t)t * f + floor_shift((int64_t)v * f, shift);
+    if (guarded) assert(llabs(n) <= INT32_MAX);
+    /* Model the old wrapped numerator without overflowing a signed C type. */
+    uint32_t bits = (uint32_t)n;
+    n = bits <= INT32_MAX ? bits : (int64_t)bits - (INT64_C(1) << 32);
+    int64_t divisor = floor_shift(depth, shift);
+    return divisor ? floor_shift(n / divisor, 1) : 0;
+}
+
+int main(void)
+{
+    for (int32_t f = INT16_MIN; f <= INT16_MAX; ++f) {
+        int64_t limit = f ? INT32_MAX / llabs(f) - 32768 : 6500000;
+        if (limit > 6500000) limit = 6500000;
+        for (int sign = -1; sign <= 1; sign += 2) {
+            for (int delta = -1; delta <= 1; ++delta)
+                boundary(f, sign * (int32_t)(limit + delta), limit);
+            boundary(f, sign * 6500000, limit);
+            boundary(f, sign * 6500001, limit);
+        }
+        boundary(f, 0, limit);
+        boundary(f, INT32_MAX, limit);
+        boundary(f, INT32_MIN, limit);
+    }
+    static const struct { int t, f, v, depth, old, corrected; } examples[] = {
+        {1119671, 1919, -1869, 2242926, 478, 478},
+        {1119671, 1919, 1868, 2242926, -478, 479},
+        {-557919, 3839, -2077, 645856, 1660, -1664},
+        {-557919, 3839, 901, 645856, -1655, -1655},
+        {-557919, 3839, 1815, 646153, -1652, -1652},
+        {-557919, 3839, -1163, 646153, -1661, -1661},
+        {-559395, 3839, -2140, 584868, 1828, -1843},
+        {1100001, 1919, 0, 2198856, 480, 479},
+        {1, -32768, -32768, 0, 0, 0},
+    };
+    for (unsigned i = 0; i < sizeof examples / sizeof *examples; ++i) {
+        int t = examples[i].t, f = examples[i].f, v = examples[i].v, d = examples[i].depth;
+        assert(project(t, f, v, d, 0) == examples[i].old);
+        assert(project(t, f, v, d, 1) == examples[i].corrected);
+    }
+    puts("Projection boundaries passed for every signed word and both translation signs.");
 }

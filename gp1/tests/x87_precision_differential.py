@@ -4,7 +4,7 @@
 This tests controlled arithmetic, rounding, conversions and stack destinations.
 It is separate from exact game block tests and does not test full x87 state.
 """
-import argparse, json, os, pathlib, struct, subprocess, sys
+import argparse, json, pathlib, struct, subprocess, sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'third_party/pcrecomp'))
 from tools.lift import difftest as d

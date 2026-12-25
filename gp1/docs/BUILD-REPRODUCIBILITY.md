@@ -1,5 +1,23 @@
 # Source-clean build and handoff
 
+The accepted Windows upstream-1002 integration and its validation scope are
+[documented here](WINDOWS-UPSTREAM1002.md). Earlier Windows correction records
+retain their named checkpoint; use the upstream helper contract for new lifts.
+
+
+The [projection pass](../scripts/integrate_projection_range.py) runs as part
+of [disc preparation](../BUILDING.md). It checks all 59 axis predicates.
+An interrupted write leaves a `.projection-range.pending` directory that
+blocks further use. Rebuild from a fresh source tree and empty generated
+directory. Keep the marker in the interrupted copy. CMake verifies the
+three affected units even on an incremental build.
+[Verification commands](TESTING.md#object-projection).
+
+The [benchmark clock](BENCH-DETERMINISM-20261209.md#deadline-safe-pacing) and its
+two C fixtures include [bench_pace.inc](../src/bench_pace.inc). Keep it with
+[bench_input.c](../src/bench_input.c) when rebuilding the player.
+[Clock and runner tests](TESTING.md#bench-pace).
+
 For this source distribution, see [building and testing from your own disc](../BUILDING.md). Historical results below describe their recorded checkpoints.
 
 For the current Mint machine, follow the [destination-native rebuild](MINT-XFCE-20261107.md). It reuses the verified generated code and links against Mint libraries using the distribution’s SDL headers. The older source-clean experiments below retain their original toolchains.
@@ -115,8 +133,11 @@ game is never launched. No online download or package installation is performed.
 Interrupts and timeouts terminate only the current owned subprocess group.
 
 Build inputs copied automatically are `src/`, `scripts/`, `tests/`, `config/`,
-`patches/`, `assets/`, `third_party/smaa/`, `CMakeLists.txt`, `requirements.txt`, the framework pin, and the renderer
-operand manifest. A newly introduced build-time manifest outside these locations
+`patches/`, `assets/`, `CMakeLists.txt`, `requirements.txt`, the framework pin, and the renderer
+operand manifest. The top-level `shared/` folder, which holds SMAA and the other
+code both games use, is frozen and copied beside the fixture's `project/`, where
+the build looks for `../shared` *(17 December 2026; before then the list named
+`third_party/smaa/`)*. A newly introduced build-time manifest outside these locations
 must be supplied with `--extra-input relative/path`. All included scripts are
 copied, including callback recovery and crash-reporting integration when present.
 

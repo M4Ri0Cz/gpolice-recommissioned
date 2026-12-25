@@ -107,6 +107,28 @@ public:
         return visible_;
     }
 
+    // The vertex ranges whose boxes touch a sphere: the surface marks' search
+    // for the faces a mark lies on (docs/MARKS-DESIGN.md). Leaves where the
+    // tree has them; each range lies within one material batch.
+    void near(const std::array<double,3>& centre,double radius,std::vector<CityVertexRange>& out) const {
+        out.clear();
+        auto touches=[&](const Box& box) {
+            double gap=0;
+            for(int axis=0;axis<3;++axis) {
+                const double low=box.low[axis]-centre[axis],high=centre[axis]-box.high[axis];
+                const double d=std::max({low,high,0.});
+                gap+=d*d;
+            }
+            return gap<=radius*radius;
+        };
+        for(const auto& parent:parents_) {
+            if(!touches(parent.box))continue;
+            if(parent.leaf_first==parent.leaf_end) {out.push_back(parent.box.vertices);continue;}
+            for(unsigned i=parent.leaf_first;i<parent.leaf_end;++i)
+                if(touches(leaves_[i]))out.push_back(leaves_[i].vertices);
+        }
+    }
+
 private:
     struct Box { CityVertexRange vertices; std::array<float,3> low, high; };
     struct Parent { Box box; unsigned leaf_first, leaf_end; };

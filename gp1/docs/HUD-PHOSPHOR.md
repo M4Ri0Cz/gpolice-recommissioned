@@ -1,5 +1,7 @@
 # Installed phosphor HUD
 
+**Missing or damaged pack — 18 December 2026:** with `[HUD] Style = hd`, the game now checks `assets/hud/GPoliceHUD.bin` at start-up. When it is missing, damaged, rejected by the loader or switched off by `GP_HUD_PHOSPHOR=0`, Graphics Setup greys out HUD → HD with a line saying why, the flight shows the wholly original HUD, and the log reads `[presentation] [HUD] Style = hd shows the original HUD: …`. Before, the original HUD was drawn with the C033 vector lettering of `[HUD] VectorText` over it. In schema-2 profiles `VectorText` no longer pairs with the original artwork; schema-1 profiles keep their own switch, as the `Remastered=false` row of the table under "Digit weight and independent intensity" describes. [HD presentation](GRAPHICS-MENU.md#hd-presentation)
+
 When an idle demo returns to the original menu, a final HUD glyph can enter the native frontend draw cache. That cache now replays the prepared HD cell directly. The fix covers both packed font atlases. [Frontend drawing and verification](NATIVE-FRONTEND-CACHE.md)
 
 The user's 2026-11-04 instruction to replace the vanilla HUD authorizes installation of the previously reviewed artwork, including the smoothed aradar02 fill. The native OpenGL game now loads `assets/hud/GPoliceHUD.bin`. Restart the game to use it. The cockpit, its instrument displays and geometry, and the G-Police, Krakov, Nanosoft and Civilian target symbols remain unchanged.
@@ -12,7 +14,7 @@ The pack contains 49 texture replacements: radar lines/fills, curved ladder fram
 
 The two reviewed dynamic owners—the aiming reticle at original 45570C and weapon/ammunition bar at 4534FC—receive a local phosphor treatment while retaining their live coordinates, colours and values. Other moving brackets and lines retain their existing drawing. The effect does not add screen-wide scanlines or process the cockpit/world image.
 
-The former C033 angular HUD text path is bypassed while the pack is loaded, allowing the original text code to select the reviewed Maz atlas. The user's `VectorText` setting is preserved and becomes effective again when the pack is disabled. Map scaling, outer FPS lettering and menu fonts retain their previous paths.
+The former C033 angular HUD text path is bypassed while the pack is loaded, allowing the original text code to select the reviewed Maz atlas. The user's `VectorText` setting is preserved and becomes effective again when the pack is disabled. *(18 December 2026: in schema-2 profiles only through `[HUD] Style`; see the note at the top.)* Map scaling, outer FPS lettering and menu fonts retain their previous paths.
 
 ## Artwork and resource ownership
 

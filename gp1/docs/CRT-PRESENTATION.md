@@ -1,5 +1,7 @@
 # CRT monitor presentation — 2026-11-03
 
+**Missing or damaged monitor pack — 18 December 2026:** Recommissioned now needs `assets/monitor/GPoliceMonitor.bin` to pass a start-up check (size, signature, dimensions and recorded checksum) as well as the OpenGL 3.0+ renderer. Without it, Graphics Setup skips Recommissioned with the line "Monitor pack missing: assets/monitor/GPoliceMonitor.bin" (or "damaged"), the game shows HD 4:3 and logs `[presentation] [Frontend] Style = recommissioned shows HD 4:3 menus: …`. A pack that passes the check but fails its pixel checksum when the renderer opens it turns the CRT off at that moment instead of stopping the game. The saved `[Frontend] Style` is kept. [HD presentation](GRAPHICS-MENU.md#hd-presentation)
+
 Pre-game menus now appear inside the supplied monitor, including mission
 information, loadout and the ordinary loading screen. At the main menu, the room image fills the
 output height, stays centred, and crops horizontally as the user's aspect ratio
@@ -9,11 +11,13 @@ The high-resolution menu masters and text remain high resolution beneath a
 480-line VGA-style CRT treatment. The FPS counter is drawn at the top-right of
 the user's complete output, after composition, outside the monitor image.
 
-Set `[CRT] Enabled=false` in the INI beside the executable and restart to
-disable the whole presentation: CRT treatment, room, bezel, reflections, glow
-and camera transitions. The parser fallback and starting template are `true`.
-This setting is independent of `[Frontend] Enabled`, which chooses replacement
-artwork, and `[Overlay] ShowFPS`, which controls the counter. With CRT off,
+New native profiles select `Style = recommissioned` under `[Frontend]`.
+This enables the replacement menu backgrounds and animated monitor. Select
+`hd-4x3` for the same backgrounds without the CRT, or `original` for disc
+menus. Schema 2 derives `CRT.Enabled` from that choice. See the
+[artwork build](../BUILDING.md#menu-artwork-and-crt) for the required source
+files and steps to update an existing checkout. `[Overlay] ShowFPS` controls
+the counter independently. With CRT off,
 movies again obey the existing `[Movies] ScaleToHeight` setting. The reference
 software renderer is unchanged; this feature belongs to native OpenGL.
 
@@ -173,7 +177,9 @@ environment; bright content can naturally reduce their visible contrast.
 
 The preserved source image is 2773×1191. The measured 4:3 opening starts at
 (844,92), with width 1088 and height 816. `crt_presentation.h` owns the pure
-geometry and monotonic-time state machine. The resting environment scale is
+geometry and monotonic-time state machine. *(Since 17 December 2026 it is
+[`shared/crt_presentation.h`](../../shared/crt_presentation.h), one copy for both games; before then each
+game kept a byte-identical copy.)* The resting environment scale is
 output height/1191. Full-screen scale fits the opening to the output while
 preserving its aspect ratio. Camera motion interpolates the environment
 origin and scale with a one-second smoothstep; interruptions continue from
@@ -204,7 +210,9 @@ with the GL context and recreates output storage when drawable size changes.
 Framebuffers and shader compile/link errors are reported explicitly. With CRT
 disabled the monitor package is not opened and no CRT shaders/glow targets
 are created. A missing or damaged enabled package fails visibly at startup,
-instead of silently accepting an incomplete presentation.
+instead of silently accepting an incomplete presentation. *(18 December 2026:
+superseded. It now greys out Recommissioned and shows HD 4:3 with a log line;
+see the note at the top.)*
 
 The ordinary native frontend first draws at output resolution into its own
 retained 4:3 source target. CRT never writes into that target. Its full-output

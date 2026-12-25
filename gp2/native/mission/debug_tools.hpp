@@ -103,7 +103,6 @@ public:
     bool hud_hidden() const;
     bool camera_active() const {return camera_.has_value();}
     bool time_stopped() const {return time_stopped_;}
-    bool playing_demo() const {return playback_.has_value();}
     bool recording() const {return record_start_.has_value();}
     std::size_t journal_size() const {return journal_.size();}
     // Finish a recording (on quitting or a mission change).

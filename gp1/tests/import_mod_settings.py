@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib,json,sys,tempfile,unittest
+import json,sys,tempfile,unittest
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))
 import import_mod_settings as migration
 class Settings(unittest.TestCase):

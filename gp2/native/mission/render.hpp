@@ -24,6 +24,8 @@
 #include "view_depth.hpp"
 #include "shadows.hpp"
 #include "palette_gamma.hpp"
+#include "remaster_effects.hpp"
+#include "surface_marks.hpp"
 #include <functional>
 #include <SDL.h>
 #include <SDL_opengl.h>
@@ -81,7 +83,8 @@ struct Panel {
     };
     std::optional<Campaign> campaign;
     struct Frontend {
-        struct Text {std::string text;float x=0,y=0;bool large=false;unsigned colour=0xffffff;bool credits=false;float clip_top=0,clip_bottom=256;fonts::Auxiliary auxiliary=fonts::Auxiliary::count;float tracking=0;};
+        struct Text {std::string text;float x=0,y=0;bool large=false;unsigned colour=0xffffff;bool credits=false;float clip_top=0,clip_bottom=256;fonts::Auxiliary auxiliary=fonts::Auxiliary::count;float tracking=0;
+                     float size=0;}; // settings pages only: 0 is 12, or 18 when large
         struct Box {float x=0,y=0,w=0,h=0;bool selected=false;};
         struct Fill {float x,y,w,h;unsigned colour;float alpha;};
         std::vector<Fill> fills;
@@ -102,6 +105,11 @@ struct Panel {
     struct DemoBar { double position=0, total=0; bool paused=false; int hover=-1; std::string label; };
     std::optional<DemoBar> demo_bar;
     std::vector<std::string> debug_status;   // short lines at the top left ("REC 0:12", "TIME STOPPED")
+    bool gp1_layout=false;
+    std::string custom_debrief;
+    bool first_game_hud(PlayerVehicle vehicle) const {
+        return gp1_layout && (vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom);
+    }
     std::vector<std::string> weapon_names;
     int radio_speaker = 0;
     unsigned elapsed_fields = 0;
@@ -117,6 +125,13 @@ struct Panel {
     std::vector<Fragment> fragments;
     std::map<int,std::array<int,4>> craft_glow_scales;
     unsigned effect_random=0;
+    // Serials for weapon effects' remastered forms (MeshEffect::fx_serial).
+    // Presentation only: separate from effect_random, so the original sequence is untouched.
+    std::uint32_t fx_serial=0;
+    // World contacts that leave a bullet hole or a burn mark (surface_marks.hpp),
+    // newest last and at most 256; mark_serial counts them. Presentation only.
+    std::vector<MarkHit> marks;
+    std::uint32_t mark_serial=0;
     CameraShake camera_shake;
     DestructionFlash destruction_flash;
     int dock_flash_start=-1;
@@ -161,6 +176,25 @@ class Renderer {
     struct Sprite { GLuint name; int width, height; };
     const WorldData& world_;
     PaletteGamma gamma_;
+    // [Graphics] Effects = low (docs/WEAPON-EFFECTS.md).
+    mutable RemasterEffects remaster_;
+    // Bullet holes and burn marks: part of Effects = low and medium
+    // (docs/MARKS-DESIGN.md). The frame's region, clock and faces for both passes.
+    mutable SurfaceMarks marks_;
+    mutable SurfaceMarks::Frame marks_frame_;
+    // Effects = low and medium: where each cannon or laser world hit stands on
+    // the surface (MeshEffect::on_surface), found once per hit while its
+    // layers last, and the frame's city surface to find it on
+    // (docs/MARKS-DESIGN.md#spike-on-surface).
+    struct SurfaceAnchor {Vec3 from{},at{};std::uint64_t frame=0;};
+    mutable std::unordered_map<std::uint32_t,SurfaceAnchor> surface_anchors_;
+    mutable marks::Surface effects_surface_;
+    mutable std::uint64_t anchor_frame_=0;
+    bool anchor_trace_=false;
+    Vec3 surface_anchor(const MeshEffect&) const;
+    // How far the presented moment is behind the current field, in fields
+    // (frame interpolation); the remastered effects move on that clock.
+    double present_lag_=0;
     SDL_Window* window_;
     std::map<int, Sprite> textures_;          // nearest, as uploaded; the HUD always uses these
     // [Graphics] TextureFilteringMode copies of the world textures, swapped in
@@ -184,6 +218,7 @@ class Renderer {
     std::vector<std::string> graphics_notes_;
     std::unique_ptr<StencilShadows> shadows_;
     mutable bool shadow_collect_=false, shadow_only_=false, transparent_replay_=false;
+    mutable bool defer_blended_=false;   // Effects = medium: blended world draws wait for the light pass
     // View culling of models and of the city during shadow collection
     // (docs/VIEW-CULLING.md). capture_only_ hands a mesh's opaque ranges to
     // the shadow collector without lighting or drawing it.
@@ -229,7 +264,11 @@ class Renderer {
     }
     float hud_line_width_=1, tracer_line_width_=2;
     bool asteroid_extended_visible(const Asteroid&) const;
-    unsigned animation_ms_=0;
+    unsigned animation_ms_=0, animation_step_=1;
+    unsigned material_frame(unsigned period, unsigned count) const {
+        const unsigned frame=(animation_ms_/period)%count;
+        return animation_step_ ? frame-frame%animation_step_ : 0;
+    }
     mutable bool scene_lighting_=false;
     mutable const CityLampClock* lamp_clock_=nullptr;
     mutable ScriptLighting::Colour ambient_{},sun_{};
@@ -410,11 +449,14 @@ public:
     // True when bloom was requested and is available.
     bool bloom() const {return target_ && target_->bloom() && scene_shader_ && scene_shader_->features().bloom;}
     int bloom_strength() const {return bloom_strength_;}
+    void set_map_effects(unsigned step,bool flare) {
+        animation_step_=step;
+        if(bloom())target_->set_lens_flare(flare);
+    }
     // [Graphics] BlurIntensity, 10..100: how long the Remastered trails are.
     void set_blur_intensity(int percent) {blur_intensity_=percent;}
     // Session switch, as the first game's Toggle bloom; the strength is kept.
     void set_shadows(const display::Settings&);
-    bool shadows_on() const {return shadows_ && shadows_->on();}
     std::optional<bool> toggle_shadows() {
         if(!shadows_)return {};
         const bool enabled=shadows_->toggle();
@@ -431,6 +473,15 @@ public:
     display::Haze haze() const {return haze_;}
     // [Graphics] HazeStrength: atmospheric colour, percent of the stored dome colour.
     void set_haze_strength(int percent) {haze_strength_=percent;}
+    // [Graphics] Effects. gamma: [Graphics] GammaCorrection, which the
+    // remastered palettes follow. Takes effect from the next frame.
+    // Medium falls back to low, with a line on stderr, where it cannot run.
+    // Call after set_graphics.
+    void set_effects(display::Effects effects,int gamma);
+    display::Effects effects() const {
+        return remaster_.medium()?display::Effects::medium:remaster_.enabled()?display::Effects::low:display::Effects::original;}
+    // Frame interpolation: the presented moment is this many fields before the current one.
+    void set_present_lag(double fields) {present_lag_=fields;}
     display::AntiAliasing antialiasing() const {return target_?target_->effective():display::AntiAliasing::off;}
     int antialiasing_samples() const {return target_?target_->samples():0;}
     display::TextureFiltering filtering() const {return filtering_;}

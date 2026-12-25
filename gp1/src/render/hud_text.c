@@ -3,7 +3,7 @@
 #include "hud_text.h"
 #include "presentation_memory.h"
 #include <string.h>
-#include "hud_glyphs.h"
+#include "../../../shared/hud_glyphs.h"
 #include "hud_coverage.h"
 static int enabled;
 static const gp_render_material text_material={.blend=GP_BLEND_ALPHA,.ui_emission_gain=.20f};

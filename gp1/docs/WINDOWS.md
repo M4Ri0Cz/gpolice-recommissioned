@@ -1,72 +1,51 @@
 # Windows source development
 
-## Projection correction integration
+The current update integrates upstream Beta 3 `1002ef5` with the accepted Windows
+GP1 implementation. [Integration, ownership, validation and limits](WINDOWS-UPSTREAM1002.md)
+is the current guide; [BUILDING](../../BUILDING.md) and [INSTALL](../../INSTALL.md)
+are the source-build and private-profile entry points. Linux installers, GP2 and
+GPed are not Windows deliverables. Earlier dated publication checks in the
+development record retain their original scope.
 
-The accepted projection repair guards both OEM object-setup paths through the
-existing reproducible lift pipeline. The current handoff count is 159; the
-original publication table's 158 below is retained historical evidence.
-[Implementation and targeted tests](LIGHT-STREAKS.md). Project-owner-reported
-Windows technical/gameplay acceptance applies to the approved implementation;
-this publication candidate preserves its source bytes but is not a new binary
-or campaign acceptance result. Linux runtime validation is not claimed.
+Windows hosts translated 32-bit guest code with the 64-bit GNU/UCRT ABI. The OEM
+EXE is a generation input, not a loaded native PE. The snapshot binder checks
+metadata and all 144 handlers before changing guest IATs. Framework patches retain
+ABI, last-error, invalid-pointer and root-relative file checks. Guest environment
+and saves stay separate from the host and original media. INI updates are atomic
+and flushed. Windows owner reads keep the checked VM fallback; no Windows pin-read
+optimization is claimed.
 
+The render thread owns OpenGL while consuming copied commands. Settings/readbacks
+synchronize exclusive ownership; receiver jobs copy inputs before publication.
+Normal guest exit drains and joins workers before GL deletion. Fatal secondary
+thread teardown is not a successful save. See [queue ownership](RENDER-THREAD.md)
+and [native geometry](GPU-RESIDENT-GEOMETRY.md).
 
-This fork integrates GP1 from public upstream Beta 3
-`084455cc868afd4263c7ea6ecf2c9ea7574f9d8b`. [Windows build instructions](../../BUILDING.md)
-and [running/profiles](../../INSTALL.md) are the active Windows entry points.
-The other feature manuals remain relevant, but Linux installers, GP2 and GPed
-are not Windows deliverables. The license and complete original credits are
-retained; no game data or optional presentation binaries accompany the sources.
+`play_windows.py` locks a profile before initializing missing INI/CFG files and
+throughout the child lifetime. It preserves existing files, strips diagnostic
+overrides and has no gameplay timeout. New profiles use original sound and disable
+optional recording. Direct native invocation does not participate in this lock.
+Quit before backing up a whole profile. Private packaging/QA preserved the
+original installation/profile; source publication does not distribute that kit.
 
-## Runtime and source ownership
+Bootstrap uses project-local Python/framework state and contributor fonts.
+Preparation verifies owned media and retains the Linux lift procedure. Presets
+select LLVM/vcpkg from the process environment. The documented dependency baseline
+was previously bootstrapped with empty targets/caches. Upstream-1002 acceptance
+reused compatible dependencies and is not a second clean online bootstrap claim.
+No private cache location is a prerequisite.
 
-Windows is a 64-bit GNU/UCRT host for translated 32-bit guest code. The original
-OEM EXE is an import/generation input, not a loaded native PE. The snapshot
-binder validates its metadata and all 144 handlers before changing guest IATs.
-The Windows pcrecomp patches preserve ABI, last-error and invalid-pointer checks.
-File operations use checked root-relative handles and the private overlay rather
-than passing guest paths directly to unrestricted host APIs. Guest environment
-variables are isolated from the host. INI publication remains atomic and flushed.
+The accepted exact-asset configuration passed 67 tests per build type. Without
+exact optional inputs, three identity cases remain explicitly disabled: HQ
+motion, official embedded settings faces and the legacy graphics font atlas.
+Contributor faces do not pass an official hash test. Disabled cases must be
+reported separately. See [accepted validation](WINDOWS-UPSTREAM1002.md).
 
-Upstream Beta 3 owns the geometry optimizations and GL command queue. The game
-thread prepares/copied commands; the render thread owns the GL context during
-queue consumption. Readbacks/settings synchronize and acquire the context
-exclusively. Receiver jobs copy their inputs and synchronize publication before
-reuse. Windows normal ExitProcess drains/joins native workers before deleting
-GL resources, because the OEM exit path otherwise bypasses atexit. A fatal
-secondary-thread exit does not steal the GL context and leaves process teardown
-to the OS; that does not constitute a graceful save. See
-[render-thread ownership](RENDER-THREAD.md) and [resident geometry](GPU-RESIDENT-GEOMETRY.md).
+## Historical publication validation — December 2026
 
-Windows owner reads use the existing permission-checked VM read fallback; the
-Linux owner-cache path remains conditional. No Windows pin-read optimization
-is claimed. New native paths and worker/fence activity were recorded in the
-preceding integration, including successful normal shutdown, rather than inferred
-solely from their presence in the build.
-
-## Build adapters and private outputs
-
-`bootstrap_windows.py` creates only project-local Python/framework state and
-the builder's contributor font faces. `prepare_windows.py` verifies owned media
-and runs the existing import-derived generators and `lift.sh`; `GPOLICE_PYTHON`
-selects Windows Python without changing the Linux default. All output remains
-ignored. Patch replay reconstructs files from the pinned Git blobs; patch-file
-CRLF and working-source CRLF are normalized separately, without relaxing source
-content checks or overwriting unrecognized framework edits.
-
-The public CMake presets select LLVM/vcpkg through process environment variables
-and create a fresh build tree. They do not refer to an old workstation layout.
-Optional original asset identity tests stay registered but explicitly disabled
-without their exact packs; contributor-generated embedded fonts are not falsely
-reported as matching the official atlas hash.
-
-`play_windows.py` takes its own profile lock before initializing missing settings
-or CFG and keeps it for the child process lifetime. Existing files are preserved.
-First profiles select original sound and disable optional unbounded history and
-diagnostic recording. The helper strips diagnostic environment overrides and
-uses the native EXE and its local DLLs. It is an untimed source-build launcher,
-not an installer. A direct uncoordinated native invocation does not participate
-in the helper's profile lock. Back up profiles only after quitting.
+The following record belongs to the earlier source-publication checkpoint. Its
+counts, generation contract and bootstrap results are historical; current
+upstream-1002 validation is linked above.
 
 ## Validation and limits
 

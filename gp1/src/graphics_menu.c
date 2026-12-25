@@ -2,8 +2,8 @@
 #include "gameplay_menu.h"
 #include "mouse_menu.h"
 #include "settings_ui.h"
-#include "../../gp2/native/common/settings_type.h"
-#include "../../gp2/native/common/settings_layout.h"
+#include "../../shared/settings_type.h"
+#include "../../shared/settings_layout.h"
 #include "graphics_settings.h"
 #include "input_host.h"
 #include "win32hle.h"
@@ -41,7 +41,7 @@ static const int rows[]={DISPLAY_HEADING,GP_GRAPHICS_WINDOW_MODE,GP_GRAPHICS_RES
  GP_GRAPHICS_VSYNC,GP_GRAPHICS_AA,GP_GRAPHICS_FILTER,GP_GRAPHICS_GAMMA,ADVANCED_HEADING,
  GP_GRAPHICS_VIEW,GP_GRAPHICS_BLOOM,GP_GRAPHICS_BLOOM_STRENGTH,GP_GRAPHICS_SHADOWS,
  GP_GRAPHICS_SHADOW_OPACITY,GP_GRAPHICS_HAZE,GP_GRAPHICS_TRAFFIC,GP_GRAPHICS_LENSFLARE,
- GP_GRAPHICS_ANIMATIONS,MORE_HEADING,GP_GRAPHICS_HUD,GP_GRAPHICS_MENUS,GP_GRAPHICS_DETAIL,GP_GRAPHICS_UNLOCKED,GP_GRAPHICS_FPS};
+ GP_GRAPHICS_ANIMATIONS,GP_GRAPHICS_EFFECTS,MORE_HEADING,GP_GRAPHICS_HUD,GP_GRAPHICS_MENUS,GP_GRAPHICS_DETAIL,GP_GRAPHICS_UNLOCKED,GP_GRAPHICS_FPS};
 enum { LIST_COUNT=sizeof rows/sizeof *rows, LAST_FIRST=LIST_COUNT-VISIBLE_ROWS };
 static const float slider_left=GP_VALUE_X;
 static int row_index(int row){for(int i=0;i<LIST_COUNT;i++)if(rows[i]==row)return i;return 0;}
@@ -478,7 +478,12 @@ int gp_graphics_menu_draw(int width,int height){
     gp_settings_scrollbar(TRACK_TOP,TRACK_HEIGHT,LIST_COUNT,VISIBLE_ROWS,s.first);
     gp_settings_text("Cancel",GP_CANCEL_X,GP_FOOTER_Y,12,highlighted(CANCEL_ROW)?GP_INK_HOT:GP_INK);
     gp_settings_text("OK",GP_OK_X,GP_FOOTER_Y,12,highlighted(OK_ROW)?GP_INK_HOT:GP_INK);
-    if(gp_render_is_legacy() && strcmp(gp_config_string(&s.opened,"Graphics","AntiAliasing"),gp_config_string(&s.candidate,"Graphics","AntiAliasing")))
+    /* Say why a HUD or Menus choice is greyed out while that row is highlighted
+     * (docs/GRAPHICS-MENU.md#hd-presentation). */
+    char hint[96];
+    if(gp_graphics_hint(&s.candidate,s.pointer_mode?s.hover:s.row,hint,sizeof hint))
+        gp_settings_center(hint,256,GP_FOOTER_Y,10,GP_INK_DIM);
+    else if(gp_render_is_legacy() && strcmp(gp_config_string(&s.opened,"Graphics","AntiAliasing"),gp_config_string(&s.candidate,"Graphics","AntiAliasing")))
         gp_settings_center("Restart to apply MSAA",256,GP_FOOTER_Y,10,GP_INK_DIM);
  }
  return !s.pointer_inside || !s.focus || gp_settings_cursor(s.pointer_x,s.pointer_y);

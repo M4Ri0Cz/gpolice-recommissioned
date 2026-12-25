@@ -11,7 +11,7 @@ int main(int argc,char**argv)try{
   auto example=*std::find_if(game.actors.begin(),game.actors.end(),[](const auto&a){return a.actor_class==5 && a.steering.type==7;});
   for(auto&a:game.actors)a.active=false;
   std::array<int,8> deadlines;
-  for(int i=0;i<8;++i){int deadline;std::cin>>deadline;auto&a=game.actors[20+i];a=example;a.id=20+i;a.active=true;a.steering.placed_flags=0;a.ground_turret={};auto&t=a.ground_turret[0];deadlines[i]=deadline;}
+  for(int i=0;i<8;++i){int deadline;std::cin>>deadline;auto&a=game.actors[20+i];a=example;a.id=20+i;a.active=true;a.steering.placed_flags=0;a.ground_turret={};deadlines[i]=deadline;}
   game.tick(.02,{},&world);
   for(int i=0;i<8;++i){auto&t=game.actors[20+i].ground_turret[0];t={};t.initialized=true;t.pitch=0;t.last=20;t.next=20+deadlines[i];t.schedule_order=i+1;}
   if(mixed){game.civilians.slots.resize(4);game.setSteeringView({});for(int i=1;i<8;i+=2){game.actors[20+i].active=false;auto&slot=game.civilians.slots[i/2];slot.wake=20+deadlines[i];slot.schedule_order=i+1;}}

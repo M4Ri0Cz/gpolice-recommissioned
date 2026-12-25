@@ -1,10 +1,18 @@
 # G-Police: Recommissioned — Windows
 
+This source update integrates upstream Beta 3 `1002ef5` with Windows x64 support,
+shared code, C++17 surface marks, updated effects and upstream projection,
+texture-allocation and benchmark-pacing corrections. Independent technical,
+gameplay and performance QA passed in the documented scope; Mario confirmed
+manual gameplay acceptance. [Validation and limits](gp1/docs/WINDOWS-UPSTREAM1002.md).
+No new binary release or public installer accompanies this update.
+
+
 A native Windows x64 port of [G-Police: Recommissioned](https://github.com/CynicMimic/gpolice-recommissioned), bringing the original 1997 PC game to modern systems with an improved renderer, modern display options and updated controls.
 
 This unofficial fork is based on CynicMimic's Beta 3 development branch.
 
-**Current version: [Windows Beta 3 — Preview 1](https://github.com/M4Ri0Cz/gpolice-recommissioned/releases/tag/windows-beta3-preview.1)** · Source release
+**Previous published source release: [Windows Beta 3 — Preview 1](https://github.com/M4Ri0Cz/gpolice-recommissioned/releases/tag/windows-beta3-preview.1)** · Source release
 
 ## Features
 
@@ -15,8 +23,16 @@ This unofficial fork is based on CynicMimic's Beta 3 development branch.
 - Keyboard, mouse and gamepad support.
 - Working save/load and persistent game settings.
 
-## Performance
+## Current update performance
 
+Matched 1080p/4K A/B runs against the preceding accepted Windows Beta 3 found no
+significant regression (-0.33% / +0.15% completed-frame throughput). All 20 accepted
+accelerated runs exited normally. These were hidden-window STEP 7 ms tests, not
+normal gameplay FPS. [Settings, effects cost and GP1-010 limits](gp1/docs/WINDOWS-UPSTREAM1002.md#performance-and-gp1-010-scope).
+
+### Historical Beta 2 → first Beta 3 comparison
+
+The following results belong to the earlier Windows Beta 3, not this update.
 Beta 3 brings a substantial performance improvement over the previous Windows build, particularly in busy city scenes.
 
 | Resolution | City turn (Beta 2 → Beta 3) | City ahead (Beta 2 → Beta 3) |
@@ -30,6 +46,8 @@ Test system: Intel Core i9-13900K / NVIDIA GeForce RTX 4090.
 
 The table shows controlled rendering benchmarks with matching settings, maximum traffic, a fixed simulation step and an offscreen window. Bloom, flight blur and cockpit shadows were disabled. The Mission 9 result is a separate gameplay observation. Performance will vary with the scene, hardware and settings.
 
+[Windows change summary](CHANGELOG-WINDOWS.md)
+
 ## Getting started
 
 The current release is **source-only**. A public Windows installer or ready-to-play game package is not available yet.
@@ -40,13 +58,17 @@ You will need:
 - Your own supported G-Police PC OEM v1.19.2 game media.
 - The build tools described in the Windows build guide.
 
-The source build uses original game artwork and audio, with locally generated settings fonts. Original game files, translated OEM code and optional remastered assets are not included.
+The source build uses original game artwork and audio, with locally generated settings fonts. Original game files, translated OEM code and private optional font/HUD packs
+are not included. Unchanged artwork sources already published upstream remain;
+see [content provenance](gp1/docs/WINDOWS-UPSTREAM1002.md#limits-and-publication-boundary).
 
 [Download source release](https://github.com/M4Ri0Cz/gpolice-recommissioned/releases) · [Build guide](BUILDING.md) · [Installation and launch instructions](INSTALL.md)
 
 ## Known issues
 
-- [Intermittent horizontal and vertical light streaks](https://github.com/M4Ri0Cz/gpolice-recommissioned/issues/1).
+The [previous light-streak issue](https://github.com/M4Ri0Cz/gpolice-recommissioned/issues/1)
+is closed; the upstream correction is included. Remaining limits:
+
 - Z-fighting around landing pads and other overlapping surfaces.
 - Non-ASCII paths may cause problems. Use ASCII paths for now.
 - Full-campaign playtesting and testing across different hardware are ongoing.

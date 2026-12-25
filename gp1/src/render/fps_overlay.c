@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "hud_glyphs.h"
+#include "../../../shared/hud_glyphs.h"
 
 static gp_fps_diagnostics state={.enabled=1,.vector_text=1,.stroke_percent=150,.label="FPS --"};
 static uint64_t epoch_ms,epoch_frames,previous_ms;

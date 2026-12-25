@@ -1,5 +1,10 @@
 # Building GP1 for Windows x64
 
+The current Windows source targets upstream `1002ef5` and requires both
+`gp1/` and `shared/`. C and C++17 use the pinned GNU/UCRT toolchain; GP2 is not a
+build input. See [accepted validation and limits](gp1/docs/WINDOWS-UPSTREAM1002.md).
+
+
 This is a source build, not a Windows installer. Use ASCII paths for the checkout,
 tools and profiles; ASCII spaces are supported. Allow several GB for private
 imported data, generation and builds. Run commands from the repository root in
@@ -51,7 +56,7 @@ or somebody else's cache to obtain an empty target; use a new checkout instead.
 ## Owned data and preparation
 
 Supply a TrueType font that you may use locally. The upstream contributor-font
-helper creates two missing embedded settings faces; it does not fetch or publish
+helper creates shared body and GP1 title faces with `--gp1-only`; it does not fetch or publish
 commercial art. These faces may differ from private playtest builds.
 
 ```powershell
@@ -85,6 +90,13 @@ Python; Linux defaults remain unchanged. Generated outputs must not be committed
 or redistributed. Original inputs remain read-only. Optional presentation/audio
 packs are not a build prerequisite.
 
+Preparation reuses an existing snapshot only after comparing it with a fresh
+upstream extraction in private scratch space; its metadata must also agree.
+Missing snapshot/metadata files are created exclusively, and conflicting or
+reparse outputs are refused. Repeating preparation does not overwrite the
+retained original snapshot.
+
+
 ## Configure, compile and check
 
 ```powershell
@@ -95,11 +107,15 @@ cmake --build build/windows-release --parallel 2
 
 For Debug substitute `windows-debug` / `build/windows-debug`, and pass
 `--build build/windows-debug` to the launch helper. Keep staged SDL/compiler DLLs
-beside `gpolice-native-windows.exe`; do not fetch arbitrary replacement DLLs.
+beside `gpolice-native-windows.exe`, including `libc++.dll`, `libunwind.dll`
+and `libwinpthread-1.dll` from the selected compiler. Do not fetch arbitrary
+replacement DLLs or rely on compiler PATH when running the application.
 `check_windows_dll_closure.py --help` describes the static dependency check.
 
 ```powershell
-ctest --test-dir build/windows-release --output-on-failure --parallel 1 -R 'windows-(production-guest-memory|kernel32-file-io|guest-environment-contract|config-store|beta2-control-menu-input|beta2-graphics-menu-input|beta3-hidden-window)'
+$env:SDL_AUDIODRIVER = 'dummy'
+ctest --test-dir build/windows-release --output-on-failure --parallel 1
+ctest --test-dir build/windows-debug --output-on-failure --parallel 1
 & gp1/.venv/Scripts/python.exe gp1/scripts/verify_patches.py
 ```
 

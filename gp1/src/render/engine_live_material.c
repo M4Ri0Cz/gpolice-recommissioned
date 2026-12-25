@@ -11,10 +11,7 @@ static effect_draw_key effect_seen[4096];
 static unsigned effect_seen_count;
 static int effect_trace,bloom_trace;
 static unsigned depth_layer;
-#ifdef GP_LIGHT_PROBE
-#include "light_probe.inc"
-#endif
-typedef struct { const gp_bloom_plain_source *source; uint32_t indices[8]; } plain_scope;
+typedef struct { const gp_bloom_plain_source *source; uint32_t indices[8]; int moving; } plain_scope;
 static plain_scope plain_stack[32];
 static unsigned plain_depth;
 void gp_native_material_shape_begin(uint32_t location,size_t bytes,uint32_t payload){
@@ -36,6 +33,13 @@ void gp_native_material_shape_begin(uint32_t location,size_t bytes,uint32_t payl
 void gp_native_material_shape_end(void){if(!plain_depth)abort();--plain_depth;}
 static gp_world_surface_observer world_observer;
 void gp_native_material_world_observer(gp_world_surface_observer observer){world_observer=observer;}
+static gp_world_face_observer marks_observer;
+void gp_native_material_marks_observer(gp_world_face_observer observer){marks_observer=observer;}
+void gp_native_material_shape_moving(void){if(plain_depth)plain_stack[plain_depth-1].moving=1;}
+static int shape_moving(void){
+    for(unsigned i=0;i<plain_depth;i++)if(plain_stack[i].moving)return 1;
+    return 0;
+}
 static gp_cockpit_surface_observer cockpit_observer;
 void gp_native_material_cockpit_observer(gp_cockpit_surface_observer observer){cockpit_observer=observer;}
 void gp_native_material_cockpit_draw(uint32_t texture,int cutout,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni){
@@ -88,20 +92,18 @@ static gp_render_material draw_material(uint32_t texture,int keyed_texture,const
     if(projected&&depth_layer==1&&!texture)material.emission_gain=emission;
     return material;
 }
-static void observe(const gp_render_material *material,uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,int projected){
-    if(projected&&depth_layer==1&&material->depth_write&&(!material->cutout||!keyed_texture)&&world_observer)
-        world_observer(v,n,idx,ni);
+static void observe(const gp_render_material *material,uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,int projected,float visibility){
+    if(projected&&depth_layer==1&&material->depth_write&&(!material->cutout||!keyed_texture)){
+        if(world_observer)world_observer(v,n,idx,ni);
+        if(marks_observer)marks_observer(texture,v,n,idx,ni,visibility,shape_moving());
+    }
     /* Opaque cockpit triangles, in drawing order (docs/SHADOWS.md#cockpit-shadows). */
     if(projected&&depth_layer==2&&material->blend==GP_BLEND_OFF&&!material->hud_width&&cockpit_observer)
         cockpit_observer(texture,material->cutout,v,n,idx,ni);
 }
 static int draw(uint32_t texture,int keyed_texture,const gp_render_vertex *v,size_t n,const uint32_t *idx,size_t ni,float visibility,const uint8_t fog[3],int projected,float emission){
     gp_render_material material=draw_material(texture,keyed_texture,v,n,projected,emission);const uint8_t black[3]={0};
-#ifdef GP_LIGHT_PROBE
-    light_probe_draw(&material,texture,v,n,projected);
-    gp_native_light_probe_source(0,0);
-#endif
-    observe(&material,texture,keyed_texture,v,n,idx,ni,projected);
+    observe(&material,texture,keyed_texture,v,n,idx,ni,projected,visibility);
     if(effect_trace&&texture&&material.blend!=GP_BLEND_OFF&&n){
         unsigned i=0;
         for(;i<effect_seen_count;i++)if(effect_seen[i].texture==texture&&effect_seen[i].blend==material.blend&&effect_seen[i].cutout==material.cutout)break;
@@ -137,10 +139,7 @@ int gp_native_material_draw_projected_fans(const gp_render_material *material,ui
     const uint8_t black[3]={0};
     for(size_t i=0;i<count;i++){
         const size_t n=fans[i].count;
-#ifdef GP_LIGHT_PROBE
-        light_image_draw(material,texture,fans[i].vertices,n,1);
-#endif
-        observe(material,texture,keyed_texture,fans[i].vertices,n,fan,n>=3&&n<=8?(n-2)*3:0,1);
+        observe(material,texture,keyed_texture,fans[i].vertices,n,fan,n>=3&&n<=8?(n-2)*3:0,1,visibility);
     }
     return gp_render_draw_fans(material,texture,fans,count,visibility,fog?fog:black);
 }

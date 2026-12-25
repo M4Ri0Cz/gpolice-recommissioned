@@ -4,7 +4,7 @@
 Original archives are read-only. No general scene brightness classification.
 Masks are binary selections of reviewed pixels, not replacement colour artwork.
 """
-import argparse,hashlib,json,re,struct,sys
+import argparse,hashlib,json,re,struct
 from pathlib import Path
 from bloom_selection import extra_selection, selected_pixel, window_selection, PLAIN_SOURCES, ADDITIONS
 ROOT=Path(__file__).resolve().parents[1]

@@ -138,11 +138,13 @@ class Event:
     actions: list = field(default_factory=list)
 
 
-def parse(text, objects, region_count, game="gp2", special=()):
+def parse(text, objects, region_count, game="gp2", special=(), *, unified=False):
     events = [Event("deployment",(0,[])), Event("start",(0,[])), Event("handoff",(0,[]))]
     events[0].actions.append((5,["player"]))
     objectives, messages, refs = {}, {}, []
     groups={}
+    if unified:
+        special = {key for key in special if key in ("@var1", "@var2", "@first", "@second")}
     sight_checks=[]
     selected = None
     started = False
@@ -212,6 +214,10 @@ def parse(text, objects, region_count, game="gp2", special=()):
                 if any(e.name==name for e in events): raise ValueError(f"Duplicate event {name}")
                 if test not in TESTS: raise ValueError(unsupported(test,game,True))
                 code,spec=TESTS[test]
+                if unified and code == 8:
+                    raise ValueError("Wrecked has no reliable delivery. Use Destroyed for destruction.")
+                if unified and code == 38:
+                    raise ValueError("Use TimeRelative in seconds for custom maps")
                 command=opcodes.CONDITIONS[code]
                 spec=signature(game, True, code, spec)
                 if game=="gp1" and test in SEQUEL_ONLY:raise ValueError(f"{command} requires a sequel kit")
@@ -221,7 +227,11 @@ def parse(text, objects, region_count, game="gp2", special=()):
                         raise ValueError(f"{test} needs one to three event IDs")
                     args += ["-"] * (3-len(args))
                 values=operands(spec, True)
-                if game=="gp1" and code in (11,12):
+                if unified and code == 2:
+                    if not values[1]:
+                        raise ValueError("TimeActivated needs a positive duration in seconds")
+                    values[1] *= 2
+                if (unified or game=="gp1") and code in (11,12):
                     sight_checks.extend((lineno,command,i,v) for i,v in enumerate(values,1))
                 if test=="nearest" and not (groups.get(values[0]) or values[0].startswith("@group")):
                     raise ValueError(f"Nearest operand 1 {values[0]!r} must name a declared group")
@@ -229,6 +239,15 @@ def parse(text, objects, region_count, game="gp2", special=()):
                     raise ValueError(f"{command} operand 2 {values[1]} must name a dome in this kit (0..{region_count-1})")
                 selected=Event(name,(code,values))
                 events.append(selected)
+            elif op == "transfer" and unified:
+                from custom_maps import ENVIRONMENTS
+                if not region_count or len(args) != 2 or args[0] not in ENVIRONMENTS["City"]:
+                    raise ValueError("Transfer needs a city vehicle and a waypoint")
+                if selected is None or selected is events[1] or objects.get(args[1], {}).get("kind") != "point":
+                    raise ValueError("Use Transfer under a when event with a placed waypoint")
+                if any(code == "transfer" for code, _ in selected.actions):
+                    raise ValueError("Use one Transfer per event")
+                selected.actions.append(("transfer", args))
             elif op in ACTIONS:
                 if selected is None: raise ValueError("Put actions under Startup or when")
                 code,spec=ACTIONS[op]
@@ -324,16 +343,40 @@ def objective_label(game, text):
 
 def script_bytes(k, project, objects, actor_models=None):
     """Retain class-private donor records and original resource relocations."""
-    buf=Buffer(k.script)
-    relocs=list(k.reloc(k.script_id))
-    offsets=k.records
-    previous=offsets[-1]
-    count=len(offsets)
-    next_pc=max(struct.unpack_from("<i",buf,p+4)[0] for p in offsets)+1
+    unified = project["version"] >= 2
+    offsets = k.records
+    # The first four native records are the two event references and the
+    # camera helpers. Build the remainder from authored placements only.
+    if unified:
+        from custom_maps import VEHICLES, loadout_row
+        from media import kit
+        from vehicle_assets import deployment
+        def vehicle_record(name):
+            data = kit("gp2", VEHICLES[name]).script
+            start, _ = deployment(data)
+            return data[start:start+80]
+        buf = Buffer(k.script[:offsets[4]])
+        previous = offsets[3]
+        count = 4
+        relocs = [r for r in k.reloc(k.script_id) if r < len(buf)]
+        buf.put("I", previous, 0)
+    else:
+        buf = Buffer(k.script)
+        relocs = list(k.reloc(k.script_id))
+        previous = offsets[-1]
+        count = len(offsets)
+    next_pc=max(struct.unpack_from("<i",k.script,p+4)[0] for p in offsets)+1
     addresses={}
     for key,o in objects.items():
         source=o.get("template")
-        if key in k.entities:
+        if unified and key == "player":
+            p = buf.append_record(vehicle_record(project["vehicle"]))
+            buf.put("Ii", p, 0, count)
+            relocs.extend(p + offset for offset in (12, 16, 20))
+            buf.put("I", previous, p)
+            previous = p
+            count += 1
+        elif key in k.entities:
             p=offsets[source]
         else:
             if o["kind"]=="point":
@@ -341,7 +384,7 @@ def script_bytes(k, project, objects, actor_models=None):
             else:
                 original=offsets[source]
                 length=80 if k.game=="gp2" else 68
-                record=bytearray(buf[original:original+length])
+                record=bytearray(k.script[original:original+length])
                 struct.pack_into("<Ii",record,0,0,count if k.game=="gp2" else next_pc)
                 next_pc+=1
             p=buf.append_record(record)
@@ -364,7 +407,26 @@ def script_bytes(k, project, objects, actor_models=None):
     from terrain import districts
     special=special_entities(k)
     addresses.update(special)
-    events,objectives,messages,groups=parse(project["script"],objects,len(districts(k,project)),k.game,special)
+    events,objectives,messages,groups=parse(project["script"],objects,len(districts(k,project)),k.game,special,unified=unified)
+    if unified:
+        if project["loadout"]:
+            events[1].actions.insert(0, (29, loadout_row(project)))
+        for event in events:
+            for index, (code, args) in enumerate(event.actions):
+                if code != "transfer":
+                    continue
+                vehicle, point = args
+                pose = objects[point]
+                at = buf.append_record(vehicle_record(vehicle))
+                buf.put("Ii", at, 0, count)
+                buf.put("3iH", at+28, pose["x"], pose["y"], pose["z"], pose["yaw"])
+                relocs.extend(at + offset for offset in (12, 16, 20))
+                buf.put("I", previous, at)
+                previous = at
+                count += 1
+                key = f"@transfer{count}"
+                addresses[key] = at
+                event.actions[index] = (5, [key])
     for name,members in groups.items():
         ids=[addresses[member] for member in members]
         body=[len(ids),*ids] if k.game=="gp2" else ids+[0]*(5-len(ids))

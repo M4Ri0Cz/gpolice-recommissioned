@@ -1,5 +1,32 @@
 # Native Mouse control setup
 
+<a id="gamepad-handoff"></a>
+## Mouse and gamepad selection · 15 December 2026
+
+On the original menu pages, a stationary pointer over **OK** should leave
+the selection alone while a gamepad navigates the menu. The next mouse
+movement, button press or wheel event returns control to the mouse.
+[The input handler](../src/dinput.c) records the active device.
+[The menu integration](../scripts/integrate_mouse_menu.py) reads that state
+in two places. At `0042D00E` the hit test sees zero selectable rectangles
+while the pad is active. It returns 128, the value for no pointer selection.
+At `0042CF73` the cursor branch skips drawing. In mouse mode the original
+rectangle count and cursor visibility flag apply again.
+
+The [integration test](../tests/mouse_menu_integration.py) checks all 75
+insertions and verifies the two conditions individually. The [hit test](../tests/mouse_menu_hit_original.py)
+checks the current function’s SHA-256, then removes just the gamepad condition
+in memory to check the earlier fingerprint. The compiled test uses the current
+function. The original label drawing code has a separate fingerprint.
+For every pointer position it compares the selection to the expected rectangle,
+switches to a simulated pad and expects no pointer selection, then returns to
+the mouse and requires the original result. The cursor check exercises the
+generated branch with the visibility flag both on and off.
+
+These checks cover decisions made after the input handler reports a device.
+Physical device switching and the final cursor image need a live check.
+[Run the tests](TESTING.md#mouse-gamepad) · [Validation record](DEVELOPMENT.md#mouse-gamepad-20261215).
+
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
 
 ## Weapon-wheel reset repair — 2026-11-07

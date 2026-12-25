@@ -558,13 +558,13 @@
       "gp_engine_texture_register"
     ]
   },
+  "gp_object_projection_safe": {
+    "abi": "arguments",
+    "source": "src/projection_range.h"
+  },
   "gp_projection_adjust_focal": {
     "abi": "arguments",
     "source": "src/projection.c"
-  },
-  "gp_light_projection_limit": {
-    "abi": "arguments",
-    "source": "src/projection_range.h"
   },
   "gp_render_haze_legacy_overlay": {
     "abi": "arguments",
