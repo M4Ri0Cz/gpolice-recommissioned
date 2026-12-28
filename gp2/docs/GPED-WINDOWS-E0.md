@@ -29,23 +29,49 @@ scoped to one widget context and must never be passed to another one.
 A current desktop OpenGL 3.2+ context and required functions are checked
 before GL work. There is no global function-pointer cache.
 
-## Reproduction and developer observations
+## Build and stage the preview DLL
 
-Run from the root of the isolated Windows worktree:
+From the root of the isolated tree, use the toolchain and environment in the
+[joint build guide](../../BUILDING.md#windows-gp2-and-gped). Prepare the
+[GP2 cockpit, UI and disc-audio inputs](../README.md#prepare-your-game-libraries)
+before opening a real project in GPed. The synthetic E0 pilot itself needs no
+game data.
+
+With `$env:LLVM_MINGW_ROOT` pointing at the pinned compiler and `$deps`
+set to the existing compatible GP2 vcpkg prefix, run:
 
 ```powershell
-# Configure the gped-windows-e0 preset as described in BUILDING.md.
+$build = 'build/gped-windows-e0'
+python -B gp2/tools/check-windows-i3.py --prepare $build
+cmake --preset gped-windows-e0 -S gp2 "-DVCPKG_MANIFEST_INSTALL=OFF" "-DVCPKG_INSTALLED_DIR=$deps"
+cmake --build $build --target gped-preview --parallel 2
 ```
 
-The script uses the accepted project LLVM-MinGW and vcpkg trees and reads
-the accepted S3 local Python runtime and app-local C++ DLLs. It downloads
-only the project-local PySide6 Essentials and Shiboken wheels, both pinned
-to 6.10.2 by version and SHA-256. `-Offline` uses the same verified wheels
-already staged. The wheels are installed into an ignored directory in this
-worktree. No global installation is needed. The script stages the DLL along
-with `libc++.dll` and `libunwind.dll` in a Unicode directory and runs the
-pilot with System32 PATH. The PE check verifies AMD64 and exactly six named
-exports. The DLL imports OpenGL32 and no SDL runtime.
+Continue after all three commands succeed. The E0 build directory contains the
+DLL and import library. Loading the DLL additionally requires `libc++.dll`
+and `libunwind.dll` from the same pinned Win64 UCRT toolchain. Stage all
+three runtime files in a new private directory:
+
+```powershell
+$previewStage = Join-Path (Resolve-Path build).Path 'gped-preview-runtime'
+New-Item -ItemType Directory -Path $previewStage -ErrorAction Stop | Out-Null
+$compilerDlls = Join-Path $env:LLVM_MINGW_ROOT 'x86_64-w64-mingw32/bin'
+Copy-Item -LiteralPath (Join-Path $build 'gped-preview.dll') -Destination $previewStage -ErrorAction Stop
+Copy-Item -LiteralPath (Join-Path $compilerDlls 'libc++.dll') -Destination $previewStage -ErrorAction Stop
+Copy-Item -LiteralPath (Join-Path $compilerDlls 'libunwind.dll') -Destination $previewStage -ErrorAction Stop
+$env:GPED_PREVIEW_DLL = Join-Path $previewStage 'gped-preview.dll'
+```
+
+Launch GPed from that shell with the local Python and role paths described
+in the joint build guide. The staged DLLs resolve without a compiler PATH.
+The editor creates and owns its WGL context. This is basic Qt preview;
+the Windows Custom Player still reports `preview=0`.
+
+## Historical E0 pilot observations
+
+The original pilot used project-local PySide6 Essentials and Shiboken 6.10.2,
+an isolated DLL stage and a System32-only PATH. Its PE check verified AMD64
+and exactly six named exports. The DLL imports OpenGL32 without SDL.
 
 The probe rendered 60 real Qt destination frames on a GeForce RTX 4090,
 using NVIDIA OpenGL 3.2 core. It verified alternating clear colors through

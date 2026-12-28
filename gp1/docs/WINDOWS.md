@@ -5,16 +5,15 @@ Windows file adapters for installation paths. It has a new executable identity;
 earlier accepted players are retained. The guest ABI/rooted file layer is
 unchanged. [Implementation and checks](../../BUILDING.md).
 
-An owner-authorized [private setup workflow](../../BUILDING.md) now wraps the
-accepted campaign payload. It has separate tools/cache, versioned updates and
-profile ownership; it does not change the renderer or publish an installer.
-
 The local [I1–I2 integration](WINDOWS-UPSTREAM-F9D396E.md) advances the GP1
 source to `f9d396e`. The [previous integration](WINDOWS-UPSTREAM1002.md)
-records the accepted `1002ef5` checkpoint and its validation. [BUILDING](../../BUILDING.md) and [INSTALL](../../INSTALL.md)
-are the source-build and private-profile entry points. Linux installers, GP2 and
-GPed are not Windows deliverables. Earlier dated publication checks in the
-development record retain their original scope.
+records the accepted `1002ef5` checkpoint and its validation. Older
+publication checks and the separate private setup workflow remain historical
+records for their original candidates.
+
+The current joint Windows source scope includes GP1, GP2 and basic GPed.
+Use [BUILDING](../../BUILDING.md) and [INSTALL](../../INSTALL.md) for local
+builds and profiles. The joint source tip excludes Windows Setup.
 
 Windows hosts translated 32-bit guest code with the 64-bit GNU/UCRT ABI. The OEM
 EXE is a generation input, not a loaded native PE. The snapshot binder checks

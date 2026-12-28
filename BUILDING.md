@@ -176,9 +176,15 @@ WOJ_VIDEO_CACHE in private writable directories. Start with
 python -B gp2/play --native --menu. The importer prepares local caches
 from the matching BIN referenced by the CUE.
 
-Prepare the graph query in each editor build directory before configuring
-its preset. The E0 preset builds the optional Qt preview DLL, and E3
-builds the Windows Custom Player, Route Checker and owned worker. Use
+Before editor checks, follow the [GP2 cockpit, UI and disc-audio prerequisites](gp2/README.md#prepare-your-game-libraries)
+in the isolated tree. Use your locally prepared PC data and original PAL CUE
+for the cockpit, cursor and emblem commands. Keep an existing prepared audio
+index or create the documented stock-disc index when it is absent.
+
+Prepare the graph query in each editor build directory before configuring its
+preset. Follow the [E0 DLL build and manual staging procedure](gp2/docs/GPED-WINDOWS-E0.md#build-and-stage-the-preview-dll)
+for basic native Qt preview. The E3 preset builds the Windows Custom Player,
+Route Checker and owned worker. Use
 compatible x64 PySide6, Shiboken, Pycairo, NumPy and Pillow in a local
 Python environment. Consult the Windows [E3 guide](gp2/docs/GPED-WINDOWS-E3.md)
 for individual role paths. For GPed set GPED_GP1_ROOT, GPED_GP1_DATA,

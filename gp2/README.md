@@ -11,7 +11,11 @@ The local [Windows I3 guide](docs/WINDOWS-I3-F9D396E.md) describes the
 f9d396e campaign graph and its current validation limits.
 
 <a id="presentation-20261226"></a>
-**26 December 2026 · HD artwork included.** [Build the native player](#build-the-native-player), [prepare your libraries](#prepare-your-game-libraries) and start `./play --menu`. The shipped settings select **Graphics Setup → HUD → HD** and **Menus → Recommissioned**. Existing choices stay in effect. The source now carries all five menu backgrounds, five loading portraits, blue emblem, dispatch-room artwork and motion, seven typefaces and application icons. Remastered sound remains a separate option as in [Beta 2](tools/beta2/INSTALL.md). The 18 December description of absent artwork below applies to the earlier checkout. [Check file versions and recover a missing file](../shared/PRESENTATION.md).
+**Windows Beta 3 source checkout.** Follow the [joint source build guide](../BUILDING.md)
+to prepare a private build tree with pinned inputs from your local upstream
+checkout. The 26 December upstream artwork announcement described that upstream
+tree. Held artwork is absent from this Windows source tip. The imported copies
+stay in the isolated local tree. [Presentation file requirements](../shared/PRESENTATION.md).
 
 ## 26 December 2026 · Graphics and subtitles
 

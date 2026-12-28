@@ -1,10 +1,11 @@
 # Contributing to the Windows fork
 
-Windows work targets GP1 in `gp1/`. Start a focused `fix/<topic>` branch from
-`windows`, explain a reproducible problem and include appropriate tests. Keep
-`main` and `beta-3` as clean upstream references. Propose substantial architecture
-or scope changes in Discussions first. GP2, GPed, an installer and a replacement
-renderer are not implied by Windows GP1 support.
+The Windows source scope covers GP1, GP2 and basic GPed. Follow the isolated
+source preparation in [BUILDING.md](BUILDING.md) for all three components.
+Start a focused `fix/<topic>` branch from `windows`, explain a reproducible
+problem and include appropriate tests. Keep `main` and `beta-3` as clean
+upstream references. Propose substantial architecture or scope changes in
+Discussions first. Windows Setup and advanced GPed preview are outside this scope.
 
 Use the [issue templates](https://github.com/M4Ri0Cz/gpolice-recommissioned/issues/new/choose).
 Include build/commit, hardware/driver, actual graphics values, mission and steps.
