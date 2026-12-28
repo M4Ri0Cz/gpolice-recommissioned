@@ -18,8 +18,9 @@ typedef struct {
 /* One face of a resident run (Rewrite 3, 12 December 2026;
  * docs/GPU-RESIDENT-GEOMETRY.md#resident-runs): its fan corners (0, i+1, i+2)
  * and the fade word 53E070 holds when its callback runs. A run has at most
- * GP_ENGINE_RUN_FACES faces, the faces a city shape may hold. */
-enum { GP_ENGINE_RUN_FACES=64 };
+ * GP_ENGINE_RUN_FACES faces, the faces a city shape may hold (64 until
+ * 22 December 2026). */
+enum { GP_ENGINE_RUN_FACES=160 };
 typedef struct {
     const gp_render_vertex *vertices;
     uint32_t count;

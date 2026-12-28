@@ -11,7 +11,7 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QTabWidget,QLineEdit,QCheckBox,QTreeWidget,QTreeWidgetItem,
-    QInputDialog,QFileDialog,QMessageBox,QMenu,QAbstractItemView,QSplitter,QPlainTextEdit)
+    QInputDialog,QFileDialog,QMessageBox,QMenu,QAbstractItemView,QPlainTextEdit)
 
 from block_library import Index, STEP, SIDES, edges, library
 from block_link import preview
@@ -23,6 +23,8 @@ from custom_maps import custom_folder
 from qt_common import button,column,row,combo,label,spin,scroll,Form
 from qt_views import ModelPreview
 from qt_city import Workshop
+from qt_city_drag import BlockTree, DragGrip, Gesture, safe
+from qt_extend import Extend, Themes, preview_split
 from qt_chrome import PanelDock
 from city_actions import STROKES
 from city_workshop import edge_filter, frame, part_delta, revision
@@ -55,13 +57,17 @@ class CatalogueScan:
         if enabled:
             gc.disable()
         try:
-            return Index().build(self.report, self.stop.is_set)
+            from city_catalogue import prepare
+            return prepare(Index().build(self.report, self.stop.is_set))
         finally:
             if enabled:
                 gc.enable()
 
 
-class Browser(Workshop, PanelDock):
+from qt_city_library import CityLibrary, counted
+
+
+class Browser(CityLibrary, Workshop, PanelDock):
     def __init__(self,h):
         super().__init__("City construction",h)
         self.setObjectName("GPedConstruction")
@@ -78,6 +84,8 @@ class Browser(Workshop, PanelDock):
         self.handles=[]
         self.assembly=None
         self.ghosts={}
+        self.gesture=None
+        self.direct_brush=False
         self.return_view=None
         self.anchors=[]
         self.chain=[]
@@ -90,92 +98,12 @@ class Browser(Workshop, PanelDock):
         self.delay=QTimer(self)
         self.delay.setSingleShot(True)
         self.delay.timeout.connect(self.refresh)
-        panel,box=column()
-        self.setWidget(scroll(panel))
-        self.breadcrumb=label("Choose Block to pick a cell in Plan or 3D")
-        box.addWidget(row(self.cmd("Block",lambda:h.enter_scope("Cells")),
-                          self.cmd("Contents",lambda:h.enter_scope("Contents")),
-                          self.cmd("Objects",lambda:h.set_tool("Select"))))
-        pop_out = self.cmd("Pop out", lambda: self.setFloating(True))
-        self.topLevelChanged.connect(pop_out.setHidden)
-        box.addWidget(row(self.breadcrumb, pop_out))
-        self.tabs=QTabWidget()
-        box.addWidget(self.tabs,1)
-        tab,tools=column()
-        self.tabs.addTab(scroll(tab),"Library")
-        self.scope=combo(["All","Recommended","My Prefabs","In Use","Recent","Favourites","Original review","Unavailable"])
-        self.scope.setAccessibleName("Block collection")
-        self.scale=combo(["Blocks","Sub-blocks","Pavement"])
-        self.scale.setAccessibleName("Construction scale")
-        tools.addWidget(row(self.scope,self.scale,self.cmd("★",self.star)))
-        self.query=QLineEdit()
-        self.query.setAccessibleName("Search block sources")
-        self.query.setPlaceholderText("Source, number, bridge, unused…")
-        self.query.setClearButtonEnabled(True)
-        self.every=QCheckBox("Every source")
-        self.empty=QCheckBox("Empty")
-        tools.addWidget(row(self.query,self.every,self.empty))
-        self.exits=QLineEdit()
-        self.exits.setAccessibleName("Required and excluded exits")
-        self.exits.setPlaceholderText("Exits E S, close -N")
-        self.level=QCheckBox("Keep base")
-        tools.addWidget(row(self.exits,self.level,self.cmd("Clear",self.clear)))
-        self.fit_filter=combo(["Any evidence","Lanes","Floors","Both"])
-        self.fit_filter.setMinimumContentsLength(12)
-        self.fit_filter.setAccessibleName("Recommended edge match")
-        self.fit_filter.currentIndexChanged.connect(self.refresh)
-        self.fit_side=combo(["All neighbours","North only","East only","South only","West only"])
-        self.fit_side.setMinimumContentsLength(14)
-        self.fit_side.setAccessibleName("Recommended · edge at destination")
-        self.fit_side.currentIndexChanged.connect(self.refresh)
-        tools.addWidget(row(self.fit_side,self.fit_filter))
-        self.count=label("Reading installed libraries…")
-        self.count.setAccessibleName("Catalogue status")
-        tools.addWidget(row(self.count,self.cmd("‹",lambda:self.page(-1)),self.cmd("›",lambda:self.page(1))))
-        split=QSplitter(Qt.Vertical)
-        tools.addWidget(split,1)
-        self.tree=QTreeWidget()
-        self.tree.setAccessibleName("Block sources and poses")
-        self.tree.setObjectName("asset-list")
-        self.tree.setHeaderLabels(["Source / pose","Features and evidence"])
-        self.tree.setUniformRowHeights(True)
-        self.tree.setColumnWidth(0,170)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setMouseTracking(True)
-        self.tree.setToolTip("Select to preview · expand for other origins · double-click to place")
-        self.hover=QTimer(self)
-        self.hover.setSingleShot(True)
-        self.hover.timeout.connect(self.hover_item)
-        self.tree.itemEntered.connect(lambda *_:self.hover.start(280))
-        split.addWidget(self.tree)
-        self.viewer=ModelPreview(h,lambda msg:None)
-        self.viewer.setMinimumHeight(100)
-        split.addWidget(self.viewer)
-        split.setMinimumHeight(265)
-        split.setSizes([240,180])
-        self.info=label("Drag to orbit · Wheel to zoom")
-        self.info.setMaximumHeight(116)
-        self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        tools.addWidget(self.info)
-        tools.addWidget(row(*[self.cmd(s,lambda side=i:self.extend(side)) for i,s in enumerate(SIDES)],
-                            self.cmd("Best fit",self.best)))
-        self.turn=combo(["0°","90°","180°","270°"])
-        self.height=spin(0,-32,31)
-        self.turn.setAccessibleName("Clockwise turn")
-        self.height.setAccessibleName("Height steps")
-        tools.addWidget(row(self.cmd("↶",lambda:self.rotate(-1)),self.turn,self.cmd("↷",lambda:self.rotate(1)),
-                            label("Steps"),self.height,self.cmd("Cancel",self.dismiss)))
-        self.independent=QCheckBox("Independent copy")
-        self.use=self.cmd("Place",self.apply)
-        self.repeat=QCheckBox("Repeat")
-        self.continue_=QCheckBox("Continue")
-        self.replace=self.cmd("Replace…",lambda:self.apply(True))
-        tools.addWidget(row(self.use,self.replace,self.repeat,self.continue_,self.independent))
-        tools.addWidget(row(self.cmd("Probe seams",self.probe),self.cmd("Pick as brush",self.brush),
-                            self.cmd("Frame",self.frame),self.cmd("Reset view",self.viewer.reset_view)))
+        box=self.init_library()
         self.build_inspector()
         self.build_tools()
         self.init_workshop()
+        self.street=Extend(self,worker,box)
+        self.finish_library(box)
         self.tabs.currentChanged.connect(self.scope_changed)
         self.tree.currentItemChanged.connect(lambda item,*_:self.select(item))
         self.tree.itemActivated.connect(lambda *_:h.invoke(self.apply))
@@ -187,8 +115,7 @@ class Browser(Workshop, PanelDock):
         self.visibilityChanged.connect(self.visibility)
         h.addDockWidget(Qt.RightDockWidgetArea,self)
         self.setFloating(True)
-        area=self.screen().availableGeometry()
-        self.resize(min(550,area.width()-40),min(820,area.height()-60))
+        self.restore_float(True)
         self.start()
 
     def cmd(self,name,fn):
@@ -201,10 +128,19 @@ class Browser(Workshop, PanelDock):
         return control
 
     def hover_item(self):
-        if self.tree.underMouse():
+        if self.browsing and self.tree.underMouse() and not self.tree.currentItem():
             from PySide6.QtGui import QCursor
             item=self.tree.itemAt(self.tree.viewport().mapFromGlobal(QCursor.pos()))
-            if item:self.tree.setCurrentItem(item)
+            if item and not self.pending and not self.path:
+                ref,t,h=item.data(0,Qt.UserRole)
+                if self.index and not self.scale.currentIndex() and ref in self.index.rows:
+                    self.h.invoke(lambda:self.inspect_source(ref,t,h))
+
+    def inspect_source(self,ref,t,h):
+        self.viewer.set_blocks([(preview(snapshot(fresh(ref))),t,(0,h/8,0))])
+        self.set_pose(t,h)
+        self.describe(ref,t,h)
+        self.info.setText(f"{ref} · {t*90}° · Y {h*2048} · browsing only · Use as brush to use the selected source")
 
     def start(self):
         global cached
@@ -229,11 +165,20 @@ class Browser(Workshop, PanelDock):
             if self.index:
                 cached=self.index
                 self.refresh()
+                if self.design and self.tabs.currentIndex()==0 and not self.browsing:self.show_design()
+                if self.street.routes.active:self.street.routes.libraries_ready()
+                if self.street.active:
+                    self.h.invoke(lambda:self.street.start(self.street.active[1]))
         except Exception as exc:
+            self.street.stop("Catalogue failed · reopen to retry")
             self.count.setText("Catalogue failed · reopen the browser to retry")
             self.info.setText(str(exc))
 
     def visibility(self,shown):
+        if not shown:
+            self.street.stop()
+            self.grid.stop()
+        else:self.grid.schedule()
         # Hiding, docking and raising a library never arm or clear a map tool.
         if self.index is None and hasattr(self, "scan"):
             if not shown:
@@ -244,6 +189,8 @@ class Browser(Workshop, PanelDock):
                 self.start()
 
     def dispose(self):
+        self.grid.stop()
+        self.street.dispose()
         if hasattr(self, "scan"):
             self.scan.stop.set()
             self.task.cancel()
@@ -255,13 +202,8 @@ class Browser(Workshop, PanelDock):
         self.deleteLater()
 
     def clear(self):
-        self.query.clear()
-        self.exits.clear()
-        self.level.setChecked(False)
-        self.empty.setChecked(False)
-        self.every.setChecked(False)
-        self.fit_filter.setCurrentIndex(0)
-        self.fit_side.setCurrentIndex(0)
+        self.reset_filters_now(False)
+        self.refresh()
 
     def set_pose(self,t,h):
         with QSignalBlocker(self.height),QSignalBlocker(self.turn):
@@ -271,12 +213,23 @@ class Browser(Workshop, PanelDock):
     def manual(self,turn):
         self.pin_turn|=turn
         self.pin_level|=not turn
+        if self.browsing or self.h.scope=="Objects":
+            if self.current_ref and self.index and self.current_ref in self.index.city.cards:
+                self.h.invoke(lambda:self.inspect_source(self.current_ref,self.turn.currentIndex(),self.height.value()))
+            return
         self.h.invoke(self.show_design)
+        if self.compatible.isChecked() or self.level.isChecked():self.refresh()
 
     def brush(self):
+        if self.browsing and not self.tree.currentItem():raise ValueError("Choose a visible block to use as a brush")
+        if self.browsing and self.tree.currentItem():
+            self.browsing=False
+            self.select(self.tree.currentItem())
+            if not self.pending:return
         if self.path:raise ValueError("Finish or cancel this stroke first")
         if not self.design:raise ValueError("Select a source")
         self.h.enter_scope("Cells")
+        self.direct_brush=True
         self.pending=True
         self.show_design()
 
@@ -331,6 +284,11 @@ class Browser(Workshop, PanelDock):
         details.insert(0, ("Preview " if self.pending else "Map ")+revision(p)+" · 24 straight advances per row")
         self.info.setText(details[0]+" · "+(" · ".join(f"{n} {r}" for r,n in counts.items()) or "No shared lanes"))
         self.info.setToolTip("\n".join(details))
+        if result:
+            self.fit_state.setText("✓ Straight samples clear · turns and flight unchecked" if all(r=="clear" for _,r in result)
+                                   else "△ Traffic warning · inspect sample details")
+        else:self.fit_state.setText("○ Fit unknown · no shared lanes to sample")
+        self.last_fit=self.fit_state.text()
         self.output.setPlainText("\n".join(details))
         if result:
             report=QMessageBox(self)
@@ -343,30 +301,52 @@ class Browser(Workshop, PanelDock):
 
     def best(self):
         self.pin_turn=self.pin_level=False
+        if self.compatible.isChecked():self.refresh()
         if self.rows:self.tree.setCurrentItem(self.tree.topLevelItem(0));self.select(self.tree.currentItem())
 
     def refs(self,name):
         return self.h.prefs.value("city/"+name,[],type=list)
 
     def star(self):
-        if self.design:
-            ref=self.design["source"]
+        if self.browsing:
+            item = self.tree.currentItem()
+            if not item or self.scale.currentIndex() or item.data(0,Qt.UserRole)[0] not in self.index.rows:
+                raise ValueError("Select a library block to favourite")
+            ref = item.data(0,Qt.UserRole)[0]
+        elif self.design:
+            ref = self.design["source"]
+        else:
+            return
+        if ref:
             values=self.refs("stars")
             self.h.prefs.setValue("city/stars",[x for x in values if x!=ref] if ref in values else values+[ref])
             self.refresh()
 
     def refresh(self,*_):
         if self.index is None:return
-        try:self.populate()
+        try:
+            self.library_ready()
+            self.populate()
         except Exception as exc:self.info.setText(str(exc))
 
     def populate(self):
         index=self.index
         scope=self.scope.currentText()
+        c=index.city
+        family=self.family.currentText() if self.family.currentIndex() else ""
+        category=self.category.currentText() if self.category.currentIndex() else ""
+        source_name=self.source.currentText() if self.source.currentIndex()>0 else ""
+        district=self.region.currentIndex()
+        game=("", "P-","W-")[self.game.currentIndex()]
+        strict=self.compatible.isChecked() and scope in ("All","Recommended","Recent","In Use","Favourites") and not self.scale.currentIndex()
+        self.compatible.setEnabled(not self.scale.currentIndex() and scope in ("All","Recommended","Recent","In Use","Favourites"))
         self.hover.stop()  # Never apply an old hover to the replacement first page.
         self.count.setToolTip("\n".join(f"{name} · {error}" for name,error in index.cache_errors.items()))
         search = None
         depth=self.scale.currentIndex()
+        thematic = not depth and scope in ("All","In Use","Favourites","Recent")
+        self.themes.filter.setEnabled(thematic)
+        self.themes.edit.setEnabled(thematic)
         self.fit_filter.setEnabled(scope=="Recommended" and not depth)
         self.fit_side.setEnabled(scope=="Recommended" and not depth)
         p=self.h.p
@@ -387,12 +367,13 @@ class Browser(Workshop, PanelDock):
                             self.locals["Prefab "+path.stem]=item["recipe"]
                     except (OSError,ValueError,TypeError,KeyError,IndexError):continue
         if scope=="Unavailable":
-            self.count.setText(f"{len(index.errors)} sources unavailable")
+            self.count.setText(f"{counted(len(index.errors),'source')} unavailable")
             self.rows=[]
             self.page(0)
             self.info.setText("All indexed libraries available" if not index.errors else
                 "\n".join(f"{k} · {v}" for k,v in index.errors.items() if self.query.text().lower() in (k+str(v)).lower()))
             self.info.setToolTip(self.info.text())
+            self.no_results.setText(self.info.text())
             return
         if scope=="My Prefabs":
             self.shelf={}
@@ -401,14 +382,14 @@ class Browser(Workshop, PanelDock):
                 except Exception as exc:self.info.setText(f"{path.name} · {exc}")
             source=[(s,0,0) for s in self.shelf]
         elif depth:source=[(r,0,0) for r in index.parts[depth-1]]
-        elif scope=="Recommended":
+        elif scope=="Recommended" or strict:
             if getattr(self,"browse_anchor",None):self.anchors=[self.browse_anchor]
-            side=self.fit_side.currentIndex()-1
+            side=-1 if strict else self.fit_side.currentIndex()-1
             targets=[a for a in self.anchors if side<0 or (a[1]+2)%4==side]
             lock = self.height.value() if self.level.isChecked() else None
             # A single stock result page-set. Always rescan the prefab shelf
             # and neighbouring recipes first. Never cache local designs.
-            if not self.locals:
+            if not self.locals and not strict and not any((family,category,source_name,game,self.related,self.prefer.isChecked(),self.sort.currentIndex())):
                 search = (index, tuple(targets), lock, self.fit_filter.currentIndex(),
                           self.query.text(), self.exits.text(), self.empty.isChecked(),
                           self.every.isChecked())
@@ -427,13 +408,22 @@ class Browser(Workshop, PanelDock):
                 anchors=[(ref,side,r,h,e or index.rows[ref][-1]) for ref,side,r,h,e in targets]
                 local=extra.candidates(anchors,self.height.value() if self.level.isChecked() else None)
                 matches.update({(k[:-2],r,h):v for (k,r,h),v in local.items()})
-            if self.fit_filter.currentIndex():
-                fits=edge_filter(targets,index,self.fit_filter.currentText())
+            if strict or self.fit_filter.currentIndex():
+                if strict:
+                    from city_fits import match
+                    fits=match([(r,s,t,h,edited or index.rows[r][-1]) for r,s,t,h,edited in targets])
+                else:fits=edge_filter(targets,index,self.fit_filter.currentText())
                 def eligible(pose):
                     ref,t,h = pose
                     sides = profiles[ref] if ref in profiles else index.rows[ref][-1]
                     return fits(sides,t,h)
                 matches = {pose:tags for pose,tags in matches.items() if eligible(pose)}
+            if strict:
+                subset={"In Use":{recipe(p,k)["source"] for k in p["cells"]},"Favourites":set(self.refs("stars")),"Recent":set(self.refs("recent"))}.get(scope)
+                matches={pose:tags for pose,tags in matches.items()
+                         if (subset is None or pose[0] in subset) and
+                         (not self.pin_turn or pose[1]==self.turn.currentIndex()) and
+                         (not self.pin_level or pose[2]==self.height.value())}
             source=sorted(matches,key=lambda pose:("original" not in matches[pose],"lanes" not in matches[pose],
                            "floor" not in matches[pose],abs(pose[2]),pose))
         elif scope=="Original review":
@@ -455,8 +445,26 @@ class Browser(Workshop, PanelDock):
         filters=self.exits.text().upper().split()
         rows={}
         total=hidden=0
+        selected_theme=self.themes.filter.currentText() if thematic and self.themes.filter.currentIndex() else ""
+        every=self.every.isChecked()
+        include_empty=self.empty.isChecked()
+        ref_filter=bool(source_name or game or family or category or self.related)
+        if self.sort.currentIndex()==2 and source_name and not depth and scope=="All" and not strict:
+            source=[(f"{name}/{slot}",packed&3,packed>>2) for (name,number),(_,_,cells) in c.maps.items()
+                    if name==source_name and (not district or number==district) for slot,packed in cells]
+        arrangement=self.sort.currentIndex()==2 and source_name and not depth and scope=="All" and not strict
         for pose in source:
             ref,t,h=pose[:3]
+            if selected_theme and selected_theme not in self.themes.tags.get(ref,()):continue
+            if ref_filter and scope!="My Prefabs":
+                if game and not ref.startswith(game):continue
+                if source_name and not ref.startswith(source_name+"/"):continue
+                if not depth:
+                    if district>0 and not any(a[0][1]==district for a in c.regions[ref]):continue
+                    card=c.cards.get(ref)
+                    if family and (not card or family not in card[1]):continue
+                    if category and (not card or category not in card[2]):continue
+                    if self.related and ref not in self.related[1]:continue
             group=ref
             description="Flat starter"
             if scope=="My Prefabs":
@@ -477,7 +485,7 @@ class Browser(Workshop, PanelDock):
                 description=d["source"]+" · "+" ".join(sorted(matches.get(pose,())))+" · local design"
             elif ref in index.rows:
                 group,uses,num,lamps,tags,sides=index.rows[ref]
-                if not num and not self.empty.isChecked() and scope!="Original review":hidden+=1;continue
+                if not num and not include_empty and scope!="Original review":hidden+=1;continue
                 if filters and any((f[-1] in SIDES and bool(sides[(SIDES.index(f[-1])-t)%4][1])==f.startswith("-")) for f in filters):continue
                 desc=" ".join(sorted(matches.get(pose,())))
                 description=f"{desc} {tags} · {uses} uses · {num} parts · {lamps} lights"
@@ -486,12 +494,19 @@ class Browser(Workshop, PanelDock):
                     description=f"{origin} {SIDES[side]} ×{n} · {msg}"
                     group=pose
             elif ref!="Flat/0":continue
-            if not all(q in (ref+" "+description).lower() for q in query):continue
+            if thematic and ref in self.themes.tags:
+                description += " · Themes "+", ".join(self.themes.tags[ref])
+            if query:
+                words=(ref+" "+description).lower()
+                if not depth:words+=" "+c.search.get(ref,"")
+                if not all(q in words for q in query):continue
             total+=1
-            rows.setdefault((ref if self.every.isChecked() else group,t,h),[]).append((pose[:3],description))
+            identity=total if arrangement else ref if every else group
+            rows.setdefault((identity,t,h),[]).append((pose[:3],description))
         self.rows=list(rows.values())
-        text = (f"{len(rows):,} groups · {total:,} poses · {hidden} hidden" +
-                (f" · {len(index.errors)} sources unavailable" if index.errors else "") +
+        if not arrangement and not every:self.rows=self.order_rows(self.rows,scope,depth)
+        text = (f"{counted(len(rows),'design')} · {counted(total,'choice')}" + (" · "+c.failure if c.failure else "") +
+                (f" · {counted(len(index.errors),'source')} unavailable" if index.errors else "") +
                 (" · cache write failed" if index.cache_errors else ""))
         if search is not None:
             self._last_search = search
@@ -515,16 +530,26 @@ class Browser(Workshop, PanelDock):
                     item=QTreeWidgetItem([f"{ref}  {t*90}°  {h:+d}"+(f"  ×{len(group)}" if not head and len(group)>1 else ""),desc])
                     item.setData(0,Qt.UserRole,(ref,t,h))
                     item.setToolTip(1,desc)
+                    if not self.scale.currentIndex() and ref in self.index.city.cards:
+                        item.setText(1,self.index.city.cards[ref][0]+" · "+desc)
                     if head is None:
                         self.tree.addTopLevelItem(item)
                         head=item
                     else:head.addChild(item)
         self.tree.setHeaderLabels([f"Source · page {self.offset//PAGE+1}/{max(1,math.ceil(len(self.rows)/PAGE))}","Features and evidence"])
 
+        self.gallery_page(self.rows[self.offset:self.offset+PAGE],self.offset//PAGE+1,max(1,math.ceil(len(self.rows)/PAGE)))
+
     def select(self,item):
-        if item is None:return
+        if item is None or self.tabs.currentIndex()!=0:return
         def choose():
+            self.show_source(item)
+            self.direct_brush=False
             ref,t,h=item.data(0,Qt.UserRole)
+            if self.browsing and not self.scale.currentIndex() and ref in self.index.city.cards:
+                self.inspect_source(ref,t,h)
+                return
+            self.browsing=False
             self.link=self.assembly=None
             if self.scope.currentText()=="My Prefabs":
                 t,h=self.use_prefab(self.shelf[ref])
@@ -590,7 +615,7 @@ class Browser(Workshop, PanelDock):
             for side,msg,rows in explain(self.index,self.anchors,self.design,t,h):
                 notes.append(msg)
                 if rows:self.conflicts.append((side,rows))
-            for ref,side,r,level,_ in self.anchors:
+            for ref,side,r,level,_ in (self.anchors if self.nearby.isChecked() else ()):
                 dx,dy=STEP[side]
                 d=recipe(self.h.p,neighbour(self.h.p,self.key,(side+2)%4)) if self.key else self.detached_anchor
                 pieces.append((preview(snapshot(d)),r,(-dx*8,level/8,dy*8)))
@@ -603,6 +628,7 @@ class Browser(Workshop, PanelDock):
         self.info.setToolTip("\n".join(notes))
         if self.pending and self.key and occupied(self.h.p,self.key):
             notes.insert(0,"Occupied · Replace requires confirmation")
+        self.describe(self.design["source"],t,h,notes)
         if self.tabs.currentIndex()==3:self.read_seam()
         self.info.setText("\n".join([f"{self.design['source']} · {t*90}° · Y {h*2048} · clearance unverified",*notes]))
         self.h.update_commands()
@@ -613,10 +639,13 @@ class Browser(Workshop, PanelDock):
         else:
             self.cancel()
             self.design=self.link=None
-            self.info.setText("Choose a source")
+            self.reset_inspection()
             self.h.update_commands()
 
     def cancel(self):
+        self.direct_brush=False
+        if self.gesture:self.gesture.clear()
+        if self.street.active or self.street.routes.active:self.street.stop()
         self.stroke_token=None
         self.hover_square=None
         self.road_guides={}
@@ -634,6 +663,7 @@ class Browser(Workshop, PanelDock):
         self.h.redraw()
 
     def pick(self,key,extend=False,inside=False):
+        self.browsing=False
         self.cancel()
         self.browse_anchor=None
         if not extend:self.keys=[]
@@ -642,6 +672,7 @@ class Browser(Workshop, PanelDock):
         self.key=self.keys[-1] if self.keys else None
         if not extend:self.pivot=None
         if not self.key:
+            self.reset_inspection()
             self.breadcrumb.setText("No cell selected")
             self.design=None
             with QSignalBlocker(self.parts):
@@ -686,10 +717,16 @@ class Browser(Workshop, PanelDock):
         p=self.h.p
         self.cancel()
         self.design=recipe(p,self.key)
+        self.current_ref=self.design["source"]
         self.link=p.get("blocks",{}).get(self.key,{}).get("link")
         self.breadcrumb.setText(f"{p['districts'][position(p,self.key)[0]]['name']} › {self.key} › {self.design['source']}"+
              (" · linked" if self.link else "")+f" · {len(self.keys)} selected")
         self.set_pose(*p["cells"].get(self.key,[0,0,0])[1:])
+        if self.tabs.currentIndex()==self.street.tab:
+            self.street_deferred=True
+            self.h.update_commands()
+            return
+        self.street_deferred=False
         self.refresh()
         with QSignalBlocker(self.parts):
             self.parts.clear()
@@ -739,6 +776,10 @@ class Browser(Workshop, PanelDock):
         self.h.update_commands()
 
     def apply(self,replace=False):
+        if self.browsing:
+            self.h.notice("Browse only · choose Use as brush to start placing")
+            return
+        if self.tabs.currentIndex()==self.street.tab:return self.street.commit()
         if self.h.scope!="Cells":
             self.h.notice("Choose Block to target a cell before placing.")
             return
@@ -753,7 +794,7 @@ class Browser(Workshop, PanelDock):
             return
         if self.pending and not self.ghost:self.show_design()
         def target():
-            return (id(self.h.p),self.key,id(self.design),id(self.assembly),id(self.link),
+            return (id(self.h.p),revision(self.h.p),self.key,snapshot(self.design),id(self.assembly),id(self.link),
                     self.turn.currentIndex(),self.height.value(),self.independent.isChecked(),self.pending)
         stamp=target()
         if self.assembly:
@@ -793,9 +834,16 @@ class Browser(Workshop, PanelDock):
                     except ValueError:pass
                 if len(exits)==1:self.extend(exits[0])
                 else:self.info.setText("Pick the next edge · "+" ".join(SIDES[i] for i in exits))
-            elif self.repeat.isChecked():self.pending=True
+            elif self.repeat.isChecked():
+                self.pending=True
+                self.show_design()
 
     def rotate(self,delta):
+        if self.tabs.currentIndex()==self.street.tab:return self.street.rotate(delta)
+        if self.browsing or self.h.scope=="Objects":
+            self.turn.setCurrentIndex((self.turn.currentIndex()+delta)%4)
+            self.manual(True)
+            return
         if self.path:raise ValueError("Finish or cancel the stroke before turning")
         if not self.pending and not self.keys:raise ValueError("Pick a cell first")
         if self.pending:
@@ -809,6 +857,13 @@ class Browser(Workshop, PanelDock):
                 self.load()
 
     def keyboard(self,name):
+        if self.street.routes.active:return self.street.routes.keyboard(name)
+        if self.tabs.currentIndex()==self.street.tab:
+            if name=="Esc":return self.street.exit()
+            if name=="Enter":return self.street.commit()
+            if name in ("R","Shift+R"):return self.street.rotate(1 if name=="R" else -1)
+            self.h.notice("Finish or cancel Extend first")
+            return
         if name=="Esc":
             if self.pending or self.path:self.cancel();self.load()
             elif self.inside:self.h.enter_scope("Cells")
@@ -816,7 +871,7 @@ class Browser(Workshop, PanelDock):
         elif name in ("R","Shift+R"):self.rotate(1 if name=="R" else -1)
         elif name=="Enter":
             if self.path and not self.pending:self.stroke_preview()
-            elif self.stroke_token is not None:self.h.notice("Review the preview, then click Accept")
+            elif self.stroke_token is not None:self.h.notice("Review the preview, then click Apply changes")
             elif self.pending:self.apply()
             else:self.h.enter_scope("Contents")
         elif name in ("PgUp","PgDown"):
@@ -850,6 +905,18 @@ class Browser(Workshop, PanelDock):
         r=self.h.region()
         accent = view.colours.selection
         w=131072*view.zoom
+        if self.gesture:return self.gesture.overlay(view,cr)
+        if self.street.routes.active:return self.street.routes.overlay(view,cr)
+        if self.street.active:
+            target = self.street.active[2]
+            reg,col,rownum = position(self.h.p,target)
+            x,y=view.screen(r.x+131072*col,r.z+131072*(r.rows-rownum))
+            checked = self.street.accept.isEnabled()
+            ink = "#1682bc" if checked else "#e29832"
+            colour(cr,ink,.18)
+            cr.rectangle(x,y,w,w);cr.fill_preserve()
+            colour(cr,ink);cr.set_line_width(3);cr.stroke()
+            if w>50:text_at(cr,x+5,y+17,("✓ " if checked else "→ ")+target,12,ink)
         for key in self.keys:
             reg,col,rownum=position(self.h.p,key)
             if reg!=self.h.region_id:continue
@@ -885,11 +952,13 @@ class Browser(Workshop, PanelDock):
         panel,box=column()
         self.tabs.addTab(scroll(panel),"Contents")
         self.filter=QLineEdit()
+        self.filter.setAccessibleName("Search block contents")
         self.filter.setPlaceholderText("Find 5832, m/8, light, part, group…")
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self.list_parts)
         box.addWidget(self.filter)
         self.parts=QTreeWidget()
+        self.parts.setAccessibleName("Block contents and local transforms")
         self.parts.setObjectName("asset-list")
         self.parts.setMinimumHeight(165)
         self.parts.setColumnWidth(0,145)
@@ -909,17 +978,21 @@ class Browser(Workshop, PanelDock):
         box.addWidget(row(self.sets,self.cmd("Select",self.set_selection),self.cmd("Properties…",self.properties)))
         box.addWidget(row(self.cmd("Move…",self.transform),self.cmd("Duplicate",self.duplicate),self.cmd("Delete",self.delete_parts),
                           self.cmd("Add light",self.light)))
-        box.addWidget(row(self.cmd("Group…",self.group),self.cmd("Lock",lambda:self.flag("locked")),
+        extra,parts=column()
+        box.addWidget(self.fold("Groups, clipboard and surfaces","componentTools",extra))
+        box.addWidget(extra)
+        parts.addWidget(row(self.cmd("Group…",self.group),self.cmd("Lock",lambda:self.flag("locked")),
                           self.cmd("Hide",lambda:self.flag("hidden")),self.cmd("Show all",self.show_all)))
-        box.addWidget(row(self.cmd("Copy parts",self.copy_parts),self.cmd("Paste parts",self.paste_parts),
+        parts.addWidget(row(self.cmd("Copy parts",self.copy_parts),self.cmd("Paste parts",self.paste_parts),
                           self.cmd("Save parts…",self.save_parts)))
-        box.addWidget(row(self.cmd("Mesh and surfaces…",self.mesh),self.cmd("Revert selection",self.revert_parts)))
-        box.addWidget(label("Shift or Ctrl to extend · Double-click for exact values · Hidden items remain in the build"))
+        parts.addWidget(row(self.cmd("Mesh and surfaces…",self.mesh),self.cmd("Revert selection",self.revert_parts)))
+        box.addWidget(label("Shift or Ctrl extends the selection · double-click for exact values · hidden items remain in the build"))
 
     def build_tools(self):
         panel,box=column()
         self.tabs.addTab(scroll(panel),"Build")
-        box.addWidget(label("Pavement · local column and row from north-west"))
+        box.addWidget(row(label("Pavement · local column and row from north-west"),
+                          self.cmd("Plan route",lambda:self.street.routes.start())))
         self.x=spin(0,0,7)
         self.y=spin(0,0,7)
         self.x.setPrefix("X ")
@@ -938,14 +1011,18 @@ class Browser(Workshop, PanelDock):
         box.addWidget(row(self.stroke,self.amount,self.cmd("Pin point",self.pin)))
         self.route=label("Pick endpoints and bends in Plan, or enter them here.")
         box.addWidget(self.route)
-        box.addWidget(row(self.cmd("Preview stroke",self.stroke_preview),self.cmd("Accept",self.accept_stroke),self.cmd("Cancel",self.load)))
-        box.addWidget(label("City selection · Shift-click blocks in Plan"))
+        box.addWidget(self.cmd("Preview stroke",self.stroke_preview))
+        box.addWidget(label("Cell group and prefabs · Shift-click in Plan · last cell is the default pivot"))
         box.addWidget(row(self.cmd("Pivot…",self.choose_pivot),self.cmd("Rotate ↻",lambda:self.rotate(1)),
                           self.cmd("Cut",self.cut),self.cmd("Copy",self.copy),self.cmd("Paste here",self.paste)))
         box.addWidget(row(self.cmd("Save prefab…",self.export),self.cmd("Import…",self.import_),
                           self.cmd("Update linked…",self.relink)))
-        box.addWidget(row(self.cmd("Unlink",self.unlink),self.cmd("Explode",self.explode),
+        advanced,links=column()
+        box.addWidget(self.fold("Manage linked prefabs","manageLinks",advanced))
+        box.addWidget(advanced)
+        links.addWidget(row(self.cmd("Unlink",self.unlink),self.cmd("Explode",self.explode),
                           self.cmd("Revert to prefab",self.revert_link)))
+        box.addWidget(label("Check and build · double-click a problem to frame it"))
         box.addWidget(row(self.cmd("Check selection",self.check),self.cmd("Connections",self.joins),
                           self.cmd("Build all",self.build_all)))
         box.addWidget(row(self.cmd("Play from here",self.play_here),self.cmd("Classic copy…",self.save_classic),
@@ -956,9 +1033,12 @@ class Browser(Workshop, PanelDock):
         self.issues.setHeaderLabels(["Cell","Connection report · activate to frame"])
         self.issues.setColumnWidth(0,65)
         self.issues.setMinimumHeight(105)
+        self.issues.setAccessibleName("Connection problems")
         self.issues.itemActivated.connect(lambda item,*_:self.h.invoke(lambda:self.visit(item.text(0))))
         box.addWidget(self.issues)
         self.output=QPlainTextEdit()
+        self.output.setAccessibleName("Construction report")
+        self.output.setPlaceholderText("Stroke, lane and build results appear here.")
         self.output.setReadOnly(True)
         self.output.setMinimumHeight(150)
         box.addWidget(self.output)
@@ -968,6 +1048,13 @@ class Browser(Workshop, PanelDock):
         return self.h.scope == "Contents"
 
     def scope_changed(self,index):
+        if index!=self.street.tab:
+            if self.street.active or self.street.routes.active:self.street.stop()
+            if getattr(self,"street_deferred",False):self.load()
+        if index==self.street.tab:
+            self.browsing=False
+            self.mode="Block"
+            self.hover.stop()
         if index not in (0,3) and self.pending:
             self.dismiss()
         if index!=2 and self.path and index!=3:
@@ -978,6 +1065,7 @@ class Browser(Workshop, PanelDock):
             self.h.set_scope("Contents")
         elif index in (2,3) or self.h.scope != "Objects":
             self.h.set_scope("Cells")
+        if index==0 and self.design and not self.browsing:self.h.invoke(self.show_design)
         if index==3:
             self.mode="Block"
             self.read_seam()
@@ -1242,7 +1330,7 @@ class Browser(Workshop, PanelDock):
             self.reset_stroke()
             raise
         changed=[key for key,v in self.design["patches"].items() if v!=d["patches"].get(key)]
-        self.output.setPlainText("Preview · changes "+", ".join(changed)+"\nCheck both levels. Use Accept to commit.")
+        self.output.setPlainText("Preview · changes "+", ".join(changed)+"\nCheck both levels. Use Apply changes to commit.")
 
     def accept_stroke(self):
         if not self.pending or not self.path or not self.ghost or self.stroke_token!=self.current_stroke():
@@ -1461,6 +1549,8 @@ def open_browser(host):
     if not getattr(host,"construction",None):
         host.construction=Browser(host)
     ui=host.construction
+    if ui.isHidden() and not ui.isFloating():
+        ui.setFloating(True)
     if host.scope=="Objects" and ui.tabs.currentIndex()!=0:
         with QSignalBlocker(ui.tabs):
             ui.tabs.setCurrentIndex(0)
@@ -1476,6 +1566,12 @@ def point(ui,view,event,extend):
     hit=location(ui.h.regions,x,z)
     if not hit or hit[0]!=ui.h.region_id:return
     key="%d/%d"%hit
+    if ui.street.routes.active:return ui.street.routes.pin(key)
+    if (ui.direct_brush and ui.pending and not extend and not ui.assembly and
+            ui.mode=="Block" and not ui.scale.currentIndex() and not occupied(ui.h.p,key)
+            and safe(ui)):
+        Gesture(ui,"drop",None).release(key)
+        return
     if ui.tabs.currentIndex()==2:
         if key!=ui.key:
             if ui.path:raise ValueError("Stroke ends at the 8 × 8 boundary · finish or cancel first")
@@ -1490,6 +1586,8 @@ def point(ui,view,event,extend):
     for px,py,i in ([] if ui.inside or ui.path else ui.handles):
         if math.hypot(px-a,py-b)<9 and not extend:
             if i==4:ui.rotate(1)
+            elif ui.tabs.currentIndex() in (0,ui.street.tab) and ui.mode=="Block" and not ui.pending and occupied(ui.h.p,ui.key):
+                ui.street.start(i)
             else:ui.extend(i)
             return
     if ui.inside and key==ui.key:
@@ -1504,6 +1602,7 @@ def point(ui,view,event,extend):
             path=min(hits)[1]
             ui.mark(set(ui.selected())^{path} if extend else {path})
     elif ui.inside:ui.pick(key,inside=True)
+    elif not extend and ui.street.adjacent(key):return
     elif ui.pending and key==ui.key:ui.apply()
     elif ui.pending and not extend:
         ui.retarget(key)
@@ -1511,6 +1610,8 @@ def point(ui,view,event,extend):
 
 
 def context(ui,view,event,key):
+    if ui.street.routes.active:return ui.street.routes.pop()
+    if ui.street.active:ui.street.exit()
     if key != ui.key:
         if ui.pending:
             ui.retarget(key)

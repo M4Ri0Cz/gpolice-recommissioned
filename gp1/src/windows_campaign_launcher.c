@@ -9,6 +9,27 @@
 #include <wchar.h>
 enum { CAP=4096, LOG_LIMIT=1024*1024, LOG_FILES=4 };
 static wchar_t root[CAP],profile[CAP],logs[CAP];
+#ifdef GP_WINDOWS_VERSIONED_INSTALL
+static int path(wchar_t *,const wchar_t *,const wchar_t *);
+static int directory(const wchar_t *);
+static int regular(const wchar_t *);
+static wchar_t version_root[CAP];
+static HANDLE install_guard=INVALID_HANDLE_VALUE;
+static int installed_version(void){
+    wchar_t state[CAP],guard[CAP],current[CAP],versions[CAP];char id[34]={0};
+    if(!path(state,root,L".gpolice")||!directory(state)||
+       !path(guard,state,L"runtime.guard")||!regular(guard)||
+       !path(current,state,L"current.txt")||!regular(current)||
+       !path(versions,state,L"versions")||!directory(versions))return 0;
+    install_guard=CreateFileW(guard,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(install_guard==INVALID_HANDLE_VALUE)return 0;
+    FILE *f=_wfopen(current,L"rb");size_t n=f?fread(id,1,sizeof id,f):0;if(f)fclose(f);
+    if(n!=33||id[32]!='\n')return 0;
+    for(unsigned i=0;i<32;i++)if(!((id[i]>='0'&&id[i]<='9')||(id[i]>='a'&&id[i]<='f')))return 0;
+    id[32]=0;wchar_t tail[128];swprintf(tail,128,L".gpolice\\versions\\%hs",id);
+    return path(version_root,root,tail)&&directory(version_root);
+}
+#endif
 static FILE *log_file;
 static size_t log_bytes;
 static int path(wchar_t *out,const wchar_t *base,const wchar_t *tail){return swprintf(out,CAP,L"%ls\\%ls",base,tail)>0;}
@@ -70,12 +91,16 @@ static wchar_t *environment(const wchar_t *temp,const char *identity){
 }
 static DWORD launch(int clean,int check){
     wchar_t exe[CAP],snapshot[CAP],data[CAP],overlay[CAP],ini[CAP],temp[CAP],lock_path[CAP],id_path[CAP];
+    const wchar_t *game_root=root;
+#ifdef GP_WINDOWS_VERSIONED_INSTALL
+    game_root=version_root;
+#endif
     if(!path(profile,root,clean?L"profiles\\new":L"profiles\\earned")||!directory(profile)||
        !path(overlay,profile,L"overlay")||!directory(overlay)||!path(logs,profile,L"logs")||!directory(logs)||
        !path(temp,profile,L"temp")||!directory(temp)||!path(ini,profile,L"GPoliceNative.ini")||!regular(ini)||
-       !path(exe,root,L"app\\gpolice-native-windows.exe")||!regular(exe)||
-       !path(snapshot,root,L"data\\original-v2.gpn")||!regular(snapshot)||
-       !path(data,root,L"data\\game")||!directory(data)||!path(id_path,root,L"build-id.txt")||!regular(id_path)||
+       !path(exe,game_root,L"app\\gpolice-native-windows.exe")||!regular(exe)||
+       !path(snapshot,game_root,L"data\\original-v2.gpn")||!regular(snapshot)||
+       !path(data,root,L"data\\game")||!directory(data)||!path(id_path,game_root,L"build-id.txt")||!regular(id_path)||
        !path(lock_path,profile,L"runtime.lock"))return 250;
     HANDLE lock=CreateFileW(lock_path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
     if(lock==INVALID_HANDLE_VALUE)return 250;
@@ -118,7 +143,19 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR command,int sho
     int clean=!_wcsicmp(slash+1,L"GPolice-New.exe"),check=0;*slash=0;
     int argc=0;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     for(int i=1;i<argc;i++){if(!wcscmp(argv[i],L"--check"))check=1;else if(!wcscmp(argv[i],L"--clean"))clean=1;else{LocalFree(argv);return 250;}}
-    LocalFree(argv);DWORD result=launch(clean,check);
-    if(result==250&&!check)MessageBoxW(NULL,L"Cannot start this private installation. Close another instance of this profile, check the complete package and writable profiles folder. See TEST_BUILD_README.md.",L"G-Police private campaign build",MB_OK|MB_ICONERROR);
+    LocalFree(argv);DWORD result;
+#ifdef GP_WINDOWS_VERSIONED_INSTALL
+    result=installed_version()?launch(clean,check):250;
+    if(install_guard!=INVALID_HANDLE_VALUE)CloseHandle(install_guard);
+#else
+    result=launch(clean,check);
+#endif
+    if(result==250&&!check)MessageBoxW(NULL,
+#ifdef GP_WINDOWS_VERSIONED_INSTALL
+        L"Cannot start this installation. Close Setup and another instance of this profile, then check the complete installation and writable profiles folder. Logs are in profiles\\earned\\logs (or profiles\\new\\logs).",
+#else
+        L"Cannot start this private installation. Close another instance of this profile, check the complete package and writable profiles folder. See TEST_BUILD_README.md.",
+#endif
+        L"G-Police private campaign build",MB_OK|MB_ICONERROR);
     return (int)result;
 }

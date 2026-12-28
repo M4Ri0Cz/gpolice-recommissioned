@@ -32,18 +32,48 @@ def main():
     from build import compile_project,launch_spec
     if a.check_install:
         require_games()
+        from players import NAMES, probe
+        from preview_graphics import check_install
+        check_install()
+        from PIL import features
+        if not features.check("jpg") or not features.check("zlib"):
+            raise ValueError("Install Python Pillow with JPEG and zlib for still textures")
+        if probe("custom").stills != 1:
+            raise ValueError("Install the matching GPed Custom Player with stills 1")
+        if probe("custom").preview != 1:
+            raise ValueError("Install the matching GPed Custom Player with native preview protocol 1")
         print("Both game libraries and the combined player are ready.")
+        for role,name in NAMES.items():
+            build=probe(role)
+            print(f"{name} · {build.path.name} · {build.arch} · protocol {build.protocol} · preview {build.preview} · stills {build.stills}")
         return
     batch=a.check or a.build or a.session
     if a.map is None and batch:ap.error("a map is required")
     path=a.map.absolute() if a.map else None
+    if path and path.suffix.lower() == ".gpedproject" and (batch or a.ui == "gtk"):
+        if not a.check:
+            ap.error("Open a project in Qt, or select a single .gped map")
+        from portable import Folder
+        from build import linked_assets
+        require_games(editor=True, editing=True)
+        folder=Folder(path)
+        folder.check()
+        for mission in folder.doc["missions"]:
+            p,_=folder.load(mission["id"])
+            require_games(editor=True, project=p)
+            linked_assets(p)
+            print(p["title"] + " · map and resources valid")
+        return
     if batch:
-        require_games(editor=True)
         p=load(path)
+        route=require_games(editor=True, project=p)
     if a.check:
         from build import linked_assets
         linked_assets(p)
-        print(f'{p["title"]} · {project_title(p)} · project and linked resources valid')
+        from players import NAMES, origin, select
+        route=select(p,origin(path))
+        print(f'{p["title"]} · {project_title(p)} · project and linked resources valid · '
+              f'{NAMES[route.role]} · {route.reason} · {route.build.arch} {route.build.digest[:12]}')
         return
     if a.build:
         print(compile_project(p,a.build));return
@@ -52,6 +82,8 @@ def main():
             ap.error("Start play from GPed with F5")
         stage=path.parent/"run";print("GPed compiling terrain, collision, materials and mission events…",flush=True)
         import json
+        from players import exec_player, verify_session
+        record=verify_session(p,path.parent)
         profile=json.loads((path.parent/"graphics.json").read_text())
         def progress(name):
             (path.parent/name).touch(exist_ok=False)
@@ -59,10 +91,17 @@ def main():
         progress("built")
         cache = os.environ.pop("GPED_SESSION_CACHE", None)
         cmd,env=launch_spec(p,stage,profile=profile)
-        if cache and p.get("game","gp2") == "gp2" and Path(cache).is_absolute():
+        if cache and route.role != "gp1" and Path(cache).is_absolute():
             env["XDG_CACHE_HOME"] = cache
-        message="Playtest is running. Close the game window to return." if p.get("game","gp2")=="gp2" else f'Choose mission {p["mission"]} in the private first-game menu (L for Level Select), then New Mission.'
-        print("GPed · "+message,flush=True);os.execve(cmd[0],cmd,env)
+        message="Playtest is running. Close the game window to return." if route.role!="gp1" else f'Choose mission {p["mission"]} in the private first-game menu (L for Level Select), then New Mission.'
+        if record != verify_session(p,path.parent) or Path(cmd[0]) != route.build.path:
+            raise ValueError("Player changed during setup. Reopen GPed and retry.")
+        print(f"GPed · {route.build.path.name} {route.build.digest[:12]} · "+message,flush=True)
+        exec_player(record,cmd,env)
+    if os.name == "nt":
+        if a.ui == "gtk":
+            ap.error("Windows GPed requires the Qt workspace")
+        a.ui = "qt"
     if a.ui != "gtk":
         try:
             from PySide6 import QtWidgets, QtOpenGLWidgets  # noqa: F401
@@ -91,7 +130,7 @@ def main():
         return
     ready=False
     try:
-        require_games(editor=True)
+        require_games(editor=True,editing=True)
         ready=True
         from window import Studio
         window=Studio(load(path) if path else new_map(),path)

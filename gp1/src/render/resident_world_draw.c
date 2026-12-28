@@ -66,6 +66,8 @@
 #include "engine_textured_variants.h"
 #include "native_haze.h"
 #include "native_render.h"
+#include "surface_lamps.h"
+#include <stddef.h>
 #include "oem_resources.h"
 #include "../world_options.h"
 #include <math.h>
@@ -93,7 +95,7 @@ void gp_native_engine_decoded_observer(void (*observer)(uint32_t, uint32_t, cons
 const char *gp_bench_section(void);
 
 int gp_resident_oracle_configure(void);
-void gp_resident_oracle_begin(uint32_t object);
+void gp_resident_oracle_begin(uint32_t object, int piece);
 void gp_resident_oracle_end(void);
 void gp_resident_oracle_note(uint32_t entry);
 void gp_resident_oracle_pass_end(void);
@@ -114,9 +116,12 @@ static inline uint8_t *guest(uint32_t va) { return (uint8_t *)ADDR(0) + va; }
 #define ROUND(w) (NEG16(w) ? 0xFFFFE000u : 0x2000u)
 
 enum {
-    RW_FACES = 64,      /* faces a city shape may hold */
+    /* Faces a city shape may hold. A tile has at most 64; a building's list
+     * of visible faces runs longer (22 December 2026: at 64, a dozen towers a
+     * frame, with half the city's lit faces, stayed in the lifted loop). */
+    RW_FACES = GP_ENGINE_RUN_FACES,
     RW_CORNERS = 8,     /* corners a face may have */
-    RW_VERTS = 64,      /* vertex records an object may have */
+    RW_VERTS = 192,     /* vertex records an object may have */
     RW_LIGHTS = 5,      /* the light words at [ebp-18h] stay clear of the other locals */
     RW_SHAPES = 512,
     /* Bytes below the call that the lifted loop writes: 489158's frame, the
@@ -128,12 +133,13 @@ enum {
 /* Reasons a city cell is left to the lifted loop. */
 enum {
     D_VIEW, D_LIGHTING_PATH, D_LIGHTS, D_CHILD, D_SHAPE, D_VERTS, D_FLAGS, D_CALLBACK,
-    D_DESCRIPTOR, D_CORNER, D_REASONS
+    D_DESCRIPTOR, D_CORNER, D_FIRST_USE, D_REASONS
 };
 static const char *const decline_text[D_REASONS] = {
     "no world view", "[53E050] & 3 lighting path", "more than five lights",
     "child object", "shape larger than the cache entry", "vertex records", "face flags outside the lit textured path",
     "callback not a textured bridge entry", "tagged descriptor (47F8B8)", "corner outside the depth domain",
+    "lamp texture pending or piece hand-over due",
 };
 
 typedef struct {
@@ -162,6 +168,7 @@ typedef struct rw_draw_s {
     uint8_t opacity, hi;    /* hi: [53E049], the merged and masked flags' high byte */
     uint32_t lit_edges;     /* back-edges of the light and shade loops before the callback */
     int fullbright;
+    int corners;            /* 0 flat, 1 ground, 2 piece (City Shadows distinguishes them) */
     size_t count, index_count;
     gp_render_vertex v[RW_CORNERS];
     float visibility;
@@ -191,7 +198,7 @@ static struct {
     int ndraws, seen, object_failed;
     uint32_t backedges, backedge_start;   /* predicted; g_backedges at the call */
     const rw_shape *cur;                  /* the object's shape */
-    int8_t seq[RW_FACES];                 /* each non-null face's draw, or -1 when the haze dropped it */
+    int16_t seq[RW_FACES];                /* each non-null face's draw, or -1 when the haze dropped it */
     uint32_t inner, inner_start;          /* back-edges of guest code the bridge ran for this object */
     int inner_handover;
     rw_draw draws[RW_FACES];
@@ -233,7 +240,9 @@ static uint64_t shape_hash(uint32_t list, uint32_t entries, uint32_t table) {
 }
 
 static void shape_build(rw_shape *s, uint32_t shape, uint32_t list, uint32_t table, uint32_t entries, uint64_t hash) {
-    memset(s, 0, sizeof *s);
+    /* Active spans are filled below. Do not clear the unused face
+     * records for each short-lived model list. */
+    memset(s, 0, offsetof(rw_shape, f));
     s->shape = shape, s->list = list, s->table = table, s->entries = entries, s->hash = hash, s->ok = 1;
     uint32_t nulls = 0;
     for (uint32_t i = 0; i < entries; i++) {
@@ -420,7 +429,7 @@ static int textured_entry(uint32_t entry) {
 }
 
 /* Everything the loop will draw and leave, or the reason it cannot be taken. */
-static int predict(uint32_t object) {
+static int predict(uint32_t object, int piece) {
     gp_engine_view view;
     if (!gp_native_engine_world_view(&view)) return D_VIEW;
     const int fades = r16(object + 2) & 4;
@@ -431,7 +440,30 @@ static int predict(uint32_t object) {
     const uint32_t shape = r32(0x53DFE4u);
     const uint32_t entries = (uint32_t)r16(shape) + r16(0x53E046u);
     const uint32_t list = r32(0x53DE84u), table = r32(0x53DEA0u);
-    rw_shape *s = shape_lookup(shape, list, table, entries);
+    /* The model loop can change its face list for every object. Check
+     * the raw flags before touching any textured payload and decode
+     * the current list once. An unready texture can call back into the
+     * engine and move the cache list, so keep the entire piece lifted. */
+    static rw_shape transient;
+    rw_shape *s;
+    if (piece) {
+        if (!entries || entries > RW_FACES || !list || !table) return D_SHAPE;
+        const uint16_t merge = r16(0x53E04Cu), mask = r16(0x53E042u);
+        for (uint32_t i = 0; i < entries; i++) {
+            const uint16_t e = r16(list + 2u*i);
+            if (e == 0xFFFFu) return D_CHILD;
+            const uint32_t face = r32(table + 4u*e);
+            if (!face) continue;
+            const uint16_t raw = r16(face), flags = (raw | merge) & mask;
+            if ((raw & 0x802u) != 2 || (flags & 0x7887u) != 0x82u) {
+                return D_FLAGS;
+            }
+        }
+        /* Model lists vary with visibility. Keep them out of the
+         * persistent ground shape table. */
+        s = &transient;
+        shape_build(s, shape, list, table, entries, 0);
+    } else s = shape_lookup(shape, list, table, entries);
     if (!s) return D_SHAPE;
     if (!s->ok) {
         for (uint32_t i = 0; i < entries; i++) if (r16(list + 2 * i) == 0xFFFFu) return D_CHILD;
@@ -473,7 +505,11 @@ static int predict(uint32_t object) {
      * (48A4A0), and three around the callback (the indirect call, the call to
      * 47F888 and its call to 4707BC). */
     uint32_t backedges = entries;
-    int ndraws = 0;
+    int ndraws = 0, tile_started = 0;
+    const int lamps_on = gp_render_surface_lamps();
+    rw_tint tint;
+    uint8_t prior_normal[6];
+    uint32_t prior_fade = UINT32_MAX;
     uint32_t next_entry = 0;
     for (int k = 0; k < s->nfaces; k++) {
         const rw_face *f = &s->f[k];
@@ -528,12 +564,22 @@ static int predict(uint32_t object) {
         const uint16_t flags = (uint16_t)((f->raw_flags | merge) & mask);
         const uint8_t lo = (uint8_t)flags, hi = (uint8_t)(flags >> 8);
         if (!(lo & 0x80) || !(lo & 2) || (lo & 5) || (hi & 0x78)) return D_FLAGS;
-        rw_tint tint;
-        lit(shape, f->e, lights, count, f50, fade_word, &tint);
+        /* All faces in this prediction share one table and f50. Coplanar
+         * lit tile faces can replay every shade and stack word unchanged. */
+        const uint32_t normal = r32(shape + 0x2E) + f->e * 10u;
+        if (!lamps_on || prior_fade != fade_word || memcmp(prior_normal, at(normal), 6)) {
+            lit(shape, f->e, lights, count, f50, fade_word, &tint);
+            if (lamps_on) {
+                prior_fade = fade_word;
+                memcpy(prior_normal, at(normal), 6);
+            }
+        }
         const uint32_t entry = r32(hi & 1 ? 0x5256B0u : 0x525680u);
         if (!textured_entry(entry)) return D_CALLBACK;
+        if (piece && !f->desc) return D_DESCRIPTOR;
         if (r8(f->desc) & 3) return D_DESCRIPTOR;
         const uint32_t texture = r32(f->desc);
+        if (piece && (texture < 40 || texture > UINT32_MAX - 8)) return D_DESCRIPTOR;
         /* 489434's frame: its six pushes, then [ebp-4], [ebp-8], [ebp-0Ch] and
          * the light words as the light and shade loops leave them. */
         ST32(52, RECOMP_RETADDR);
@@ -582,19 +628,50 @@ static int predict(uint32_t object) {
         d->entry = entry, d->address = texture, d->desc = f->desc, d->fade_word = fade_word, d->hi = hi;
         d->lit_edges = 2u * count + tint.curves;
         backedges += d->lit_edges + 3u;
-        oc.seq[k] = (int8_t)(ndraws - 1);
+        oc.seq[k] = (int16_t)(ndraws - 1);
         d->fullbright = entry == 0x49B5E4u || entry == 0x49B5F4u;
         d->opacity = entry == 0x499608u || entry == 0x49B5F4u ? (uint8_t)opacity_word : 255;
         if ((entry == 0x499608u || entry == 0x49B5F4u) && opacity_word > 255) return D_CALLBACK;
         if (f->n >= 3) {
             const uint32_t record = 0x5429E0u + 72u * r16(texture + 4);
-            const uint32_t state = 0x5694D0u + 24u * r32(record + 0x44);
+            const uint32_t slot = r32(record + 0x44);
+            if (piece && slot > (0x800000u - 12u - 0x5694D0u) / 24u) return D_DESCRIPTOR;
+            const uint32_t state = 0x5694D0u + 24u * slot;
             d->record = record, d->state = state, d->binding = r32(state + 8), d->handle = r32(record);
+            if (lamps_on) {
+                /* A first-use upload may invoke the guest, including on
+                 * a ground tile. Decline before committing any draws. */
+                static gp_engine_textured_variant identity;
+                identity.texture_record_address=record;
+                identity.resource_handle=d->handle;
+                identity.legacy_texture_binding=d->binding;
+                if (!gp_native_engine_identity_ready(&identity)) return D_FIRST_USE;
+            }
             const uint8_t colour[4] = { d->fullbright ? 255 : (uint8_t)tint.r, d->fullbright ? 255 : (uint8_t)tint.g,
                                         d->fullbright ? 255 : (uint8_t)tint.b, d->opacity };
-            for (uint32_t j = 0; j < f->n; j++)
-                if (!gp_engine_textured_corner(&view, oc.verts + 32u * f->idx[j], f->u[j], f->v[j], colour, &d->v[j]))
+            /* The map light at each corner (surface shading, src/render/surface_lamps.c);
+             * the shade words and the stack above keep the flat tint. */
+            uint8_t corner_rgb[RW_CORNERS][3];
+            int corners = 0;
+            if (!d->fullbright && piece) {
+                corners = gp_surface_lamps_piece(f->face + 2u, f->n, f->e, normal, f50, fade_word, lights, count, corner_rgb);
+            } else if (!d->fullbright && lamps_on) {
+                if (!tile_started) {
+                    gp_surface_lamps_tile_begin(lights, count);
+                    tile_started = 1;
+                }
+                const uint8_t *records[RW_CORNERS];
+                for (uint32_t j = 0; j < f->n; j++) records[j] = oc.verts + 32u * f->idx[j];
+                const gp_surface_lamps_draw lamps = { lights, count, r32(shape + 0x2E) + f->e * 10u, f50, fade_word, tint.dot, colour };
+                corners = gp_surface_lamps_ground(k, &lamps, records, f->n, corner_rgb);
+            }
+            d->corners = corners;
+            for (uint32_t j = 0; j < f->n; j++) {
+                uint8_t corner[4] = { colour[0], colour[1], colour[2], colour[3] };
+                if (corners) memcpy(corner, corner_rgb[j], 3);
+                if (!gp_engine_textured_corner(&view, oc.verts + 32u * f->idx[j], f->u[j], f->v[j], corner, &d->v[j]))
                     return D_CORNER;
+            }
             d->count = f->n, d->index_count = (f->n - 2u) * 3u;
         }
         d->visibility = 1;
@@ -616,6 +693,8 @@ static int predict(uint32_t object) {
 #undef ST16
     if (!s->last_face) end->dfb8 = 0;
     oc.ndraws = ndraws, oc.shape = shape, oc.vbase = vbase, oc.nverts = nverts, oc.entries = entries, oc.cur = s;
+    if (piece && recomp_yield_hook && (uint64_t)g_backedges + backedges >= RECOMP_YIELD_EVERY)
+        return D_FIRST_USE;
     oc.backedges = backedges;
     return -1;
 }
@@ -801,10 +880,10 @@ static void stack_log_end(void) {
     sl.esp = 0;
 }
 
-void gp_resident_oracle_begin(uint32_t object) {
+void gp_resident_oracle_begin(uint32_t object, int piece) {
     if (!oc.enabled || oc.active) return;
     oc.objects++;
-    const int reason = predict(object);
+    const int reason = predict(object, piece);
     if (reason >= 0) { oc.declined[reason]++; return; }
     oc.active = 1, oc.object = object, oc.seen = 0, oc.object_failed = 0;
     oc.backedge_start = g_backedges, oc.inner = 0, oc.inner_handover = 0;
@@ -1041,7 +1120,9 @@ static void face_draw(const rw_draw *d) {
     for (uint32_t i = 0; i + 2u < d->count; i++)
         v->face.indices[3u * i] = 0, v->face.indices[3u * i + 1u] = i + 1u, v->face.indices[3u * i + 2u] = i + 2u;
     tk.inflight = d, tk.inflight_ecx = saved, tk.staged = 0, tk.inflight_thread = pthread_self();
+    if (d->corners) gp_render_surface_corners(d->corners);   /* only these faces are drawn smooth */
     const int ok = gp_native_engine_textured_submit(d->entry, t, v, d->fade_word, material_words);
+    if (d->corners) gp_render_surface_corners(0);
     if (tk.staged) {
         g_eax = tk.saved[0], g_ebx = tk.saved[1], g_ecx = tk.saved[2], g_edx = tk.saved[3];
         g_esi = tk.saved[4], g_edi = tk.saved[5], g_ebp = tk.saved[6], g_esp = tk.saved[7];
@@ -1068,13 +1149,16 @@ static void face_draw(const rw_draw *d) {
 static int same_run(const rw_draw *a, const rw_draw *b) {
     return a->entry == b->entry && a->address == b->address && a->record == b->record && a->state == b->state &&
            a->binding == b->binding && a->handle == b->handle && a->opacity == b->opacity &&
-           !!a->fullbright == !!b->fullbright;
+           !!a->fullbright == !!b->fullbright && a->corners == b->corners;
 }
 static void run_flush(void) {
     if (!tk.run.count) return;
     const rw_draw *d = tk.run.first;
     face_shared(&tk.face, d);
-    if (!gp_native_engine_textured_run(d->entry, d->address, &tk.face, tk.run.faces, tk.run.count, material_words)) {
+    if (d->corners) gp_render_surface_corners(d->corners);   /* only these faces are drawn smooth */
+    const int ran = gp_native_engine_textured_run(d->entry, d->address, &tk.face, tk.run.faces, tk.run.count, material_words);
+    if (d->corners) gp_render_surface_corners(0);
+    if (!ran) {
         fprintf(stderr, "[resident-world] the bridge closed inside a city cell; refusing to continue\n");
         abort();
     }
@@ -1230,12 +1314,12 @@ int gp_resident_world_configure(void) {
 }
 
 /* 1 when the object was drawn here and the lifted loop must be skipped. */
-int gp_resident_world_take(uint32_t object) {
+int gp_resident_world_take(uint32_t object, int piece) {
     if (!tk.enabled) return 0;
     tk.objects++;
     gp_render_part_span span = gp_render_part_open();
     const uint64_t a = tk.perf ? now_ns() : 0;
-    const int reason = predict(object);
+    const int reason = predict(object, piece);
     if (reason >= 0) {
         tk.declined[reason]++;
         gp_render_part_close(GP_PART_BRIDGE, span);

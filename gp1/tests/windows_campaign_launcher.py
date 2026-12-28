@@ -1,11 +1,15 @@
 """Black-box native launcher contracts with a synthetic child, no game/audio/GPU."""
 import argparse,ctypes,json,os,pathlib,shutil,subprocess,tempfile
-p=argparse.ArgumentParser();p.add_argument('--launcher',type=pathlib.Path,required=True);p.add_argument('--child',type=pathlib.Path,required=True);p.add_argument('--work',type=pathlib.Path,required=True);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--launcher',type=pathlib.Path,required=True);p.add_argument('--child',type=pathlib.Path,required=True);p.add_argument('--work',type=pathlib.Path,required=True);p.add_argument('--versioned',action='store_true');a=p.parse_args()
 a.work.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='campaign-launcher-',dir=a.work) as t:
- root=pathlib.Path(t);(root/'app').mkdir();(root/'data/game').mkdir(parents=True)
- shutil.copy2(a.launcher,root/'GPolice.exe');shutil.copy2(a.launcher,root/'GPolice-New.exe');shutil.copy2(a.child,root/'app/gpolice-native-windows.exe')
- (root/'data/original-v2.gpn').write_bytes(b'fixture');(root/'build-id.txt').write_text('a'*64+'\n'+'b'*40+'\n')
+ root=pathlib.Path(t);version=root
+ if a.versioned:
+  version=root/'.gpolice/versions'/('c'*32);version.mkdir(parents=True)
+  (root/'.gpolice/current.txt').write_bytes(b'c'*32+b'\n');(root/'.gpolice/runtime.guard').touch()
+ (version/'app').mkdir();(root/'data/game').mkdir(parents=True);(version/'data').mkdir(exist_ok=True)
+ shutil.copy2(a.launcher,root/'GPolice.exe');shutil.copy2(a.launcher,root/'GPolice-New.exe');shutil.copy2(a.child,version/'app/gpolice-native-windows.exe')
+ (version/'data/original-v2.gpn').write_bytes(b'fixture');(version/'build-id.txt').write_text('a'*64+'\n'+'b'*40+'\n')
  for profile in ('earned','new'):
   r=root/'profiles'/profile
   for folder in ('overlay','logs','temp'):(r/folder).mkdir(parents=True)
@@ -29,5 +33,15 @@ with tempfile.TemporaryDirectory(prefix='campaign-launcher-',dir=a.work) as t:
   msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
   assert run('GPolice.exe','--check')==250
   msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1)
- (root/'data/original-v2.gpn').unlink();assert run('GPolice.exe','--check')==250
+ if a.versioned:
+  import sys
+  sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'scripts'))
+  from windows_install import lease
+  with lease(root/'.gpolice/runtime.guard'):
+   assert run('GPolice.exe','--check')==250
+  assert run('GPolice.exe','--check')==0
+  for bad in (b'../outside\n',b'd'*32+b'\n',b'c'*32,b'c'*32+b'\nextra'):
+   (root/'.gpolice/current.txt').write_bytes(bad);assert run('GPolice.exe','--check')==250
+  (root/'.gpolice/current.txt').write_bytes(b'c'*32+b'\n')
+ (version/'data/original-v2.gpn').unlink();assert run('GPolice.exe','--check')==250
 print('Native campaign bootstrap: unrelated cwd, sanitized environment, independent profiles, preserved save/backups, bounded rotation, lock and missing-data contracts passed')

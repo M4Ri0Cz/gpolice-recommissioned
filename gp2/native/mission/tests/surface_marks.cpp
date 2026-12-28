@@ -195,6 +195,12 @@ void layout_checks() {
         expect(!marks::find_surface(s,far_above,UP,nullptr,at),"with nothing within the search, a spike finds no surface");
         const float* none=nullptr;
         expect(!marks::find_surface(marks::Surface{},above,UP,none,at),"without a city surface, a spike finds none");
+        // A sign's translucent panel takes no mark and no spike; an energy weapon's light lies on it.
+        for(std::size_t k=city.mesh.face_flags.size()-2;k<city.mesh.face_flags.size();++k)city.mesh.face_flags[k]|=0x100;
+        float face[3]{};
+        expect(!marks::find_surface(s,before_wall,west,nullptr,at) && marks::find_surface(s,before_wall,west,nullptr,at,face) && at[0]==1000 &&
+               face[0]==-1 && face[1]==0 && face[2]==0,"a translucent face is found only when its normal is asked for");
+        for(auto& k:city.mesh.face_flags)k=0;
     }
 
     // Another texture beside: a second group.

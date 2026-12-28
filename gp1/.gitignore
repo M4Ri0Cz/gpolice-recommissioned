@@ -77,6 +77,8 @@ evidence/overlap-original-*/
 /dist/
 *.BIN
 *.bin
+# The drawn pictures weapon_fx_assets.h is baked from (scripts/card_pictures.py).
+!/scripts/card_pictures.bin
 *.ISO
 *.CUE
 *.IMG
@@ -94,3 +96,5 @@ evidence/overlap-original-*/
 /src/demo_shape_ids.inc
 /assets/monitor/GPoliceMonitor.motion
 /assets/menus/.pack.*/
+
+/src/render/surface_catalog.h

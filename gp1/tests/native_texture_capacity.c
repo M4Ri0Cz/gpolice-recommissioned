@@ -70,3 +70,4 @@ int gp_render_texture_cockpit_lit(uint32_t h,const uint8_t *m,size_t n,float g){
 int gp_render_texture_ui_emission(uint32_t h,float g){(void)h;(void)g;return 1;}
 
 int gp_render_is_legacy(void){return 0;}
+int gp_render_texture_surface(uint32_t h,int k){(void)h;(void)k;return 1;}

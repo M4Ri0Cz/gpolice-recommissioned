@@ -533,7 +533,7 @@ def route(w,name):
         win=w.surface.window_id
         win.set_input_focus(X.RevertToParent,X.CurrentTime)
         t=clock()
-        for ev,sym in ((X.KeyPress,"Control_L"),(X.KeyPress,"Escape"),(X.KeyRelease,"Escape"),(X.KeyRelease,"Control_L")):
+        for ev,sym in ((X.KeyPress,"Shift_L"),(X.KeyPress,"F5"),(X.KeyRelease,"F5"),(X.KeyRelease,"Shift_L")):
             xtest.fake_input(con,ev,con.keysym_to_keycode(XK.string_to_keysym(sym)))
         con.sync()
         wait(lambda:not w.process,8)

@@ -61,19 +61,21 @@ template<class Rand> void explosive_contact_effects(std::vector<MeshEffect>& eff
         if(tables && actor)pose=effect_rotate(*tables,pose,0,-16384);
         if(tables && !extended)pose=effect_rotate(*tables,pose,0,-16384);
         const int divisor=extended?5:4;
-        static constexpr int sizes[]={6800,5600,4000};
         static constexpr int colours[3][3]={{70,70,70},{110,80,15},{200,120,50}};
         MeshEffect final;
         for(int k=0;k<3;++k) {
-            auto& e=add(extended?3653:3506,1,1000,0,60,sizes[k]/divisor);
+            auto& e=add(extended?3653:3506,1,1000,0,60,WAVE_SHELL_SIZES[k]/divisor);
             e.fade=true;e.fade_rgb={colours[k][0],colours[k][1],colours[k][2]};e.use_basis=true;e.basis=pose;
             if(k<2)e.angular_xyz[2]=k?40480:80480;
             else e.angular_xyz[extended?2:0]=extended?-40480:40480;
+            e.wave_shell=k==2 && !actor?WAVE_TWICE:std::uint8_t(k+1);
+            if(!actor && !extended){e.surface_from=hit.position;e.surface_normal=hit.normal;}
             final=e;
         }
         sparks(4987,1500,84);
         // World callback emits its final descriptor again after adding the
         // collision-only damage volume; actor callback does not.
+        final.wave_shell=WAVE_SECOND;
         if(!actor)effects.push_back(final);
     };
     auto common=[&](bool column) {

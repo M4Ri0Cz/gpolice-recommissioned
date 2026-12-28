@@ -324,7 +324,7 @@ def rebuild(k,p,bank, *, layout=None):
             if kind=="lamps":
                 lamps[key].append(pack_light(dict(o,x=x,y=y,z=z)))
             else:
-                for rid in bank.shapes(o["asset"]):
+                for rid in bank.placed(o):
                     extra[key].append(struct.pack("<3iHHI",x,y,z,(o["yaw"]-turn*16384)%65536,tables.slot(rid),0))
     for i,r in enumerate(regions):
         a=u32(header,u32(header,4)+4*i)

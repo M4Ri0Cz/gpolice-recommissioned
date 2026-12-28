@@ -5,7 +5,8 @@ from pathlib import Path
 import tempfile
 
 FIELDS={"gp1_root":"G-Police native port folder","gp1_data":"G-Police PC data folder",
-        "gp2_cue":"Weapons of Justice CUE","gp2_binary":"Weapons of Justice native player"}
+        "gp2_cue":"Weapons of Justice CUE","gp2_binary":"Weapons of Justice native player",
+        "custom_binary":"GPed Custom Player"}
 
 
 from desktop_io import user_directory as xdg
@@ -49,7 +50,8 @@ def configure(host=None,message=None):
         grid.attach(label(caption),0,i,1,1)
         field=Gtk.Entry();field.set_hexpand(True);entries[k]=field
         auto={"gp1_root":str(DEFAULT_PC_ROOT),"gp1_data":"local/oem-disc inside the port",
-              "gp2_cue":str(DEFAULT_CUE),"gp2_binary":str(ROOT/"build/woj-native-mission")}
+              "gp2_cue":str(DEFAULT_CUE),"gp2_binary":str(ROOT/"build/woj-native-mission"),
+              "custom_binary":str(ROOT/"build/gped-player")}
         field.set_placeholder_text(auto[k]);field.set_text(paths.get(k,""));grid.attach(field,1,i,1,1)
         def browse(_w,key=k,title=caption):
             choose=Gtk.FileChooserDialog(title=title,transient_for=d,action=Gtk.FileChooserAction.SELECT_FOLDER if key.startswith("gp1") else Gtk.FileChooserAction.OPEN)

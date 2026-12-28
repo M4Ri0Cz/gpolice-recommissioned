@@ -178,5 +178,27 @@ for tool in ("Waypoint", "Scenery", "Lamp"):
     assert not w.dirty() and not w.history and not w.recovery.folder
     assert digest(ui.rows)==expected and not w.perspective.failure
     print(tool,"retained results",series["stamps"],series["history"])
+# Same extra workload for both builds, after the historical comparisons.
+from block_library import Index
+out["reload_ms"]=[]
+out["recommended"]=[]
+for _ in range(4):
+    t=a.clock()
+    again=Index().build()
+    out["reload_ms"].append(a.elapsed(t))
+    assert again.fingerprints==ui.index.fingerprints
+    del again
+w.commands["Block"].trigger()
+ui.tabs.setCurrentIndex(0)
+ui.pick("0/28")
+for _ in range(7):
+    ui.scope.setCurrentText("All")
+    a.pump(3)
+    t=a.clock()
+    ui.scope.setCurrentText("Recommended")
+    dispatch=a.elapsed(t)
+    a.pump(4)
+    out["recommended"].append([dispatch,a.elapsed(t)])
+    assert ui.rows and not w.history
 a.dump("city-speed",out)
 w.close()

@@ -498,7 +498,7 @@ void Renderer::frontend_page(const Panel::Frontend& page) {
         if(menu_image_id_!=page.image || menu_image_path_!=path) {
             std::ifstream in(path,std::ios::binary);
             unsigned char header[4];
-            if(!in.read(reinterpret_cast<char*>(header),4))throw std::runtime_error("Missing original menu picture: "+path.string());
+            if(!in.read(reinterpret_cast<char*>(header),4))throw std::runtime_error("Missing original menu picture: "+path.u8string());
             const int w=header[0]+256*header[1],h=header[2]+256*header[3];
             if(w<1 || h<1 || w>512 || h>512)throw std::runtime_error("Invalid original menu picture dimensions");
             int tw=1,th=1;while(tw<w)tw*=2;while(th<h)th*=2;

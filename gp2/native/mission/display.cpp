@@ -3,6 +3,7 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace woj::display {
 namespace {
@@ -83,6 +84,11 @@ Window::Window(const char* title,const Settings& requested) : settings_(requeste
     else {windowed_w_=std::max(usable.w,min_width);windowed_h_=std::max(usable.h,min_height);}
     const int centred=int(SDL_WINDOWPOS_CENTERED_DISPLAY(settings_.monitor));
     Uint32 flags=SDL_WINDOW_OPENGL|SDL_WINDOW_ALLOW_HIGHDPI;
+#ifdef _WIN32
+    // Private startup probes can render to an owned hidden window.
+    if(const char* hidden=SDL_getenv("WOJ_WINDOW_HIDDEN");hidden && std::string_view(hidden)=="1")
+        flags|=SDL_WINDOW_HIDDEN;
+#endif
     int w=windowed_w_, h=windowed_h_;
     if(!settings_.fullscreen) {
         flags|=SDL_WINDOW_RESIZABLE;
@@ -104,9 +110,9 @@ Window::Window(const char* title,const Settings& requested) : settings_(requeste
     }
     if(!window_)throw std::runtime_error(SDL_GetError());
     if(char* base=SDL_GetBasePath()) {
-        const auto path=std::filesystem::path(base)/"../assets/icons/gpolice-woj.bmp";
+        const auto path=std::filesystem::u8path(base)/"../assets/icons/gpolice-woj.bmp";
         SDL_free(base);
-        if(SDL_Surface* icon=SDL_LoadBMP(path.c_str())) {
+        if(SDL_Surface* icon=SDL_LoadBMP(path.u8string().c_str())) {
             SDL_SetWindowIcon(window_.get(),icon);
             SDL_FreeSurface(icon);
         } else notes_.push_back("Application icon unavailable; using the desktop default");

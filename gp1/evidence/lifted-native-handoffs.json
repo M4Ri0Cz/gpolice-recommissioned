@@ -711,6 +711,10 @@
     "abi": "arguments",
     "source": "src/world_options.c"
   },
+  "gp_world_range_frame": {
+    "abi": "arguments",
+    "source": "src/world_options.c"
+  },
   "gp_world_ratio": {
     "abi": "arguments",
     "source": "src/world_options.c"

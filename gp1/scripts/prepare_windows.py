@@ -63,6 +63,14 @@ def main():
     run('catalog_smoke.py','--data',media,'--header','src/render/smoke_catalog.h','--evidence','evidence/smoke-catalog.json')
     run('catalog_cockpit_lit.py','--data',media)
     run('catalog_weapon_fx.py','--data',media)
+    surface=ROOT/'src/render/surface_catalog.h'
+    if surface.is_symlink() or (surface.exists() and
+            (not surface.is_file() or getattr(surface.lstat(),'st_file_attributes',0)&0x400)):
+        raise ValueError('Plain surface catalogue required: '+str(surface))
+    if not surface.exists():
+        run('catalog_surfaces.py','--data',media)
+    run('catalog_surfaces.py','--data',media,'--check')
+    run('prepare_hd_packs.py')
     for line in (ROOT/'disc-tables.sha256').read_text().splitlines():
         digest,name=line.split(None,1)
         # Generators emit text; Windows CRLF is the same source input as LF.

@@ -1,0 +1,81 @@
+{
+  "format": "GPedProject",
+  "version": 1,
+  "id": "504c1f321130448e92a1e0c7d6f4f7c7",
+  "title": "Night Shift",
+  "release": "1.0",
+  "libraries": [
+    "gp1",
+    "gp2"
+  ],
+  "capabilities": [
+    "combined"
+  ],
+  "start": "a089636fd2f04efc9aeaa8118632d812",
+  "missions": [
+    {
+      "id": "a089636fd2f04efc9aeaa8118632d812",
+      "path": "Maps/01_docks.gped",
+      "resources": [
+        "2e51dbd3c3ca42ad85f091a89fcf078f",
+        "f68a875b4009410aae6f78e04074c2df"
+      ]
+    },
+    {
+      "id": "01d6540e19cc451f8fd12556ecd877b1",
+      "path": "Maps/02_escape.gped",
+      "resources": [
+        "2e51dbd3c3ca42ad85f091a89fcf078f",
+        "f68a875b4009410aae6f78e04074c2df",
+        "ff3e2098687f4f1da8ceb130e7f2c859"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "path": "Textures/Shared/warning.png",
+      "meta": {
+        "version": 1,
+        "type": "Textures",
+        "settings": {
+          "intent": "source only",
+          "preserve": true
+        },
+        "credits": "GPed Night Shift · original procedural test source · CC0-1.0",
+        "dependencies": [],
+        "sha256": "c91ee8aa3344b8d573db835e813e6881c51b177b8a571592eda8d62d0761bbb5",
+        "id": "2e51dbd3c3ca42ad85f091a89fcf078f"
+      }
+    },
+    {
+      "path": "Sounds/Shared/siren.wav",
+      "meta": {
+        "version": 1,
+        "type": "Sounds",
+        "settings": {
+          "intent": "source only",
+          "preserve": true
+        },
+        "credits": "GPed Night Shift · original procedural test source · CC0-1.0",
+        "dependencies": [],
+        "sha256": "d98446758a53463c356be601bda72b8f02ef28f06da383adbc4e5bfd07c48b55",
+        "id": "f68a875b4009410aae6f78e04074c2df"
+      }
+    },
+    {
+      "path": "Music/Escape/pursuit.ogg",
+      "meta": {
+        "version": 1,
+        "type": "Music",
+        "settings": {
+          "intent": "source only",
+          "preserve": true
+        },
+        "credits": "GPed Night Shift · original procedural test source · CC0-1.0",
+        "dependencies": [],
+        "sha256": "0b74f6794ace2557a43c1adc1d14457a66a195c17e61a0cf8cde8e784094d3e8",
+        "id": "ff3e2098687f4f1da8ceb130e7f2c859"
+      }
+    }
+  ]
+}

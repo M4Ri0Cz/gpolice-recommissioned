@@ -1,9 +1,10 @@
 """Decode original PAL intro/outro STR streams into a private streaming cache."""
-import fcntl,hashlib,json,os,struct,subprocess,tempfile
+import hashlib,json,os,struct,subprocess,tempfile
 from pathlib import Path
+from import_lock import lock_exclusive
 from disc_assets import ROOT
 from pal_disc import data_track,form1_data,checked_member,BOOT_NAME,BOOT_SIZE,BOOT_HASH
-from presentation_assets import iso_files
+from presentation_assets import ffmpeg_executable, iso_files
 
 
 def prepare_video(cue,cache,number):
@@ -16,7 +17,7 @@ def prepare_video(cue,cache,number):
         signature.update(file.read_bytes())
     cache.mkdir(parents=True,exist_ok=True);dest=cache/signature.hexdigest()[:20]
     with (cache/'import.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        lock_exclusive(lock)
         if dest.is_dir():return dest
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             stage=Path(tmp)/'movie';stage.mkdir()
@@ -27,8 +28,9 @@ def prepare_video(cue,cache,number):
                 files=dict(iso_files(disc,root))
                 checked_member(disc,files,BOOT_NAME,BOOT_SIZE,BOOT_HASH)
                 lba,size=files[name]
-                disc.seek(lba*2352);raw=disc.read(((size+2047)//2048)*2352)
-            if len(raw)%2352:raise ValueError('Incomplete original STR extent')
+                expected=(size+2047)//2048*2352
+                disc.seek(lba*2352);raw=disc.read(expected)
+            if len(raw)!=expected:raise ValueError('Incomplete original STR extent')
             rawpath.write_bytes(raw)
             frames={};audio=0
             for start in range(0,len(raw),2352):
@@ -46,7 +48,7 @@ def prepare_video(cue,cache,number):
                     seen.add(chunk)
             if not frames or sorted(frames)!=list(range(1,max(frames)+1)) or any(seen!=set(range(n)) for n,seen in frames.values()):
                 raise ValueError('Incomplete STR video frames')
-            command=['ffmpeg','-nostdin','-v','error','-f','psxstr','-i',str(rawpath),
+            command=[ffmpeg_executable(),'-nostdin','-v','error','-f','psxstr','-i',str(rawpath),
                      '-map','0:v:0','-pix_fmt','rgb24','-f','rawvideo',str(stage/'video.rgb')]
             if audio:
                 command+=['-map','0:a:0','-c:a','pcm_s16le','-f','s16le',str(stage/'audio.pcm')]

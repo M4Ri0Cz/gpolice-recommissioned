@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <string>
 
+#include "windows_gl.hpp"
+
 namespace woj::mission {
 namespace {
 constexpr char fullscreen[]=R"(
@@ -241,8 +243,8 @@ void HudPhosphor::draw(GLuint white,int intensity,const std::function<void()>& i
     if(!checked_) {
         checked_=true;
         const auto caps=query_caps();
-        if(caps.post_processing)impl_=std::make_unique<Impl>(
-            caps.major*10+caps.minor>=31 && caps.glsl_major*100+caps.glsl_minor>=140);
+        if(caps.post_processing && glbinding::hud_available())impl_=std::make_unique<Impl>(
+            caps.major*10+caps.minor>=31 && caps.glsl_major*100+caps.glsl_minor>=140 && glbinding::instancing_available());
     }
     if(impl_) {
         State restore;

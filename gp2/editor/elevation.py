@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import os
 import math
+from snap_grid import spacing
 import struct
 
 import cairo
@@ -100,13 +101,13 @@ def clip_edges(edges, depth, near, far):
 
 
 @lru_cache(maxsize=512)
-def projected_path(shape, axis, band):
+def projected_path(shape, axis, band, vertical=1):
     edges = oriented_edges(*shape)
     if band:
         edges = clip_edges(edges, 2 - axis, *band)
     path = cairo.Context(cairo.RecordingSurface(cairo.CONTENT_ALPHA, None))
     # Coincident edges inside one stroke have the same coverage in Cairo.
-    segments = edges[:, :, [axis, 1]].reshape(-1, 4)
+    segments = edges[:, :, [axis, vertical]].reshape(-1, 4)
     start, end = segments[:, :2], segments[:, 2:]
     forward = (start[:, 0] < end[:, 0]) | ((start[:, 0] == end[:, 0]) & (start[:, 1] < end[:, 1]))
     ordered = np.where(forward[:, None], segments, segments[:, [2, 3, 0, 1]])
@@ -235,6 +236,56 @@ def shape_for(kit, obj):
     return None
 
 
+def stroke_mesh(self, cr, shape, u, y, depth, limits, band, axis, vertical):
+    if shape[:2] in self.failed_shapes:
+        return
+    hidden = 3 - axis - vertical
+    try:
+        bounds = mesh_bounds(shape)
+        if bounds is None:
+            return
+        lo, hi = bounds
+        left, right, bottom, top = limits
+        if (u + hi[axis] < left or u + lo[axis] > right or
+                y + hi[vertical] < bottom or y + lo[vertical] > top):
+            return
+        local_band = None
+        if band:
+            near, far = band[0] - depth, band[1] - depth
+            if hi[hidden] < near or lo[hidden] > far:
+                return
+            if near > lo[hidden] or far < hi[hidden]:
+                local_band = (near, far)
+        path = projected_path(shape, axis, local_band, vertical)
+    except (ValueError, KeyError, IndexError, OSError, struct.error):
+        self.failed_shapes.add(shape[:2])
+        return
+    cr.save()
+    cr.translate(*self.screen(u, y))
+    cr.scale(self.zoom, -self.zoom)
+    cr.append_path(path)
+    cr.restore()
+    cr.stroke()
+
+def draw_wire(self, cr, obj, u, v, selected, limits, axis, vertical, band, depth, ink):
+    try:
+        lib = self.host.k
+        if obj.get("kind") == "player" and self.host.p["version"] >= 2:
+            from custom_maps import VEHICLES
+            from media import kit
+            lib = kit("gp2", VEHICLES[self.host.p["vehicle"]])
+            obj = dict(obj, template=lib.player)
+        source = shape_for(lib, obj)
+    except (ValueError, KeyError, IndexError, OSError, struct.error):
+        return
+    if source:
+        shape = (*source, obj.get("kind") == "compound", obj["yaw"],
+                 obj.get("pitch", 0), obj.get("roll", 0))
+        colour(cr, ink)
+        cr.set_line_width(1.1 if selected else .8)
+        stroke_mesh(self, cr, shape, u, v, depth, limits, band, axis, vertical)
+
+
 class ElevationView:
     colours = ORIGINAL_ELEVATION
 
@@ -332,8 +383,7 @@ class ElevationView:
         w, h = self.get_allocated_width(), self.get_allocated_height()
         palette = self.colours
         colour(cr, palette.background); cr.paint()
-        step = self.host.snap or 2048
-        while step*self.zoom < ui.size(24): step *= 2
+        step = spacing(self.host.snap, self.zoom)
         left, top = self.world(0, 0)
         right, bottom = self.world(w, h)
         if self.host.grid_on:
@@ -404,7 +454,10 @@ class ElevationView:
                 labels.append((tx,ty,width))
                 colour(cr,palette.legend);cr.rectangle(tx,ty-ui.size(12),width,ui.size(16));cr.fill()
                 text_at(cr,tx+3,ty,label,ui.size(10),col,selected)
-        text_at(cr,8,h-8,f"+{self.axis.upper()} right    +Y up     Grid {step:,}",ui.size(11),palette.lettering,True)
+        legend = f"+{self.axis.upper()} right    +Y up"
+        if self.host.grid_on:
+            legend += f"     Grid {step:,}"
+        text_at(cr,8,h-8,legend,ui.size(11),palette.lettering,True)
         return False
 
     def draw_bounds(self, cr):
@@ -486,56 +539,10 @@ class ElevationView:
         cr.mask_surface(image, round(dx * scale) / scale - pad,
                         round(dy * scale) / scale - pad)
 
-    def stroke_mesh(self, cr, shape, u, y, depth, limits, band):
-        if shape[:2] in self.failed_shapes:
-            return
-        axis = 0 if self.axis == "x" else 2
-        hidden = 2 - axis
-        try:
-            bounds = mesh_bounds(shape)
-            if bounds is None:
-                return
-            lo, hi = bounds
-            left, right, bottom, top = limits
-            if (u + hi[axis] < left or u + lo[axis] > right or
-                    y + hi[1] < bottom or y + lo[1] > top):
-                return
-            local_band = None
-            if band:
-                near, far = band[0] - depth, band[1] - depth
-                if hi[hidden] < near or lo[hidden] > far:
-                    return
-                if near > lo[hidden] or far < hi[hidden]:
-                    local_band = (near, far)
-            path = projected_path(shape, axis, local_band)
-        except (ValueError, KeyError, IndexError, OSError, struct.error):
-            self.failed_shapes.add(shape[:2])
-            return
-        cr.save()
-        cr.translate(*self.screen(u, y))
-        cr.scale(self.zoom, -self.zoom)
-        cr.append_path(path)
-        cr.restore()
-        cr.stroke()
-
     def draw_shape(self, cr, obj, du, dy, selected, limits, band):
-        try:
-            lib = self.host.k
-            if obj.get("kind") == "player" and self.host.p["version"] >= 2:
-                from custom_maps import VEHICLES
-                from media import kit
-                lib = kit("gp2", VEHICLES[self.host.p["vehicle"]])
-                obj = dict(obj, template=lib.player)
-            source = shape_for(lib, obj)
-        except (ValueError, KeyError, IndexError, OSError, struct.error):
-            return
-        if source:
-            shape = (*source, obj.get("kind") == "compound", obj["yaw"],
-                     obj.get("pitch", 0), obj.get("roll", 0))
-            colour(cr, self.colours.selected if selected else self.colours.mesh)
-            cr.set_line_width(1.1 if selected else .8)
-            self.stroke_mesh(cr, shape, obj[self.axis] + du, obj["y"] + dy,
-                             obj[self.depth], limits, band)
+        draw_wire(self, cr, obj, obj[self.axis]+du, obj["y"]+dy, selected, limits,
+                  0 if self.axis == "x" else 2, 1, band, obj[self.depth],
+                  self.colours.selected if selected else self.colours.mesh)
 
     def press(self, widget, event):
         self.grab_focus();self.pointer=(event.x,event.y)

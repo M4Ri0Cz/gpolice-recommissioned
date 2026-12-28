@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "type": "Textures",
+  "settings": {
+    "intent": "source only",
+    "preserve": true
+  },
+  "credits": "GPed Night Shift · original procedural test source · CC0-1.0",
+  "dependencies": [],
+  "sha256": "c91ee8aa3344b8d573db835e813e6881c51b177b8a571592eda8d62d0761bbb5",
+  "id": "2e51dbd3c3ca42ad85f091a89fcf078f"
+}

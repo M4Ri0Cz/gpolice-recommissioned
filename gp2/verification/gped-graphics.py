@@ -44,19 +44,40 @@ def profiles(folder):
                 subprocess.run([cmd[0], "--check-config", ini], env=env, check=True, stdout=subprocess.DEVNULL)
                 assert cfg["HUD"]["Style"] == ("hd" if tier else "original")
                 if graphics.pc_effects_available():
-                    assert cfg["Graphics"]["Effects"] == ("original", "low", "medium", "medium", "medium")[tier]
+                    # High and Extreme select High since 22 December 2026 (graphics.accepts_effects_high).
+                    assert cfg["Graphics"]["Effects"] == ("original", "low", "medium", "high", "high")[tier]
                 else:
                     assert "Effects" not in cfg["Graphics"]
                 assert "FrameRate" not in cfg["Graphics"]
             else:
                 subprocess.run([GP2_BINARY, "--check-config", ini], env=env, check=True, stdout=subprocess.DEVNULL)
-                assert "Effects" not in cfg["Graphics"] and "Lensflare" not in cfg["Graphics"]
+                assert "Lensflare" not in cfg["Graphics"]
+                if name == "relay-shift":
+                    assert cfg["Graphics"]["Effects"] == v["Graphics.Effects"]
+                else:
+                    assert "Effects" not in cfg["Graphics"]
             if name == "relay-shift":
                 assert (stage / "mission/custom-graphics.txt").read_text().split() == list(map(str, graphics.combined_effects(v)))
+        from types import SimpleNamespace
+        from preview_graphics import flight_range, flight_far_plane
+        v = dict(graphics.DEFAULTS, **{"Camera.ViewDepth":"furthest", "Graphics.Haze":"atmospheric"})
+        cmd, env = launch_spec(p, stage, profile=v)
+        ini = Path(cmd[-1] if name == "relay-gp1" else cmd[2])
+        assert "ViewDepth = furthest" in ini.read_text()
+        subprocess.run([cmd[0], "--check-config", ini], env=env, check=True, stdout=subprocess.DEVNULL)
+        if name == "relay-shift":
+            assert (stage/"mission/custom-graphics.txt").read_text().split()[0] == "0"
+        region = SimpleNamespace(columns=8, rows=8)
+        start, end, radial = flight_range(v, name=="relay-gp1", name=="relay-shift", region)
+        assert radial and round(start)==471653 and round(end)==628799
+        assert flight_far_plane(end, 1048576, name=="relay-gp1")==648799
+        assert flight_far_plane(235800, 393216, True)==296736
+        v["Camera.UnlockedDrawDistance"]="true"
+        assert flight_range(v, False, True, region)[1]==8388608
     for name, flag in (("GPed", "--maps"), ("GPed", "--player-session"), ("play", "--custom-maps")):
         result = subprocess.run([sys.executable, ROOT / name, flag], capture_output=True, timeout=10)
         assert result.returncode == 2 and b"unrecognized arguments" in result.stderr, result.stderr
-    print("Validated 15 native profiles and rejected three retired launch routes.", flush=True)
+    print("Validated 15 presets and 3 Furthest profiles and rejected three retired launch routes.", flush=True)
 
 
 def interface(output, play):
@@ -109,6 +130,7 @@ def interface(output, play):
     assert not draft.widgets["Bloom.Enabled"].get_sensitive()
     assert not draft.widgets["Graphics.Lensflare"].get_sensitive()
     assert ("Graphics.AntiAliasing", "smaa") in draft.unavailable
+    assert ("Camera.ViewDepth", "furthest") in draft.unavailable
     assert draft.widgets["Graphics.Effects"].get_sensitive() == graphics.pc_effects_available()
     assert ("Graphics.Effects", "medium") in draft.unavailable
     draft.widgets["Native.OpenGLVersion"].set_active(0)
@@ -127,6 +149,9 @@ def interface(output, play):
     for preset in (0, 2, 4):
         draft = GraphicsDialog(host)
         draft.preset.set_active(preset)
+        if preset == 4:
+            draft.widgets["Camera.ViewDepth"].set_active(2)
+            draft.widgets["Editor.FlightFog"].set_active(1)
         draft.widgets["Graphics.GammaCorrection"].set_active(6)
         draft.widgets["Display.AspectRatio"].set_active(1)
         draft.widgets["Editor.Window"].set_active(1)
@@ -138,6 +163,8 @@ def interface(output, play):
         draft.run()
         pump(.35)
         assert host.graphics == graphics.read() and host.p == before
+        if preset == 4:
+            assert host.graphics["Camera.ViewDepth"] == "furthest" and host.flight_fog.get_active()
         assert graphics.read()["Graphics.GammaCorrection"] == "+2"
         assert host.graphics["Editor.Layout"] == "GP2"
         assert cam.failure is None and cam.preview.target
@@ -173,6 +200,7 @@ def interface(output, play):
             assert "Width = 800" in ini and "GammaCorrection = +2" in ini
             log = (host.run_dir/"play.log").read_text()
             assert "[graphics] GPed animation step 2, lens flare 1" in log
+            assert "[graphics] View depth: furthest" in log and "using Further" not in log
             assert "Gamma metadata differs" not in log
             print("F5 worker reached the native mission with the saved profile.", flush=True)
         finally:

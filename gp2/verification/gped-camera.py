@@ -51,14 +51,14 @@ def play_return(w):
         a.wait(lambda: not w.process or (w.surface.window_id and w.debug.data))
         assert w.process and not c.keys and not w.camera.selector.isEnabled()
         if w.surface.bridge:
-            a.key(w.surface, Qt.Key_Escape, Qt.ControlModifier)
+            a.key(w.surface, Qt.Key_F5, Qt.ShiftModifier)
         else:
             from Xlib import X, XK
             from Xlib.ext import xtest
             con = w.surface.connection
             w.surface.window_id.set_input_focus(X.RevertToParent, X.CurrentTime)
-            for ev, sym in ((X.KeyPress, "Control_L"), (X.KeyPress, "Escape"),
-                            (X.KeyRelease, "Escape"), (X.KeyRelease, "Control_L")):
+            for ev, sym in ((X.KeyPress, "Shift_L"), (X.KeyPress, "F5"),
+                            (X.KeyRelease, "F5"), (X.KeyRelease, "Shift_L")):
                 xtest.fake_input(con, ev, con.keysym_to_keycode(XK.string_to_keysym(sym)))
             con.sync()
         a.wait(lambda: not w.process, 12)

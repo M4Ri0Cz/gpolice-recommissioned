@@ -33,7 +33,7 @@ int main(void){
   for(int i=0;i<6;i++)assert(!strcmp(gp_config_string(&c,sections[i],keys[i]),values[i]));
   assert(gp_config_int(&c,"HUD","Remastered")==!!to);assert(gp_config_int(&c,"CRT","Enabled")==!!to);
   assert(!strcmp(gp_config_string(&c,"Graphics","AnimatedTextures"),"extreme"));
-  assert(!strcmp(gp_config_string(&c,"Graphics","Effects"),!to?"original":to==1?"low":"medium"));
+  assert(!strcmp(gp_config_string(&c,"Graphics","Effects"),!to?"original":to==1?"low":to==2?"medium":"high"));
   assert(!strcmp(gp_config_string(&c,"Graphics","TrafficDensity"),"high"));
   assert(gp_config_int(&c,"Overlay","ShowFPS"));
  }
@@ -57,6 +57,20 @@ int main(void){
  gp_graphics_preset(&c,2);set(&c,"Camera","UnlockedDrawDistance","true");assert(gp_graphics_disabled(&c,GP_GRAPHICS_VIEW));
  assert(!gp_graphics_step(&c,GP_GRAPHICS_VIEW,-1));assert(!strcmp(gp_config_string(&c,"Camera","ViewDepth"),"further"));
  set(&c,"Camera","UnlockedDrawDistance","false");assert(!gp_graphics_disabled(&c,GP_GRAPHICS_VIEW));
+ gp_graphics_capabilities(4,1,1,1,1);
+ set(&c,"Camera","UnlockedDistanceUnits","1048576");
+ assert(gp_graphics_step(&c,GP_GRAPHICS_VIEW,1)&&!gp_graphics_can_step(&c,GP_GRAPHICS_VIEW,1));
+ {char label[32];gp_graphics_label(&c,GP_GRAPHICS_VIEW,label,sizeof label);assert(!strcmp(label,"Furthest"));}
+ assert(!strcmp(gp_config_string(&c,"Camera","DrawDistanceMode"),"unlimited"));
+ assert(gp_config_int(&c,"Camera","DrawDistanceUnits")==8388608&&!gp_config_int(&c,"Camera","UnlockedDrawDistance"));
+ assert(gp_graphics_step(&c,GP_GRAPHICS_UNLOCKED,1)&&gp_graphics_disabled(&c,GP_GRAPHICS_VIEW));
+ assert(gp_config_int(&c,"Camera","DrawDistanceUnits")==1048576);
+ assert(gp_graphics_step(&c,GP_GRAPHICS_UNLOCKED,-1)&&!strcmp(gp_config_string(&c,"Camera","ViewDepth"),"furthest"));
+ gp_graphics_capabilities(4,1,1,1,0);
+ assert(!gp_graphics_value_available(&c,GP_GRAPHICS_VIEW)&&gp_graphics_step(&c,GP_GRAPHICS_VIEW,-1));
+ assert(!strcmp(gp_config_string(&c,"Camera","DrawDistanceMode"),"atmosphere")&&!gp_graphics_step(&c,GP_GRAPHICS_VIEW,1));
+ gp_graphics_capabilities(16,1,1,-1,-1);
+ {char e[256];assert(gp_config_set(&c,"Camera","ViewDepth","endless",e,sizeof e));}
  const char *filters[]={"nearest","bilinear-original","bilinear-sharp","trilinear","anisotropic2","anisotropic4"};
  for(int i=0;i<6;i++){set(&c,"Graphics","TextureFilteringMode",filters[i]);gp_config_resolve(&c);assert(gp_config_int(&c,"Graphics","MipmappedFiltering")== (i>=3));assert(gp_config_int(&c,"Graphics","Anisotropy")== (i==5?4:i==4?2:1));char e[256];assert(!gp_config_validate_opengl(&c,e,sizeof e));}
  set(&c,"Camera","FOVDegrees","70");gp_graphics_step(&c,GP_GRAPHICS_FOV,-1);assert(gp_config_int(&c,"Camera","FOVDegrees")==70);
@@ -112,7 +126,18 @@ int main(void){
   assert(!gp_config_read(&reread,name,error,sizeof error));
   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
   file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\n[Graphics]\nEffects=high\n",file);fclose(file);
-  assert(gp_config_read(&reread,name,error,sizeof error));   /* High does not exist yet */
+  assert(!gp_config_read(&reread,name,error,sizeof error));  /* High, from 22 December 2026 */
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"high"));
+  file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\n[Graphics]\nEffects=extreme\n",file);fclose(file);
+  assert(gp_config_read(&reread,name,error,sizeof error));
+  /* A file saved by the High or Extreme preset before High existed holds that
+   * preset's medium: it reads as high, so the preset keeps its name. Any
+   * other preset, and the legacy renderer, keep what the file says. */
+  for(int preset=2;preset<5;preset++)for(int legacy=0;legacy<2;legacy++){
+   file=fopen(name,"w");assert(file);fprintf(file,"[Native]\nConfigVersion=2\nRenderer=%s\n[Graphics]\nPreset=%s\nEffects=medium\n",legacy?"legacy":"opengl",gp_graphics_presets[preset]);fclose(file);
+   assert(!gp_config_read(&reread,name,error,sizeof error));
+   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),preset>2&&!legacy?"high":"medium"));
+  }
   /* Medium needs the full renderer. On the legacy renderer a default is low,
    * the presets above Low set low, and Medium cannot be stepped to; a saved
    * medium is kept as written and shown as unavailable. */
@@ -121,17 +146,19 @@ int main(void){
   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
   assert(gp_graphics_value_available(&reread,GP_GRAPHICS_EFFECTS));
   assert(!gp_graphics_can_step(&reread,GP_GRAPHICS_EFFECTS,1)&&gp_graphics_can_step(&reread,GP_GRAPHICS_EFFECTS,-1));
+  {char why[96];assert(gp_graphics_hint(&reread,GP_GRAPHICS_EFFECTS,why,sizeof why)&&!strcmp(why,"Medium and High need OpenGL 3.0."));}
   for(int preset=0;preset<5;preset++){
    assert(gp_graphics_preset(&reread,preset));
    assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),preset?"low":"original"));
    assert(gp_graphics_identify(&reread)==preset);
   }
-  file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\nRenderer=legacy\n[Graphics]\nEffects=medium\n",file);fclose(file);
+  for(int high=0;high<2;high++){
+  file=fopen(name,"w");assert(file);fprintf(file,"[Native]\nConfigVersion=2\nRenderer=legacy\n[Graphics]\nEffects=%s\n",high?"high":"medium");fclose(file);
   assert(!gp_config_read(&reread,name,error,sizeof error));
-  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"medium"));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),high?"high":"medium"));
   assert(!gp_graphics_value_available(&reread,GP_GRAPHICS_EFFECTS)&&!gp_graphics_disabled(&reread,GP_GRAPHICS_EFFECTS));
   assert(gp_graphics_step(&reread,GP_GRAPHICS_EFFECTS,-1));
-  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));}
   /* On the full renderer every level can be chosen and a change leaves the preset. */
   file=fopen(name,"w");assert(file);fputs("[Native]\nConfigVersion=2\n[Graphics]\nPreset=original\n",file);fclose(file);
   assert(!gp_config_read(&reread,name,error,sizeof error));
@@ -140,6 +167,9 @@ int main(void){
   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"low"));
   assert(gp_graphics_step(&reread,GP_GRAPHICS_EFFECTS,1));
   assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"medium"));
+  {char why[96];assert(!gp_graphics_hint(&reread,GP_GRAPHICS_EFFECTS,why,sizeof why));}
+  assert(gp_graphics_step(&reread,GP_GRAPHICS_EFFECTS,1));
+  assert(!strcmp(gp_config_string(&reread,"Graphics","Effects"),"high"));
   assert(!gp_graphics_can_step(&reread,GP_GRAPHICS_EFFECTS,1));
   assert(!gp_graphics_disabled(&reread,GP_GRAPHICS_EFFECTS));}
  assert(gp_config_set(&c,"Camera","FOVDegrees","91",error,sizeof error));unlink(name);
@@ -174,5 +204,5 @@ int main(void){
  assert(gp_graphics_preset(&c,4));assert(!strcmp(gp_config_string(&c,"Graphics","Haze"),"original"));
  gp_graphics_capabilities(4,1,1,1,1);
  assert(gp_graphics_preset(&c,4));assert(!strcmp(gp_config_string(&c,"Graphics","Haze"),"atmospheric"));
- puts("graphics settings: 25 preset transitions, all controls, filtering, bounds, migration, conflict rollback and the shader-limit haze fallback passed");return 0;
+ puts("graphics settings: 25 preset transitions, all controls, Furthest, filtering, bounds, migration, conflict rollback and the shader-limit haze fallback passed");return 0;
 }

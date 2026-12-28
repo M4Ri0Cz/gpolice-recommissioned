@@ -9,6 +9,11 @@ static int read_bytes(void *context,uint32_t address,void *out,size_t size){
     (void)context;if(address>sizeof data || size>sizeof data-address)return 0;
     memcpy(out,data+address,size);return 1;
 }
+/* A checked reader can expose each field but decline a combined span. */
+static int sparse(void *context,uint32_t address,void *out,size_t size){
+    if(size>4)return 0;
+    return read_bytes(context,address,out,size);
+}
 static void word(uint32_t address,uint32_t value){for(unsigned i=0;i<4;i++)data[address+i]=(uint8_t)(value>>(i*8));}
 static void edge(uint32_t address,uint32_t next,uint32_t a,uint32_t b){word(address,next);word(address+4,a);word(address+8,b);}
 static void vertex(uint32_t address,int16_t x,int16_t y,int16_t z){word(address,(uint16_t)x|(uint32_t)(uint16_t)y<<16);word(address+0x1a,(uint32_t)(uint16_t)z<<16);}
@@ -48,6 +53,52 @@ int main(void){
     assert(!memcmp(face.vertices[2].rgba,tint,4));
     word(1120+12,1600);word(1600,1234);word(1604,5678);
     assert(gp_engine_decode_textured_face(&view,64,tint,&reversed,error,sizeof error));assert(!memcmp(&face,&reversed,sizeof face));
+    /* The lamp side channel must use the preceding edge's UV identity too. */
+    uint32_t keys[GP_ENGINE_FACE_VERTICES];
+    assert(gp_engine_decode_lit_edges(&view,64,tint,keys,&reversed,error,sizeof error));
+    assert(reversed.vertex_count==4 && keys[0]==1500 && keys[1]==1508 && keys[2]==1516 && keys[3]==1524);
+    gp_engine_view split=view;split.read=sparse;
+    gp_engine_face separate;uint32_t sparse_keys[GP_ENGINE_FACE_VERTICES];
+    assert(gp_engine_decode_lit_edges(&split,64,tint,sparse_keys,&separate,error,sizeof error));
+    assert(separate.vertex_count==4 && separate.index_count==6);
+    assert(!memcmp(separate.vertices,reversed.vertices,4*sizeof *separate.vertices));
+    assert(!memcmp(separate.indices,reversed.indices,6*sizeof *separate.indices));
+    assert(!memcmp(keys,sparse_keys,4*sizeof *keys));
+    /* Same decoder with only the live prefix of the frame arena.
+     * Offset guest addresses and exact-end reads must work. */
+    gp_engine_scratch arena={data+64,64,1532};
+    gp_engine_view local=view;
+    local.read=gp_engine_scratch_read;
+    local.context=&arena;
+    uint32_t guard=42;
+    assert(!gp_engine_scratch_read(&arena,63,&guard,1));
+    assert(!gp_engine_scratch_read(&arena,1532,&guard,1));
+    assert(!gp_engine_scratch_read(&arena,1531,&guard,SIZE_MAX));
+    assert(!gp_engine_scratch_read(&arena,UINT32_MAX,&guard,4) && guard==42);
+    gp_engine_face bounded;
+    uint32_t direct_keys[GP_ENGINE_FACE_VERTICES];
+    assert(gp_engine_decode_lit_edges(&local,64,tint,direct_keys,&bounded,error,sizeof error));
+    assert(bounded.vertex_count==4 && bounded.index_count==6);
+    assert(!memcmp(direct_keys,keys,4*sizeof *keys));
+    assert(!memcmp(bounded.vertices,reversed.vertices,4*sizeof *bounded.vertices));
+    assert(!memcmp(bounded.indices,reversed.indices,6*sizeof *bounded.indices));
+    arena.end--;
+    assert(!gp_engine_decode_lit_edges(&local,64,tint,direct_keys,&bounded,error,sizeof error));
+    assert(!memcmp(bounded.vertices,reversed.vertices,4*sizeof *bounded.vertices));
+    arena.end++;
+    /* Reversed first edge and a bad UV pointer at the far end. */
+    edge(1100,1120,240,200);word(1112,1508);word(1116,1500);
+    assert(gp_engine_decode_lit_edges(&view,64,tint,keys,&reversed,error,sizeof error));
+    assert(!memcmp(keys,sparse_keys,4*sizeof *keys));
+    assert(!memcmp(separate.vertices,reversed.vertices,4*sizeof *separate.vertices));
+    assert(gp_engine_decode_lit_edges(&local,64,tint,direct_keys,&bounded,error,sizeof error));
+    assert(!memcmp(direct_keys,keys,4*sizeof *keys));
+    assert(!memcmp(bounded.vertices,reversed.vertices,4*sizeof *bounded.vertices));
+    word(1156,4092);
+    assert(!gp_engine_decode_lit_edges(&local,64,tint,direct_keys,&bounded,error,sizeof error));
+    assert(!gp_engine_decode_lit_edges(&view,64,tint,keys,&reversed,error,sizeof error));
+    assert(!memcmp(separate.vertices,reversed.vertices,4*sizeof *separate.vertices));
+    edge(1100,1120,200,240);word(1112,1500);word(1116,1508);word(1156,1524);
     /* OEM textured edge streams keep drawing across nonmatching endpoints.
      * The current vertex/UV come from the preceding edge; the following UV
      * comes from the selected endpoint slot, even when A and B alias. */
@@ -58,6 +109,7 @@ int main(void){
     assert(gp_engine_decode_textured_face(&view,64,tint,&reversed,error,sizeof error));
     assert(reversed.vertex_count==4 && reversed.vertices[3].u==0);
     word(1160,1100);preserved=reversed;
+    assert(!gp_engine_decode_lit_edges(&local,64,tint,direct_keys,&bounded,error,sizeof error));
     assert(!gp_engine_decode_textured_face(&view,64,tint,&reversed,error,sizeof error));
     assert(!memcmp(&preserved,&reversed,sizeof reversed));
     word(1160,0);word(1140+4,280);word(1140+8,320);

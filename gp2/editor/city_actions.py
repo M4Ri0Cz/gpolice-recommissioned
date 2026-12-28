@@ -1,6 +1,7 @@
 """City workshop actions. Tool selection and browsing remain independent."""
 STROKES = ("Road", "T junction", "Junction", "Supported bridge", "Deck", "Overpass",
            "Ramp", "Wall row", "Raise", "Flatten", "Terrace")
+LOCAL_ROAD = "Within one block (8 × 8)"
 KIT = ("Kit block", "Kit sub-block", "Kit pavement")
 SCALES = ("Modular block", "Modular sub-block", "Modular pavement")
 OPERATIONS = {
@@ -17,13 +18,13 @@ FACES = {
     "Block": (*SCALES, "Pick cell as brush", "Move cells…", "Cell pivot…", "Rotate block clockwise",
               "Rotate block anticlockwise", "Inspect seams", "Connection problems", "Closure note…", "Classic City copy…"),
     "Paint": (*KIT, *STROKES[-3:], "Mesh and surfaces…"),
-    "Road": (*STROKES[:-3], "Trace floor and deck", "Inspect seams", "Probe chosen lanes"),
+    "Road": ("Road", "Plan route", LOCAL_ROAD, *STROKES[1:-3], "Trace floor and deck", "Inspect seams", "Probe chosen lanes"),
     "Prefab": ("Import prefab…", "Save cell prefab…", "Update pinned prefab…", "Unlink prefab",
                "Explode prefab", "Revert pinned prefab"),
     "Contents": ("Component properties…", "Move components…", "Next owner", "Previous owner",
                  "Local light", "Mesh and surfaces…"),
 }
-CITY = ("Road", "Prefab", *SCALES, *STROKES[1:], *OPERATIONS)
+CITY = ("Road", LOCAL_ROAD, "Plan route", "Prefab", *SCALES, *STROKES[1:], *OPERATIONS)
 
 
 def variants(host, face, menu):
@@ -76,12 +77,21 @@ def run(h, name):
         h.notice(name+" · modular recipes are protected")
         return
     ui = h.browse("Block")
+    if name in ("Road","Plan route"):
+        if name=="Road" and not ui.street.routes.active:
+            if ui.pending and not ui.path:
+                ui.dismiss()
+            ui.street.routes.mode.setCurrentText("Street")
+        ui.street.routes.start()
+        return
     if name in OPERATIONS:
         if h.scope == "Objects" and name != "Classic City copy…":
             h.enter_scope("Cells")
         if name == "Connection problems":
             ui.tabs.setCurrentIndex(2)
         return getattr(ui, OPERATIONS[name])()
+    if name==LOCAL_ROAD:
+        name="Road"
     if name in STROKES:
         if ui.pending or ui.path:
             ui.dismiss()

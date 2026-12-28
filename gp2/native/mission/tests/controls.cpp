@@ -148,7 +148,8 @@ int main() {
         expect(debug::mission_choices().size()==45,"45 mission selections");
     }
     // 3. Live input with pushed events and a virtual controller.
-    ::setenv("SDL_VIDEODRIVER","dummy",1);
+    SDL_setenv("SDL_VIDEODRIVER","dummy",1);
+    SDL_SetMainReady();
     if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMECONTROLLER)) {std::cout<<"FAIL SDL: "<<SDL_GetError()<<'\n';return 1;}
     {
         // Debug actions extend beyond bit 31: keep their log bits distinct

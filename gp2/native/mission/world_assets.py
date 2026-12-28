@@ -86,7 +86,7 @@ def pavement_faces(data, relocations, vertex_count, textures):
         yield material,indices,data[at+8:at+16],(1.,1.,1.),None
 
 
-def mesh_faces(data, relocations, ground, textures, render_flags=None):
+def mesh_faces(data, relocations, ground, textures, render_flags=None, project_uv=None):
     """Return material-grouped triangles in model space and native world units."""
     shape_flags = u16(data, 0)
     batches = defaultdict(list)
@@ -128,11 +128,16 @@ def mesh_faces(data, relocations, ground, textures, render_flags=None):
             if render_flags is not None:
                 material=u32(data,p+4) if kind in (2,6) else -1
                 render_flags[material].extend([u16(data,p)&0x100 | (1 if kind in (1,4) else 0)]*(len(indices)-2))
-    for material, indices, uv, rgb, surface in records:
+    for ordinal,(material, indices, uv, rgb, surface) in enumerate(records):
         w, h = textures[material][:2] if material != -1 else (1, 1)
         face = [(*positions[index], (uv[i * 2] + .5) / w, (uv[i * 2 + 1] + .5) / h,
                  *(rgb[i] if isinstance(rgb,list) else rgb))
                 for i, index in enumerate(indices)]
+        if project_uv and ordinal in project_uv:
+            mapped = project_uv[ordinal]
+            if len(mapped)!=2*len(face):
+                raise ValueError("Project face and texture corners disagree")
+            face = [(*v[:3], *mapped[i*2:i*2+2], *v[5:]) for i,v in enumerate(face)]
         batch = batches[material]
         batch.extend((face[0], face[1], face[2]))
         surfaces[material].append(surface[:3] if isinstance(surface,list) else surface)
@@ -482,7 +487,8 @@ def export_world(disc, output_path, mission=None, *, sector_skies=None):
     texture_blends = {}
     for rid in textures:
         image = get(u32(get(rid),20))
-        flags = u16(image,6)
+        # RGBA v1 stores height here. It has no PAL blend flags.
+        flags = 0 if image[:4]==b"RGBA" and getattr(disc,"project_stills",False) else u16(image,6)
         texture_blends[rid] = 0 if flags&0x200 else 3 if flags&0x400 else 2 if flags&0x800 else 1
     animations = {}
     for rid in resources:
@@ -519,7 +525,7 @@ def export_world(disc, output_path, mission=None, *, sector_skies=None):
         if kind == COMPACT_GROUND:
             compact.add(rid)
         model_flags[rid]=defaultdict(list)
-        models[rid], surfaces[rid] = mesh_faces(data, set(disc.relocations(group, rid)), ground, textures, model_flags[rid])
+        models[rid], surfaces[rid] = mesh_faces(data, set(disc.relocations(group, rid)), ground, textures, model_flags[rid], getattr(disc,"face_uv",{}).get(rid))
         if kind==COMPACT_GROUND:
             model_flags[rid]={material:[0]*(len(vertices)//3) for material,vertices in models[rid].items()}
     with Path(output_path).with_name("model-scales.bin").open("wb") as sizes:

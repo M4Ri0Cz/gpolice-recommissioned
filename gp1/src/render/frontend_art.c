@@ -1,3 +1,4 @@
+#include "../host_path_io.h"
 /* C056 masters become direct native GPU textures. The original menu still
  * supplies all pulse colours, dynamic geometry, text, layout and input. */
 #include "frontend_art.h"
@@ -17,7 +18,7 @@ static int fail(gp_frontend_art *art,const char *message){snprintf(art->error,si
 gp_frontend_art *gp_frontend_art_load(const char *path,char *error,size_t size) {
     gp_frontend_art *art=calloc(1,sizeof *art);const char *failure="Cannot allocate native menu artwork";
     FILE *file=NULL;if(!art)goto bad;
-    file=fopen(path,"rb");failure="Cannot open native menu master pack";if(!file)goto bad;
+    file=gp_host_fopen(path,"rb");failure="Cannot open native menu master pack";if(!file)goto bad;
     uint8_t header[12];failure="Invalid native menu master header";
     if(fread(header,1,sizeof header,file)!=sizeof header||memcmp(header,"GPMENU01",8)||(word(header+8)<4||word(header+8)>6))goto bad;
     for(unsigned i=0;i<word(header+8);++i) {

@@ -220,13 +220,14 @@ def probe_requests(p, keys, side_filter=None):
     return requests
 
 
-def native_probes(p, keys, *, side=None, selected=None):
+def native_probes(p, keys, *, side=None, selected=None, cancel=None):
     """Only submit rows regenerated from the current map."""
     from build import linked_assets, OverlayDisc
     from custom_maps import CITY
     from collision_assets import export_collision
     from steering_assets import export_steering
-    from media import GP2_BINARY
+    from players import select
+    player = select(p).build.path
     from pathlib import Path
     import subprocess
     import tempfile
@@ -242,9 +243,44 @@ def native_probes(p, keys, *, side=None, selected=None):
         export_steering(disc,out,CITY.route)
         export_collision(disc,CITY.group,CITY.grid_id,out/"collision.bin")
         raw="".join(" ".join(map(str,row))+"\n" for row in requests)
-        result=subprocess.run([GP2_BINARY,"--gped-probe-seams",out],input=raw,text=True,
-                              capture_output=True,timeout=90)
+        if cancel is None:
+            result=subprocess.run([player,"--gped-probe-seams",out],input=raw,text=True,
+                                  capture_output=True,timeout=90)
+        else:
+            result = checked_player(player, out, raw, cancel)
         lines=result.stdout.splitlines()
         if result.returncode or len(lines)!=len(requests):
             raise ValueError("Road probes require the matching v3 native player. "+result.stderr[-240:])
+        if cancel is not None:
+            known = {"clear", "junction or no straight lane", "start height mismatch",
+                     "lane ends", "turn needs review", "blocked", "missing support",
+                     "step", "lane change needs review"}
+            if any(line not in known for line in lines):
+                raise RuntimeError("Unrecognised native road result")
         return list(zip(requests.values(),lines))
+
+
+def checked_player(binary, folder, raw, cancel):
+    """Bound the interactive job and reap its private child on every exit."""
+    import subprocess
+    from time import monotonic
+    raw_rows = raw.splitlines()
+    deadline = monotonic() + 6
+    with subprocess.Popen([binary, "--gped-probe-seams", folder], text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        try:
+            while not cancel.is_set() and monotonic() < deadline:
+                try:
+                    stdout, stderr = proc.communicate(raw, timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    raw = None
+                    continue
+                if proc.returncode or stderr or len(stdout.splitlines()) != len(raw_rows):
+                    raise RuntimeError("Native seam checker failed or returned incomplete data")
+                return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+            raise RuntimeError("Native seam check interrupted or timed out")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()

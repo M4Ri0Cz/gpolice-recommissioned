@@ -128,7 +128,7 @@ def main():
         cw,ch=host.get_size();host.resize(cw-96,ch-70);pump(.5)
         wait(lambda:geometry()[0]==geometry()[1] and geometry()[0]!=report["embed_before"],8)
         report["embed_after"]=geometry()[0]
-        xdo("windowfocus",host.playview.window.id);xdo("key","ctrl+Escape")
+        xdo("windowfocus",host.playview.window.id);xdo("key","shift+F5")
         wait(lambda:host.child is None,8)
         assert host.get_focus() is cam and host.root_stack.get_visible_child_name()=="editor"
         host.select(None);pump();move(cam,project(pose()));xdo("click",1);assert host.selected=="survey"

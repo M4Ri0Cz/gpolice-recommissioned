@@ -10,6 +10,7 @@
 #include "sky.hpp"
 #include "bloom_catalog.hpp"
 #include "view_depth.hpp"
+#include "city_visibility.hpp"
 #include "ambient_traffic.hpp"
 #include "palette_gamma.hpp"
 #include <gamma_reference.inc>
@@ -59,10 +60,20 @@ void graphics_menu_checks() {
                c.shadow_opacity==27 && c.vsync && !c.show_fps && c.width==897 && c.height==623 &&
                c.resolution==personal.resolution && !c.fullscreen,"all presets preserve personal preferences");
     }
+    menu.step(G::depth,1);
+    expect(menu.value(G::depth)=="Furthest" && !menu.can_step(G::depth,1) && menu.index(G::preset)==-1,
+           "Furthest follows Further and is a custom choice");
     menu.select(G::unlocked,1);const auto depth=menu.candidate.view_depth;
     menu.step(G::depth,-1);
     expect(menu.index(G::preset)==-1 && !menu.enabled(G::depth) && menu.candidate.view_depth==depth &&
            mission::view_range(menu.candidate).unlocked,"unlocked range reaches the renderer and remembers view depth");
+    menu.select(G::unlocked,0);
+    expect(menu.value(G::depth)=="Furthest" && mission::view_range(menu.candidate).furthest,"unlock off restores Furthest");
+    menu.support.haze=false;
+    expect(!menu.available(G::depth,2) && menu.can_step(G::depth,-1) && !menu.hint(G::depth).empty(),"saved Furthest unavailable without shaders");
+    menu.step(G::depth,-1);menu.step(G::depth,1);
+    expect(menu.value(G::depth)=="Further","skip Furthest without shader support");
+    menu.support.haze=true;
     menu.select(G::bloom,0);menu.select(G::intensity,99);
     menu.select(G::shadows,0);menu.select(G::opacity,99);
     expect(menu.candidate.bloom_strength==13 && menu.candidate.shadow_opacity==27,"disabled sliders preserve saved values");
@@ -91,8 +102,9 @@ void graphics_menu_checks() {
         // without it, where the Medium and higher presets choose Low.
         const auto effects_before=menu.index(G::effects);
         menu.select(G::effects,2);
-        expect(!menu.available(G::effects,2) && menu.index(G::effects)==effects_before && menu.available(G::effects,1),
-               "Effects Medium is greyed out without OpenGL 3.0 post-processing");
+        expect(!menu.available(G::effects,2) && menu.index(G::effects)==effects_before && !menu.available(G::effects,3) &&
+               menu.available(G::effects,1) && menu.hint(G::effects)=="Medium and High need OpenGL 3.0.",
+               "Effects Medium and High are greyed out without OpenGL 3.0 post-processing, and the row says why");
         menu.select(G::preset,2);
         expect(menu.candidate.effects==display::Effects::low,"the Medium preset chooses Low effects without post-processing");
     }
@@ -103,10 +115,11 @@ void graphics_menu_checks() {
     menu.support={true,false,true,true,true,4};
     expect(menu.enabled(G::bloom) && !menu.enabled(G::shadows) && menu.available(G::menus,2) && menu.available(G::blur,2),
            "OpenGL 3.0 post-processing is independent of geometry shadows");
-    expect(menu.available(G::effects,2) && menu.value(G::effects)!="","Effects Medium is offered with OpenGL 3.0 post-processing");
+    expect(menu.available(G::effects,2) && menu.available(G::effects,3) && menu.maximum(G::effects)==3 && menu.hint(G::effects).empty(),
+           "Effects Medium and High are offered with OpenGL 3.0 post-processing");
     for(const int p:{0,1,2,3,4}) {
         menu.select(G::preset,p);
-        const auto want=p==0?display::Effects::original:p==1?display::Effects::low:display::Effects::medium;
+        const auto want=p==0?display::Effects::original:p==1?display::Effects::low:p==2?display::Effects::medium:display::Effects::high;
         expect(menu.candidate.effects==want,"preset "+std::to_string(p)+" chooses the first game's effects level");
     }
     // Blur Intensity: 10..100 %, 100 the strongest and the default; it sets
@@ -176,7 +189,11 @@ int main(int argc,char** argv) {
     // fallback can never reach the player's own ~/.config.
     const fs::path scratch=fs::absolute(argv[1]);
     fs::create_directories(scratch);
+#ifdef _WIN32
+    if(!SetEnvironmentVariableW(L"HOME",(scratch/"home").c_str()))return 2;
+#else
     ::setenv("HOME",(scratch/"home").c_str(),1);
+#endif
 
     // The tracked template is the documented default file.
     const auto tpl=display::parse(display::default_template());
@@ -212,6 +229,26 @@ int main(int argc,char** argv) {
         expect(mono.settings.sound_mode==0,"mono mode parse");
         const auto legacy=display::parse("[Graphics]\nFrameRate=50\n");
         expect(legacy.settings.blur_mode==display::BlurMode::remastered && legacy.settings.comms_text && legacy.settings.civilian_ship_collisions && legacy.settings.music_volume==5,"older INI gains original frontend defaults");
+    }
+
+    // Existing files keep Comms Text independent. Each menu edit adds only the
+    // selected field and preserves comments, line endings and unknown sections.
+    {
+        const std::string old="[Config]\r\nVersion = 1\r\n[Game]\r\nCommsText = false ; keep\r\n";
+        const auto legacy=display::parse(old);
+        expect(legacy.problems.empty() && !legacy.settings.subtitles && legacy.settings.subtitle_speakers &&
+               legacy.settings.subtitle_size==1 && legacy.settings.subtitle_background==75,"old INI subtitle defaults");
+        const auto changed=display::apply_changes(old,{{"Subtitles","Enabled","true"},{"Subtitles","Size","Large"},
+            {"Subtitles","Background","0"},{"Subtitles","Speakers","false"}});
+        const auto parsed=display::parse(changed);const auto& s=parsed.settings;
+        expect(changed.find(old)==0 && parsed.problems.empty() && !s.comms_text && s.subtitles &&
+               s.subtitle_size==2 && s.subtitle_background==0 && !s.subtitle_speakers,"independent subtitle changes");
+        for(int level:display::subtitle_backgrounds) {
+            const auto p=display::parse(display::apply_changes(changed,{{"Subtitles","Background",std::to_string(level)}}));
+            expect(p.problems.empty() && p.settings.subtitle_background==level,"subtitle opacity round trip");
+        }
+        const auto bad=display::parse("[Config]\nVersion=1\n[Subtitles]\nEnabled=maybe\nSize=huge\nBackground=25\nSpeakers=2\n");
+        expect(bad.problems.size()==4 && bad.settings==display::Settings{},"invalid subtitle values restore defaults");
     }
 
     // GP1's independently recorded palette transfer tables, plus GP2's
@@ -464,12 +501,12 @@ int main(int argc,char** argv) {
                    "the first game's very-far reads as original with a note");
             const auto bad=display::parse("[Config]\nVersion = 1\n[Camera]\nViewDepth = endless\nUnlockedDistanceUnits = 1000\nUnlockedDrawDistance = sometimes\n");
             expect(bad.settings.view_depth==display::ViewDepth::further && bad.settings.unlocked_distance_units==8388608 &&
-                   !bad.settings.unlocked_draw_distance && mentions(bad,4,"is not one of original,further; using further") &&
+                   !bad.settings.unlocked_draw_distance && mentions(bad,4,"is not one of original,further,furthest; using further") &&
                    mentions(bad,5,"from 1048576 to 8388608") && mentions(bad,6,"true or false"),"invalid view depth values reported");
             expect(display::parse("[Config]\nVersion = 1\n[Camera]\nFurtherScalePercent = 1\n").problems.size()==1,
                    "the first game's FurtherScalePercent is an unknown key");
             display::Overrides v;
-            expect(display::parse_view_depth("far",v).has_value() && !v.view_depth,"--view-depth accepts only original or further");
+            expect(display::parse_view_depth("far",v).has_value() && !v.view_depth,"--view-depth rejects PC-only depths");
             expect(display::parse_unlocked_distance_units("8388609",v).has_value() && !v.unlocked_distance_units,"--unlocked-distance-units range");
             expect(!display::parse_view_depth("original",v) && !display::parse_unlocked_draw_distance("true",v) &&
                    !display::parse_unlocked_distance_units("1048576",v) && v.any(),"view depth overrides");
@@ -491,6 +528,28 @@ int main(int argc,char** argv) {
             expect(further.black==156107 && further.fade==141915 && further.far_plane==186012 && further.radial,
                    "further: the first game's 276736/195000 proportion, from the player");
             expect(std::abs(double(further.black)/110000-276736.0/195000)<1e-5,"further ratio equals the first game's");
+            display::Overrides longest;
+            expect(!display::parse_view_depth("Furthest",longest) && longest.view_depth==display::ViewDepth::furthest,
+                   "Furthest accepted on the command line");
+            const auto dome=mission::furthest_range(1048576,1048576);
+            expect(dome.furthest && dome.radial && !dome.unlocked && dome.fade>470000 && dome.fade<473000 &&
+                   dome.black==628799 && dome.far_plane==648799,"Furthest trade D, eight by eight cells");
+            expect(mission::furthest_range(917504,917504).far_plane==570199 &&
+                   mission::furthest_range(0,917504)==further,"smaller dome and invalid bounds");
+            expect(mission::view_range(display::ViewDepth::furthest,true,1048576).unlocked &&
+                   !mission::view_range(display::ViewDepth::furthest,true,1048576).furthest,"unlocked overrides Furthest");
+            // A straddling triangle survives even when two corners are out.
+            // A roof group is hidden only when the W1 vertical stretch applies.
+            mission::WorldMesh mesh;
+            mesh.vertices.resize(6);
+            mesh.vertices[0].x=2;mesh.vertices[1].x=3;mesh.vertices[2].x=.5f;
+            mesh.vertices[3].y=mesh.vertices[4].y=mesh.vertices[5].y=.75f;
+            mesh.batches={{-1,0,3},{-1,3,3}};
+            mission::CityVisibility boxes(mesh);
+            const std::array<double,16> identity={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+            expect(boxes.select(identity,identity,{},1).at(0).end==6 &&
+                   boxes.select(identity,identity,{},1,2).at(0).end==3 &&
+                   boxes.select(identity,identity,{},.4).empty(),"Furthest keeps partial groups and stretches only the lattice");
             const auto open=mission::view_range(display::ViewDepth::original,true,8388608);
             expect(open.black==8388608 && open.fade==7626007 && open.far_plane==9995561 && open.radial,
                    "unlocked replaces the view depth with its units");
@@ -576,10 +635,13 @@ int main(int argc,char** argv) {
             const auto medium=display::parse("[Config]\nVersion = 1\n[Graphics]\nEffects = medium\n");
             expect(medium.problems.empty() && medium.settings.effects==display::Effects::medium,"Effects = medium");
             const auto high=display::parse("[Config]\nVersion = 1\n[Graphics]\nEffects = high\n");
-            expect(mentions(high,4,"Effects=high is not one of original,low,medium; using medium") &&
-                   high.settings.effects==display::Effects::medium,"Effects = high (not a level) reported");
+            expect(high.problems.empty() && high.settings.effects==display::Effects::high,"Effects = high");
+            const auto unknown=display::parse("[Config]\nVersion = 1\n[Graphics]\nEffects = ultra\n");
+            expect(mentions(unknown,4,"Effects=ultra is not one of original,low,medium,high; using medium") &&
+                   unknown.settings.effects==display::Effects::medium,"Effects = ultra (not a level) reported");
             display::Overrides fx;
-            expect(display::parse_effects("high",fx).has_value() && !fx.effects,"--effects rejects high");
+            expect(display::parse_effects("ultra",fx).has_value() && !fx.effects,"--effects rejects an unknown level");
+            expect(!display::parse_effects("high",fx) && fx.effects==display::Effects::high,"--effects high");
             expect(!display::parse_effects("medium",fx) && fx.effects==display::Effects::medium,"--effects medium");
             expect(!display::parse_effects("original",fx) && fx.any(),"--effects original");
             const auto ft=display::apply_changes(display::default_template(),display::changes_for(fx));
@@ -858,21 +920,36 @@ int main(int argc,char** argv) {
     {
         const auto file=scratch/"GPoliceWOJ.ini";
         fs::remove(file);
+        const auto default_file=scratch/"gpolice-woj"/"GPoliceWOJ.ini";
+        fs::remove(default_file);
+#ifdef _WIN32
+        if(!SetEnvironmentVariableW(L"XDG_CONFIG_HOME",scratch.c_str()) ||
+           !SetEnvironmentVariableW(L"WOJ_CONFIG",nullptr))return 2;
+#else
         ::setenv("XDG_CONFIG_HOME",scratch.c_str(),1);
         ::unsetenv("WOJ_CONFIG");
+#endif
         const auto created=display::load(std::nullopt,true);
-        expect(created.source==display::Source::created && created.path==scratch/"gpolice-woj"/"GPoliceWOJ.ini" &&
+        expect(created.source==display::Source::created && created.path==default_file &&
                created.text==display::default_template(),"default file created from template");
         const auto again=display::load(std::nullopt,true);
         expect(again.source==display::Source::file && again.text==created.text,"existing file is reused unchanged");
         bool missing=false;
         try{display::load(scratch/"absent.ini",true);}catch(const std::runtime_error&){missing=true;}
         expect(missing,"explicit missing file is an error");
+#ifdef _WIN32
+        if(!SetEnvironmentVariableW(L"WOJ_CONFIG",(scratch/"absent.ini").c_str()))return 2;
+#else
         ::setenv("WOJ_CONFIG",(scratch/"absent.ini").c_str(),1);
+#endif
         missing=false;
         try{display::load(std::nullopt,true);}catch(const std::runtime_error&){missing=true;}
         expect(missing,"WOJ_CONFIG missing file is an error");
+#ifdef _WIN32
+        if(!SetEnvironmentVariableW(L"WOJ_CONFIG",nullptr))return 2;
+#else
         ::unsetenv("WOJ_CONFIG");
+#endif
         const auto builtin=display::load(std::nullopt,false);
         expect(builtin.source==display::Source::builtin && builtin.path.empty(),"--no-config reads nothing");
         { std::ofstream(file)<<"[Display]\nWidth = 800\n"; }

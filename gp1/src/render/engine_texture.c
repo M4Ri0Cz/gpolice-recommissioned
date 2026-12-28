@@ -5,6 +5,7 @@
 #include "weapon_fx_catalog.h"
 #include "bloom_gamma_catalog.h"
 #include "cockpit_lit_catalog.h"
+#include "surface_catalog.h"
 #include "shadows/cockpit_shadows.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -272,6 +273,12 @@ int gp_engine_texture_register(gp_engine_textures *cache,uint32_t handle,int nea
         int classified=gp_render_texture_emission(gpu,emitter->gain,mask,mask?pixels:0);free(mask);
         if(!classified){gp_render_texture_release(gpu);fail(error,error_size,"Emission registration failed");goto done;}
         if(getenv("GP_BLOOM_TRACE"))fprintf(stderr,"[bloom-texture] handle=%u gpu=%u gain=%.2f mask=%d\n",handle,gpu,emitter->gain,emitter->mask>=0);
+    }
+    /* Surface class (docs/SURFACE-SHADING.md): exact reviewed images, raw or
+     * under any original gamma palette; never on the legacy renderer. */
+    const int surface_class=hud||font||gp_render_is_legacy()?0:gp_surface_match(d.width,d.height,image.rgba,image.bytes);
+    if(surface_class&&!gp_render_texture_surface(gpu,surface_class)){
+        gp_render_texture_release(gpu);fail(error,error_size,gp_render_error());goto done;
     }
     /* Cockpit screens and lamps (docs/SHADOWS.md#cockpit-shadows): exact
      * reviewed images, raw or under any original gamma palette. */

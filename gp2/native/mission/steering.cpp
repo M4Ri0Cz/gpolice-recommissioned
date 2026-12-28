@@ -12,7 +12,7 @@ SteeringTables load_steering_tables(const std::filesystem::path& path) {
     std::ifstream in(path,std::ios::binary);
     char magic[8];
     if (!in.read(magic,sizeof magic) || std::string(magic,8)!=std::string("WOJSTR1\0",8))
-        throw std::runtime_error("Invalid steering tables in " + path.string());
+        throw std::runtime_error("Invalid steering tables in " + path.u8string());
     SteeringTables t;
     t.roads=RoadMap::load(path.parent_path()/"road-map.bin");
     for (auto* table : {&t.quarter_sine,&t.octant_atan}) for (auto& x : *table) {

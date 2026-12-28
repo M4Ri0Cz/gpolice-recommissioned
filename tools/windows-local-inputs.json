@@ -1,0 +1,456 @@
+{
+  "schema": 1,
+  "upstream": "f9d396e27ea86b8b411534c68730c1a9557199d8",
+  "files": [
+    {
+      "path": "gp1/.local/subtitles/gp1.en.gps",
+      "mode": "100644",
+      "oid": "9b548e71363ae29ad961105ec4248c7c8d413c4d",
+      "bytes": 124322
+    },
+    {
+      "path": "gp1/assets/cockpit/extension.json",
+      "mode": "100644",
+      "oid": "30928a1a0cb2802fad15fffe6aa3f3da818dfb81",
+      "bytes": 6043
+    },
+    {
+      "path": "gp1/assets/effects/weapon-fx.blend",
+      "mode": "100644",
+      "oid": "4cac93ce1f5cc19f4dd291f9d343c0892a5e8251",
+      "bytes": 1412537
+    },
+    {
+      "path": "gp1/assets/fonts/GPoliceMenuFonts.bin.gz",
+      "mode": "100644",
+      "oid": "c9540ae14f55752fbdb00336fcc794f2e7e22e9b",
+      "bytes": 2908316
+    },
+    {
+      "path": "gp1/assets/fonts/ui/GPInterfaceCondensed-Regular.ttf",
+      "mode": "100644",
+      "oid": "d3826d044679e6fb7d9deb6998e133ba0dd090d3",
+      "bytes": 23268
+    },
+    {
+      "path": "gp1/assets/fonts/ui/GPoliceMenuReconstruction-Regular.ttf",
+      "mode": "100644",
+      "oid": "e1fe213dfadbbae9c99e737934e64de391da0baa",
+      "bytes": 3400
+    },
+    {
+      "path": "gp1/assets/fonts/ui/GraphicsInterface.bin",
+      "mode": "100644",
+      "oid": "10351b9cf955b565b983a85b82270b514e8621f4",
+      "bytes": 7077992
+    },
+    {
+      "path": "gp1/assets/hud/GPoliceHUD.bin.gz",
+      "mode": "100644",
+      "oid": "56dc9aecfbbc45ae6c0cef57fbcdd4b953e8b7c8",
+      "bytes": 2561552
+    },
+    {
+      "path": "gp1/assets/icons/gpolice-recomp.bmp",
+      "mode": "100644",
+      "oid": "3e611087ac800b841e6066bbdef6cc8ed3b8e6b7",
+      "bytes": 262266
+    },
+    {
+      "path": "gp1/assets/icons/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "0d2ccb15876345b0aa2fbdde58002dff7f48d62d",
+      "bytes": 1291792
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/1024x1024/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "b37056794964426e5c33cce2887d505046c8c7f3",
+      "bytes": 796343
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/128x128/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "7bf1aeab6c89159a254fb3ce95b371ae9ec9620a",
+      "bytes": 20145
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/16x16/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "0ac69921f127a6fc59173f1bafcf243709e2a5a0",
+      "bytes": 946
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/22x22/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "7845cb1eba1bbfa1ac6b26473fdb3155a39fd9e8",
+      "bytes": 1550
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/24x24/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "35ce315650fb5c50a9ec2b71c82f612f3300800e",
+      "bytes": 1749
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/256x256/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "78908bfed59d5fc8312ea61d6c9e539428f7edc1",
+      "bytes": 59840
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/32x32/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "3dbb1c838c9c947f74b60364f46ac538052bd340",
+      "bytes": 2652
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/48x48/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "5d047173a36fdd7110f5fc2288205d5a17f59d5c",
+      "bytes": 4742
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/512x512/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "e237d1b60165d42b4212bcaf08b7ac7c2fdfd6a5",
+      "bytes": 203407
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/64x64/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "639fe1037e37ef55d57750619931a2c789a63228",
+      "bytes": 7183
+    },
+    {
+      "path": "gp1/assets/icons/hicolor/96x96/apps/gpolice-recomp.png",
+      "mode": "100644",
+      "oid": "fce66650e05e7c4576b062d0b919cb86b2d97840",
+      "bytes": 12981
+    },
+    {
+      "path": "gp1/assets/menus/GPoliceMenus.bin",
+      "mode": "100644",
+      "oid": "31986ad8c41e4d5ebf83d56ea0a9ea04c90f7881",
+      "bytes": 37743592
+    },
+    {
+      "path": "gp1/assets/menus/layers/ChatGPT Image 30 Oct 2026, 22_37_35.png",
+      "mode": "100644",
+      "oid": "a057fab21352be229f7ef8b425e8dd83feeb30ee",
+      "bytes": 1763003
+    },
+    {
+      "path": "gp1/assets/menus/layers/ChatGPT Image 30 Oct 2026, 23_49_38.png",
+      "mode": "100644",
+      "oid": "575fcd3a3dc83543b54a1bfdaac20233a6b471a0",
+      "bytes": 658584
+    },
+    {
+      "path": "gp1/assets/menus/layers/g-police-hangar-reconstructed-v1.png",
+      "mode": "100644",
+      "oid": "4aeb92a8646da76c70e3bfc3425a37c33dfe930a",
+      "bytes": 843609
+    },
+    {
+      "path": "gp1/assets/menus/layers/g-police-mission-briefing-overlay-1448x1086-v1.png",
+      "mode": "100644",
+      "oid": "15e6815d33aabf215cd025d99d1a1e9defa05cf4",
+      "bytes": 552353
+    },
+    {
+      "path": "gp1/assets/menus/layers/g-police-mission-debriefing-overlay-1448x1086-v1.png",
+      "mode": "100644",
+      "oid": "cfc8b6ffe415ea0cb503a70baf244c1b021968e2",
+      "bytes": 644097
+    },
+    {
+      "path": "gp1/assets/menus/layers/loading/label.svg",
+      "mode": "100644",
+      "oid": "0e2e6f1456b9594771275adbc803524554ea9888",
+      "bytes": 321
+    },
+    {
+      "path": "gp1/assets/menus/layers/loading/logo.svg",
+      "mode": "100644",
+      "oid": "1e63360f3b1d6de1bb85c8a9875fa8bcb17cec58",
+      "bytes": 321
+    },
+    {
+      "path": "gp1/assets/menus/replacements/ChatGPT Image 31 Oct 2026, 13_48_57.png",
+      "mode": "100644",
+      "oid": "7ed26693855121e7a0a8abd83d7695a0647d1f14",
+      "bytes": 1924610
+    },
+    {
+      "path": "gp1/assets/menus/replacements/ChatGPT Image 31 Oct 2026, 14_12_14.png",
+      "mode": "100644",
+      "oid": "429ce963a1d1e04dccf66efbeadf0943b5b31405",
+      "bytes": 1824342
+    },
+    {
+      "path": "gp1/assets/menus/replacements/g-police-mission-briefing-1448x1086-v1.png",
+      "mode": "100644",
+      "oid": "1aaabfb6734df4ccf553f728ec9110672ebc7630",
+      "bytes": 979954
+    },
+    {
+      "path": "gp1/assets/menus/replacements/g-police-mission-debriefing-1448x1086-v1.png",
+      "mode": "100644",
+      "oid": "083dd28d2d7fd586c69de8255af1cf7a3f673631",
+      "bytes": 1008262
+    },
+    {
+      "path": "gp1/assets/menus/replacements/loading-artwork-1536x1024.png",
+      "mode": "100644",
+      "oid": "3eee90ed9c162f99eb99e5ed08ec3ef6f56a3e5c",
+      "bytes": 1478775
+    },
+    {
+      "path": "gp1/assets/menus/replacements/weapon-loadout-composite-1448x1086.png",
+      "mode": "100644",
+      "oid": "1fdcd740df795cd39185fff1db37dc82245622f2",
+      "bytes": 744203
+    },
+    {
+      "path": "gp1/assets/monitor/GPoliceMonitor.bin",
+      "mode": "100644",
+      "oid": "81e8a4a7489597e02f032afaa6ff2c566275536f",
+      "bytes": 9907949
+    },
+    {
+      "path": "gp1/assets/monitor/GPoliceMonitor.motion",
+      "mode": "100644",
+      "oid": "fd438275609a3020c66c30f8aa63e441228bbe11",
+      "bytes": 29384816
+    },
+    {
+      "path": "gp1/assets/monitor/crt shader research.odt",
+      "mode": "100644",
+      "oid": "d7e625789ace476f70b128289b210311652a8a9d",
+      "bytes": 50147
+    },
+    {
+      "path": "gp1/assets/monitor/g-police-hq-blind-artifacts-repaired-2773x1191.png",
+      "mode": "100644",
+      "oid": "e182a93c18097c3d7fc1821a7a26802b0735f4b5",
+      "bytes": 2350192
+    },
+    {
+      "path": "gp1/assets/monitor/headquarters-crt-loop.mp4",
+      "mode": "100644",
+      "oid": "256aadd4e6d2b5ea6d8d2f4bd08ec6d467ac8d41",
+      "bytes": 7904632
+    },
+    {
+      "path": "gp1/scripts/card_pictures.bin",
+      "mode": "100644",
+      "oid": "d60ca556211e7a5c6c561f37f957b64f6724b462",
+      "bytes": 1052771
+    },
+    {
+      "path": "gp1/src/SettingsTitles.bin",
+      "mode": "100644",
+      "oid": "f796419fd0d4d36a9ca2a63a09a4882de85e1af8",
+      "bytes": 786466
+    },
+    {
+      "path": "gp1/src/cockpit_extension_data.inc",
+      "mode": "100644",
+      "oid": "bc09ee9ac7b2eeeff3d58649f36685731477e0f8",
+      "bytes": 1883
+    },
+    {
+      "path": "gp1/src/render/weapon_fx_assets.h",
+      "mode": "100644",
+      "oid": "9ff051d2ff2f1f9b0dd23062ad3e39e6c3338901",
+      "bytes": 7092981
+    },
+    {
+      "path": "gp2/.local/subtitles/gp2.en.gps",
+      "mode": "100644",
+      "oid": "a7ac2fadb696658194cead8e020e9ed4b8a1d7a4",
+      "bytes": 132065
+    },
+    {
+      "path": "gp2/.local/ui/dispatch-room-v1/motion.bin",
+      "mode": "100644",
+      "oid": "9b13b9166276d4b6cb220eefea4491f8b12437c3",
+      "bytes": 67284409
+    },
+    {
+      "path": "gp2/.local/ui/loading-emblem-v1/7.bin",
+      "mode": "100644",
+      "oid": "fc3ba2d28aff0749c379ce7d197bc945d1763650",
+      "bytes": 6422176
+    },
+    {
+      "path": "gp2/.local/ui/loading-v1-e725877a0cfd46a7/12.bin",
+      "mode": "100644",
+      "oid": "ca11c96a99c627caf66ba1703dee09a4112c80ae",
+      "bytes": 28834120
+    },
+    {
+      "path": "gp2/.local/ui/loading-v1-e725877a0cfd46a7/13.bin",
+      "mode": "100644",
+      "oid": "7839ca54c542837044dea334079645b0ac2116d8",
+      "bytes": 28834120
+    },
+    {
+      "path": "gp2/.local/ui/loading-v1-e725877a0cfd46a7/14.bin",
+      "mode": "100644",
+      "oid": "e4d9759ae4fef6ca43f0a401e824522fa8d67181",
+      "bytes": 28834120
+    },
+    {
+      "path": "gp2/.local/ui/loading-v1-e725877a0cfd46a7/15.bin",
+      "mode": "100644",
+      "oid": "d97a14dc5f5f9fd4e58ff0e1bd0864851518f723",
+      "bytes": 28834120
+    },
+    {
+      "path": "gp2/.local/ui/loading-v1-e725877a0cfd46a7/16.bin",
+      "mode": "100644",
+      "oid": "24343cecc39af8f12124ea0c59c6b325f873e17e",
+      "bytes": 28834120
+    },
+    {
+      "path": "gp2/.local/ui/menu-scenes-v1/1273.bin",
+      "mode": "100644",
+      "oid": "396c94686e14096f08bb505e48895a9d55d34aea",
+      "bytes": 19659640
+    },
+    {
+      "path": "gp2/.local/ui/menu-scenes-v1/18.bin",
+      "mode": "100644",
+      "oid": "807c77ecec2a88d6abb2e316a9e2e39d62652035",
+      "bytes": 19659640
+    },
+    {
+      "path": "gp2/.local/ui/menu-scenes-v1/272.bin",
+      "mode": "100644",
+      "oid": "dd708cede9c72a021aad7071a3e29183d769d3d6",
+      "bytes": 19659640
+    },
+    {
+      "path": "gp2/.local/ui/menu-scenes-v1/273.bin",
+      "mode": "100644",
+      "oid": "d22fe70858e7dd6ff9e6c7265fb073b7b46999ee",
+      "bytes": 19659640
+    },
+    {
+      "path": "gp2/.local/ui/menu-scenes-v1/274.bin",
+      "mode": "100644",
+      "oid": "2ce629692a230f55bd532791e8f37028d7c1fa5c",
+      "bytes": 19659640
+    },
+    {
+      "path": "gp2/assets/fonts/GPAngularTest.ttf",
+      "mode": "100644",
+      "oid": "07563476e13627175d9d6a543c71e7b1b4e4456a",
+      "bytes": 11216
+    },
+    {
+      "path": "gp2/assets/fonts/GPBriefingWide.ttf",
+      "mode": "100644",
+      "oid": "ccf757b5f1c74d0da0b4df50eebce0895a839375",
+      "bytes": 11736
+    },
+    {
+      "path": "gp2/assets/fonts/GPHUDSegmentDigits.ttf",
+      "mode": "100644",
+      "oid": "617281118232447e2ca46ad2591d04dd61b589d2",
+      "bytes": 2892
+    },
+    {
+      "path": "gp2/assets/fonts/GPHudMaz.ttf",
+      "mode": "100644",
+      "oid": "59c44cf781a629347ef44d3e6f88585c3f8117c0",
+      "bytes": 12644
+    },
+    {
+      "path": "gp2/assets/fonts/GPInterfaceCondensed.ttf",
+      "mode": "100644",
+      "oid": "ae636935c833ca79222d25b9fc28f9b7bff5b59f",
+      "bytes": 45004
+    },
+    {
+      "path": "gp2/assets/fonts/GPMapKim.ttf",
+      "mode": "100644",
+      "oid": "1121503ca233b46f695d3e08ea2c57ff80ae1312",
+      "bytes": 14196
+    },
+    {
+      "path": "gp2/assets/fonts/GPMissionHeading.ttf",
+      "mode": "100644",
+      "oid": "260a3fbbd27e6b0a449fb6f89600881f5b4af149",
+      "bytes": 17664
+    },
+    {
+      "path": "gp2/assets/icons/gped.png",
+      "mode": "100644",
+      "oid": "cbb6352fa19269865ff17f5ee6b1b0988e12ca3c",
+      "bytes": 70478
+    },
+    {
+      "path": "gp2/assets/icons/gpolice-woj.bmp",
+      "mode": "100644",
+      "oid": "3e611087ac800b841e6066bbdef6cc8ed3b8e6b7",
+      "bytes": 262266
+    },
+    {
+      "path": "gp2/assets/icons/gpolice-woj.png",
+      "mode": "100644",
+      "oid": "78908bfed59d5fc8312ea61d6c9e539428f7edc1",
+      "bytes": 59840
+    },
+    {
+      "path": "gp2/assets/monitor/dispatch-crt-loop.mp4",
+      "mode": "100644",
+      "oid": "42a851a07bc6d09745041eeabc49944cc8918e4d",
+      "bytes": 14227504
+    },
+    {
+      "path": "gp2/docs/images/dispatch-console-deck-final.png",
+      "mode": "100644",
+      "oid": "aa656bde4fe8104980cb6e98ed7a5f6fbbe9ebf1",
+      "bytes": 7907834
+    },
+    {
+      "path": "gp2/native/mission/hit_part_art.inc",
+      "mode": "100644",
+      "oid": "61d5ec08e64dc25c13d353606f33fa5e4a5262d9",
+      "bytes": 157774
+    },
+    {
+      "path": "gp2/native/mission/jet_art.inc",
+      "mode": "100644",
+      "oid": "47810c06271468790facb20b362b515e45bee360",
+      "bytes": 333049
+    },
+    {
+      "path": "gp2/native/mission/wave_shell_assets.inc",
+      "mode": "100644",
+      "oid": "c2bdf20bcce67fc4da82dee5af6bb5177e34301c",
+      "bytes": 369958
+    },
+    {
+      "path": "shared/FireArt.bin",
+      "mode": "100644",
+      "oid": "54fe65156397eaebb1b42a1c4d266cace6312a9e",
+      "bytes": 452593
+    },
+    {
+      "path": "shared/SettingsFont.bin",
+      "mode": "100644",
+      "oid": "63af0dede557ec73bb61c63ecf850da3770ab77c",
+      "bytes": 442472
+    },
+    {
+      "path": "shared/hud_glyphs.h",
+      "mode": "100644",
+      "oid": "0ffe86c67a65f1741dc6122b4fa2233f411b0cef",
+      "bytes": 5329
+    }
+  ]
+}

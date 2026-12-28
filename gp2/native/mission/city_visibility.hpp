@@ -72,7 +72,8 @@ public:
     unsigned leaf_triangles() const {return leaf_triangles_;}
 
     const std::vector<CityVertexRange>& select(const std::array<double,16>& view,
-                                               const std::array<double,16>& projection) const {
+                                               const std::array<double,16>& projection,
+                                               Vec3 anchor={},double radius=0,double stretch=1) const {
         // Pull the six clip inequalities (w +/- x, y, z >= 0) into world space.
         // A box is outside only if even its most positive corner fails a plane.
         std::array<std::array<double,4>,6> planes{};
@@ -86,6 +87,13 @@ public:
             plane[3]+=256*(std::abs(plane[0])+std::abs(plane[1])+std::abs(plane[2]));
         }
         auto outside=[&](const Box& box) {
+            // Furthest. Test the nearest point, keeping every box which
+            // straddles the boundary. Only the lattice stretches altitude.
+            if(radius>0) {
+                const auto gap=[&](int i,double x){return std::max({0.,box.low[i]-x,x-box.high[i]});};
+                const double x=gap(0,anchor.x),y=gap(1,anchor.y)*stretch,z=gap(2,anchor.z);
+                if(x*x+y*y+z*z>=radius*radius)return true;
+            }
             return std::any_of(planes.begin(),planes.end(),[&](const auto& plane) {
                 double support=plane[3];
                 for(int axis=0;axis<3;++axis)

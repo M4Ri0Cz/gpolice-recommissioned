@@ -24,6 +24,12 @@ void gp_controls_strafe_replay_direction(int d){(void)d;}
 int gp_camera_tools_timestopped(void){return 0;}
 void gp_camera_tools_playback_paused(int p){(void)p;}
 void gp_camera_tools_playback(int p){(void)p;}
+/* Offline film capture is unavailable on Windows. The ordinary journal
+ * lifecycle must never change the camera's film lens. */
+void gp_camera_tools_film_lens(unsigned mm){
+    fprintf(stderr,"Unexpected camera film lens request: %u\n",mm);
+    exit(1);
+}
 void gp_demo_bar_reset(void){}
 int gp_demo_bar_input(const uint8_t k[256],const struct gp_input_sample *s,int f,unsigned g){(void)k;(void)s;(void)f;(void)g;return 0;}
 int gp_camera_tools_input(uint32_t *m,const uint8_t k[256],const struct gp_input_sample *s,int f,unsigned g){(void)m;(void)k;(void)s;(void)f;(void)g;return 0;}

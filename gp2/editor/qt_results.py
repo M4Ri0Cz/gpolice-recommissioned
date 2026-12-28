@@ -6,9 +6,10 @@ from time import monotonic
 from PySide6.QtCore import QTimer
 
 from libraries import config_path
-from media import PC_ROOT, PC_DATA, GP2_BINARY, CUE, ROOT, PcArchive
+from media import pc_snapshot, PC_ROOT, PC_DATA, GP2_BINARY, CUE, ROOT, PcArchive
 from pal_disc import data_track
 from qt_common import label
+import players
 
 
 def digest(value):
@@ -17,8 +18,8 @@ def digest(value):
 
 
 def dependencies():
-    paths=[config_path(), CUE, GP2_BINARY, ROOT/"build/WOJMonitor.bin",
-           PC_ROOT/"build/gpolice-native", PC_ROOT/"local/original-v2.gpn"]
+    paths=[config_path(), CUE, GP2_BINARY, players.binary("custom"), ROOT/"build/WOJMonitor.bin",
+           players.binary("gp1"), pc_snapshot()]
     paths.extend(PC_DATA/name for name in ("RES.RDI","RES.RDA",*PcArchive.containers))
     try:
         paths.append(data_track(CUE))
@@ -39,6 +40,7 @@ class Result:
 
     def __init__(self,h,serial,playing):
         self.base=h.p
+        self.project_revision=h.projects.folder.raw if h.projects.folder else None
         self.serial=serial
         self.playing=playing
         self.temporary=playing is not None and playing is not h.p
@@ -52,6 +54,11 @@ class Result:
         self.started=monotonic()
         self.ms={}
         self.closed=False
+        self.player=self.observed=None
+        self.opened=getattr(h,"opened",None)
+        self.effective=""
+        self.player_id=""
+        self.pinned=False
 
     def advance(self,n):
         if self.closed:
@@ -67,13 +74,24 @@ class Result:
         self.closed=True
 
     def current(self,h,stamp=None):
-        return (h.p is self.base and not h.script.document().isModified() and
+        return (self.project_revision == (h.projects.folder.raw if h.projects.folder else None) and
+                h.p is self.base and not h.script.document().isModified() and
+                (not self.player or not self.player.original or
+                 (players.origin(h.path)==self.opened and players.verified(h.p,self.opened))) and
                 (stamp if stamp is not None else dependencies())==self.deps and (self.playing is None or self.settings==digest(h.graphics)))
 
     def describe(self,h,stamp=None):
         state="" if self.current(h,stamp) else "Historical · "
         fields=" · ".join(f"{name} {v}" for name,v in zip(self.stages,self.values))
-        return f"{state}{self.prefix}{self.kind} #{self.serial} · {self.rev[:10]} · {fields}"
+        detail=""
+        if self.player:
+            mark="observed" if self.observed else "selected"
+            version=" · "+self.opened[3][:12] if self.opened and self.player.original else ""
+            detail=(f" · {mark} {self.player.build.path.name} {self.player_id}{version}"
+                    + (" · pinned" if self.pinned else " · automatic"))
+        if self.effective:
+            detail += " · " + self.effective
+        return f"{state}{self.prefix}{self.kind} #{self.serial} · {self.rev[:10]} · {fields}{detail}"
 
 
 class Results:
@@ -128,8 +146,20 @@ class Results:
             run.advance(2)
         if run.count<3 and (h.run_dir/"built").is_file():
             run.advance(3)
-        if h.surface.window_id:
+        if h.debug.observed:
+            run.observed=h.debug.observed
             run.advance(4)
+        if run.observed and not run.effective and h.logfile.exists():
+            with h.logfile.open("rb") as stream:
+                lines=stream.read(131072).decode(errors="replace").splitlines()
+            if any("[graphics] Bloom:" in line for line in lines) or h.debug.data:
+                run.effective=" · ".join(line[11:].split(";")[0].split(" (")[0] for line in lines
+                    if line.startswith(("[graphics] Effects:", "[graphics] Haze:", "[graphics] Bloom:",
+                                        "[graphics] Gamma correction:", "[graphics] View depth:",
+                                        "[graphics] GPed animation step", "[shadows] ")))
+                for line in lines:
+                    if line.startswith("[graphics] OpenGL ") and "; anti-aliasing " in line:
+                        run.effective += " · "+line.partition("; ")[2]
         if h.debug.data:
             run.advance(5)
             result=h.debug.data.get("result")

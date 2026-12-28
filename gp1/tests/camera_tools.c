@@ -1,6 +1,7 @@
 /* Native adapter contract against the real portable host call machinery.
  * Three tiny test callees stand in for the original camera routines; no game
  * executable, asset files, window or audio device is opened. */
+#include "demo_film.h"
 #include "host.h"
 #include "win32hle.h"
 #include "camera_tools.h"
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+static unsigned expected_focal=1600;
 static unsigned projected,selected,recentered,order,stops,resumes;
 static unsigned expected_view=2;
 static void stop_clock(void) {++stops;++MEM32(0x525120);}
@@ -26,7 +28,7 @@ static void dirty_cpu(void) {
     for(unsigned i=0;i<8;++i){g_st[i]=0;g_st_i64[i]=0;g_mm[i]=0;}
     memset(g_xmm,0,sizeof g_xmm);
 }
-static void project(void) {assert(MEM32(0x541d28)==1600);++projected;dirty_cpu();}
+static void project(void) {assert(MEM32(0x541d28)==expected_focal);++projected;dirty_cpu();}
 static void select_cockpit(void) {assert(g_eax==expected_view&&order++==0);MEM32(0x531184)=g_eax;++selected;dirty_cpu();}
 static void recenter(void) {assert(order++==1);++recentered;dirty_cpu();}
 const recomp_dispatch_entry_t recomp_dispatch_table[]={
@@ -143,6 +145,10 @@ int main(void) {
     gp_camera_tools_playback_paused(1);gp_camera_tools_playback(0);
     assert(resumes==4&&MEM32(0x525120)==1&&!gp_camera_tools_timestopped());
     assert(!memcmp(source,hle_ptr(position),sizeof source));
+    MEM32(0x531938)=1920;MEM32(0x541d28)=1600;
+    expected_view=1;expected_focal=4533;order=0;
+    gp_camera_tools_film_lens(85);assert(order==2&&MEM32(0x541d28)==4533);
+    expected_focal=1600;gp_camera_tools_film_lens(0);assert(MEM32(0x541d28)==1600);
     check_cpu();mach_leave();
     puts("PASS: native camera render copies, aircraft source preservation, input ownership, HUD/pause gates, FOV projection call, cockpit return, held-input release, teardown, playback attached look/view/freecamera, independent timeline, reversible HUD, real host CPU/x87/SSE preservation");
     return 0;

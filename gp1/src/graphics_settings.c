@@ -24,7 +24,7 @@ const GPGraphicsOption gp_graphics_options[GP_GRAPHICS_COUNT]={
  {"Anti-Aliasing","Graphics","AntiAliasing","off|smaa|msaa2|msaa4","Off|SMAA|MSAA 2x|MSAA 4x","Smooths world edges. The menu remains sharp.",0,0},
  {"Texture Filtering","Graphics","TextureFilteringMode","nearest|bilinear-original|bilinear-sharp|trilinear|anisotropic2|anisotropic4","Nearest|Bilinear (Original)|Bilinear (Sharp)|Trilinear|Anisotropic 2x|Anisotropic 4x","Enhanced filters keep sharp magnification; trilinear and anisotropic use mipmaps.",0,0},
  {"Gamma Correction","Graphics","GammaCorrection","-4|-3|-2|-1|normal|+1|+2|+3|+4|+5|+6|+7|+8|+9|+10","-4|-3|-2|-1|Normal|+1|+2|+3|+4|+5|+6|+7|+8|+9|+10","Original texture gamma. Takes effect on the next mission load.",0,0},
- {"View Depth","Camera","ViewDepth","near|mid|far|very-far|further","Near|Mid|Far|V. Far|Further","Further extends the original range. Remembered while draw distance is unlocked.",0,0},
+ {"View Depth","Camera","ViewDepth","near|mid|far|very-far|further|furthest","Near|Mid|Far|V. Far|Further|Furthest","Furthest scales to the dome and fades the far skyline. Unlocked overrides this.",0,0},
  {"Bloom","Bloom","Enabled","false|true","Off|On","Selective glow on approved world materials and interface elements.",0,0},
  {"Bloom Intensity","Bloom","Strength",NULL,NULL,"Remembered while Bloom is Off.",0,100},
  {"Shadows","Shadows","Setting","0|1|2|3|4|5","Off|Original|Low|Medium|High|Extreme","Original retains authored shadows. Enhanced tiers add progressively more casters.",0,0},
@@ -33,7 +33,7 @@ const GPGraphicsOption gp_graphics_options[GP_GRAPHICS_COUNT]={
  {"Traffic Density","Graphics","TrafficDensity","low|medium|high","Low|Medium|High","Original traffic budget. Takes effect on the next mission load.",0,0},
  {"Lensflare","Graphics","Lensflare","false|true","Off|On","Uses the original lens flare effect.",0,0},
  {"Animated Textures","Graphics","AnimatedTextures","low|normal|high|extreme","Low|Normal|High|Extreme","Uses the original animation and advert selection for each tier.",0,0},
- {"Effects","Graphics","Effects","original|low|medium","Original|Low|Medium","Low draws weapon fire as animated 3D shapes with sparks and trails. Medium adds glare and cast light.",0,0},
+ {"Effects","Graphics","Effects","original|low|medium|high","Original|Low|Medium|High","Low draws weapon fire as animated 3D shapes with sparks and trails. Medium adds glare and cast light. High adds soft smoke edges and the dome pulse.",0,0},
  {"HUD","HUD","Style","original|hd","Original|HD","Changes HUD artwork and text when you apply settings.",0,0},
  {"Menus","Frontend","Style","original|hd-4x3|recommissioned","Original|HD 4:3|Recommissioned","Changes artwork, fonts and monitor presentation when you apply settings.",0,0},
  {"Full Detail","Graphics","FullDetail","false|true","Off|On","Keep full world detail in flight.",0,0},
@@ -59,11 +59,12 @@ static int choice_available(const GPConfig *c,int row,int choice){
  if(row==GP_GRAPHICS_FILTER && choice>=4)return max_anisotropy>=(choice==4?2:4);
  if(row==GP_GRAPHICS_AA && choice>=2)return choice==2?sample2:sample4;
  if(row==GP_GRAPHICS_HAZE && choice==2)return atmospheric_available(c);
+ if(row==GP_GRAPHICS_VIEW && choice==5)return atmospheric_available(c);
  /* HD presentation: its packs and, for Recommissioned, the OpenGL 3.0+ renderer
   * (docs/GRAPHICS-MENU.md#hd-presentation). */
  if(row==GP_GRAPHICS_HUD || row==GP_GRAPHICS_MENUS)return !gp_config_presentation_unavailable(c,row==GP_GRAPHICS_MENUS,choice,NULL,0);
  if(!gp_config_legacy_renderer(c))return 1;
- return !(row==GP_GRAPHICS_AA && choice==1) && !(row==GP_GRAPHICS_MENUS && choice==2) && !(row==GP_GRAPHICS_EFFECTS && choice==2);
+ return !(row==GP_GRAPHICS_AA && choice==1) && !(row==GP_GRAPHICS_MENUS && choice==2) && !(row==GP_GRAPHICS_EFFECTS && choice>=2);
 }
 int gp_graphics_preset(GPConfig *c,int p){
  if(!c||p<0||p>4)return 0;
@@ -76,8 +77,8 @@ int gp_graphics_preset(GPConfig *c,int p){
  char value[8];snprintf(value,sizeof value,"%d",p+1);set(c,"Shadows","Setting",value);
  set(c,"Graphics","Haze",p>=3&&atmospheric_available(c)?"atmospheric":"original");set(c,"Graphics","TrafficDensity","high");
  set(c,"Graphics","Lensflare","true");set(c,"Graphics","AnimatedTextures","extreme");
- /* Medium needs the full renderer (docs/WEAPON-EFFECTS.md#setting). */
- set(c,"Graphics","Effects",!p?"original":p==1||gp_config_legacy_renderer(c)?"low":"medium");
+ /* Medium and High need the full renderer (docs/WEAPON-EFFECTS.md#setting). */
+ set(c,"Graphics","Effects",!p?"original":p==1||gp_config_legacy_renderer(c)?"low":p==2?"medium":"high");
  set(c,"HUD","Style",p?"hd":"original");set(c,"Frontend","Style",p?(gp_config_legacy_renderer(c)?"hd-4x3":"recommissioned"):"original");
  set(c,"Graphics","FullDetail",p?"true":"false");set(c,"Camera","UnlockedDrawDistance","false");
  set(c,"Graphics","Preset",gp_graphics_presets[p]);gp_config_resolve(c);return 1;
@@ -93,6 +94,14 @@ int gp_graphics_identify(const GPConfig *c){
 int gp_graphics_disabled(const GPConfig *c,int row){return ((row==GP_GRAPHICS_HUD||row==GP_GRAPHICS_MENUS)&&gp_config_presentation_unavailable(c,row==GP_GRAPHICS_MENUS,1,NULL,0))||(row==GP_GRAPHICS_AA && gp_config_legacy_renderer(c) && !sample2 && !sample4)||((row==GP_GRAPHICS_BLUR || row==GP_GRAPHICS_BLOOM || row==GP_GRAPHICS_BLOOM_STRENGTH) && gp_config_legacy_renderer(c))||(row==GP_GRAPHICS_VIEW&&gp_config_int(c,"Camera","UnlockedDrawDistance"))||(row==GP_GRAPHICS_BLOOM_STRENGTH&&!gp_config_int(c,"Bloom","Enabled"))||(row==GP_GRAPHICS_BLUR_INTENSITY&&(gp_config_legacy_renderer(c)||strcmp(gp_config_string(c,"Graphics","BlurMode"),"remastered")))||(row==GP_GRAPHICS_SHADOW_OPACITY&&gp_config_int(c,"Shadows","Setting")<2);}
 int gp_graphics_hint(const GPConfig *c,int row,char *out,size_t size){
  if(size)*out=0;
+ if(row==GP_GRAPHICS_VIEW&&!atmospheric_available(c)){
+  if(size)snprintf(out,size,"Furthest needs the atmospheric shader and is unavailable.");
+  return 1;
+ }
+ if(row==GP_GRAPHICS_EFFECTS&&gp_config_legacy_renderer(c)){
+  if(size)snprintf(out,size,"Medium and High need OpenGL 3.0.");
+  return 1;
+ }
  if(row!=GP_GRAPHICS_HUD && row!=GP_GRAPHICS_MENUS)return 0;
  const int menus=row==GP_GRAPHICS_MENUS;
  for(int choice=1;choice<=(menus?2:1);choice++)if(gp_config_presentation_unavailable(c,menus,choice,out,size))return 1;

@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 /* ThinkPad T43 benchmark: per-frame log and scripted keyboard input.
  * See docs/T43-BENCHMARK.md for the formats and how play.sh bench uses them.
  *
@@ -6,7 +7,9 @@
  * input reaches the game exactly as a keyboard would: through SDL's event
  * watch (DirectInput state in dinput.c) and the queued window messages. It
  * only reads presentation state; it never writes game memory. */
+#include "demo_film.h"
 #include "bench_input.h"
+#include "camera_tools.h"
 #include "render/native_render.h"
 #include "render/movie_frame.h"
 #include "win32hle.h"
@@ -22,6 +25,8 @@ typedef struct { step_kind kind; SDL_Scancode key; unsigned ms, every, timeout; 
 static step steps[MAX_STEPS];
 static unsigned step_count;
 static FILE *frames,*completion,*states;
+static int world_gpu_column; /* GP_SURFACE_TIMERS: the frame log has world_gpu_ms */
+static int surface_state_column; /* GP_SURFACE_ALTERNATE: surface_state, and world_gpu_state with the timers */
 static SDL_atomic_t section_index,game_frames,menu_frames,window_id,started,failed;
 static SDL_atomic_t last_movie_ms,last_menu_ms;
 /* World waits (until-no-world, until-world): a game frame "draws the world"
@@ -196,17 +201,18 @@ timeout:
 }
 
 static void capture(const step *s){
-    const char *dir=getenv("GP_BENCH_CAPTURE_DIR");
-    if(!dir||!*dir){fprintf(stderr,"[bench] capture %s skipped: GP_BENCH_CAPTURE_DIR is not set\n",s->name);return;}
+    char *dir=gp_host_getenv_path("GP_BENCH_CAPTURE_DIR");
+    if(!dir||!*dir){free(dir);fprintf(stderr,"[bench] capture %s skipped: GP_BENCH_CAPTURE_DIR is not set\n",s->name);return;}
     gp_render_info info;
     if(!gp_render_get_info(&info)||info.drawable_width<=0||info.drawable_height<=0){
-        fprintf(stderr,"[bench] capture %s failed: no presented frame\n",s->name);return;
+        free(dir);fprintf(stderr,"[bench] capture %s failed: no presented frame\n",s->name);return;
     }
     size_t bytes=(size_t)info.drawable_width*(size_t)info.drawable_height*3;
     uint8_t *pixels=malloc(bytes);
-    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(pixels);fprintf(stderr,"[bench] capture %s failed: readback: %s\n",s->name,gp_render_error());return;}
+    if(!pixels||!gp_render_read_rgb(pixels,bytes)){free(dir);free(pixels);fprintf(stderr,"[bench] capture %s failed: readback: %s\n",s->name,gp_render_error());return;}
     char path[1024];FILE *f=NULL;
-    if(snprintf(path,sizeof path,"%s/%s.ppm",dir,s->name)<(int)sizeof path)f=fopen(path,"wb");
+    if(snprintf(path,sizeof path,"%s/%s.ppm",dir,s->name)<(int)sizeof path)f=gp_host_fopen(path,"wb");
+    free(dir);
     int ok=f&&fprintf(f,"P6\n%d %d\n255\n",info.drawable_width,info.drawable_height)>0&&fwrite(pixels,1,bytes,f)==bytes;
     if(f&&fclose(f))ok=0;
     free(pixels);
@@ -271,7 +277,19 @@ uint32_t gp_bench_import(const char *name){
     return step_ms&&!strcmp(name,"timeGetTime")?hle_resolve("GPBench.timeGetTime"):0;
 }
 
+static const double *film_focus(void){
+    const GPFilmRow *r=gp_film_view();
+    return r&&r->probe?r->focus:NULL;
+}
 static void presented(const gp_render_present_sample *p){
+    if(gp_film_view() && !p->startup && p->phase==GP_RENDER_GAME){
+        gp_render_info display;
+        if(!gp_render_get_info(&display))gp_film_fail("missing drawable");
+        if(gp_film_present(gp_render_read_rgb,display.drawable_width,display.drawable_height,gp_render_film_visibility())){
+            gp_camera_tools_film_lens(0);
+            quit_game();
+        }
+    }
     {int pending=SDL_AtomicSet(&capture_pending,0);if(pending&&!p->startup)capture(&steps[pending-1]);
      else if(pending)SDL_AtomicSet(&capture_pending,pending);}
     if(step_ms){SDL_AtomicAdd(&virtual_ms,(int)step_ms);SDL_AtomicSet(&reads_since_present,0);}
@@ -325,6 +343,16 @@ static void presented(const gp_render_present_sample *p){
     } else fputs(",,,,,,,,",frames);
     /* GPU stencil casters drawn and the screen-disjoint groups they formed. */
     fprintf(frames,",%llu,%llu",casters-previous_casters,groups-previous_groups);
+    if(world_gpu_column){
+        double gpu_ms=0;
+        if(gp_render_world_gpu_ms(&gpu_ms)>0){
+            fprintf(frames,",%.4f",gpu_ms);
+            if(surface_state_column)fprintf(frames,",%d,%llu",gp_render_world_gpu_state(),
+                (unsigned long long)gp_render_world_gpu_frame());
+        }else fputs(surface_state_column?",,,":",",frames);
+        if(surface_state_column)fprintf(frames,",%llu",(unsigned long long)gp_render_surface_frame());
+    }
+    if(surface_state_column)fprintf(frames,",%d",gp_render_surface_state());
     row_open=1;row_ready=p->ready;
     previous_end=p->swap_end;previous_draws=draws;previous_triangles=triangles;previous_packets=packets;
     previous_casters=casters;previous_groups=groups;
@@ -333,7 +361,7 @@ static void presented(const gp_render_present_sample *p){
 }
 
 static int parse(const char *path){
-    FILE *f=fopen(path,"r");
+    FILE *f=gp_host_fopen(path,"r");
     if(!f){fprintf(stderr,"[bench] cannot read %s\n",path);return 0;}
     char line[256];unsigned number=0;
     while(fgets(line,sizeof line,f)){
@@ -370,28 +398,34 @@ static int parse(const char *path){
 }
 
 void gp_bench_configure(void){
-    const char *log=getenv("GP_FRAME_LOG"),*script=getenv("GP_BENCH_INPUT"),*step=getenv("GP_BENCH_STEP_MS"),*pace_env=getenv("GP_BENCH_PACE_MS");
-    const char *completed_path=getenv("GP_BENCH_COMPLETION_LOG"),*state_path=getenv("GP_BENCH_STATE_LOG");
+    char *log=gp_host_getenv_path("GP_FRAME_LOG"),*script=gp_host_getenv_path("GP_BENCH_INPUT");
+    const char *step=getenv("GP_BENCH_STEP_MS"),*pace_env=getenv("GP_BENCH_PACE_MS");
+    char *completed_path=gp_host_getenv_path("GP_BENCH_COMPLETION_LOG"),*state_path=gp_host_getenv_path("GP_BENCH_STATE_LOG");
     if(completed_path&&*completed_path){
-        completion=fopen(completed_path,"w");if(!completion){perror(completed_path);exit(2);}
+        completion=gp_host_fopen(completed_path,"w");if(!completion){perror(completed_path);exit(2);}
         fputs("section,frames,ticks,game_ms,drain_ms,complete\n",completion);
     }
     if(state_path&&*state_path){
-        states=fopen(state_path,"w");if(!states){perror(state_path);exit(2);}
+        states=gp_host_fopen(state_path,"w");if(!states){perror(state_path);exit(2);}
         fputs("frame,section,sim_ms,mission,valid,x,y,z,m0,m1,m2,m3,m4,m5,m6,m7,m8\n",states);
     }
     if(completion||states)atexit(gp_bench_shutdown);
+    /* GP_SURFACE_TIMERS=1 adds the world's GPU time (docs/SURFACE-SHADING.md#timers). */
+    {const char *timers=getenv("GP_SURFACE_TIMERS");world_gpu_column=timers&&!strcmp(timers,"1");}
+    /* GP_SURFACE_ALTERNATE=N adds each frame's surface state (docs/SURFACE-SHADING.md#alternate). */
+    surface_state_column=gp_render_surface_alternate_frames()>0;
     snprintf(sections[0],NAME,"-");
     frequency=SDL_GetPerformanceFrequency();
     if(completion)fprintf(stderr,"[bench] completion counter frequency=%llu\n",(unsigned long long)frequency);
     if(log&&*log){
-        frames=fopen(log,"w");
+        frames=gp_host_fopen(log,"w");
         if(!frames)fprintf(stderr,"[bench] cannot write the frame log %s\n",log);
         else{
             setvbuf(frames,NULL,_IOFBF,1<<16);
             fprintf(frames,"frame,phase,movie,section,present_ms,interval_ms,work_ms,throttle_ms,swap_ms,draws,triangles,packets,"
                    "part_begin_ms,part_bridge_ms,part_draw_ms,part_shadows_ms,part_overlay_ms,part_gpu_ms,part_engine_ms,timing_clock_ms,"
-                   "shadow_casters,shadow_groups,shown_ms\n");
+                   "shadow_casters,shadow_groups,%s%s%sshown_ms\n",world_gpu_column?"world_gpu_ms,":"",
+                   world_gpu_column&&surface_state_column?"world_gpu_state,world_gpu_frame,surface_frame,":"",surface_state_column?"surface_state,":"");
             atexit(close_log);
             fprintf(stderr,"[bench] frame log: %s\n",log);
         }
@@ -412,5 +446,7 @@ void gp_bench_configure(void){
         pace_ms=(unsigned)v;
         fprintf(stderr,"[bench] wall-clock pace: %u ms nominal gameplay interval (not for timing)\n",pace_ms);
     }
-    if(frames||step_count||step_ms)gp_render_present_hook(presented);
+    if(gp_film_configure())gp_render_film_probe(film_focus);
+    if(frames||step_count||step_ms||gp_film_requested())gp_render_present_hook(presented);
+    free(log);free(script);free(completed_path);free(state_path);
 }

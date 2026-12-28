@@ -1,4 +1,5 @@
 #include "../flight_geometry.hpp"
+#include "../steering.hpp"
 #include <cstdlib>
 #include <iostream>
 
@@ -125,7 +126,28 @@ void combat() {
 }
 } // namespace
 
-int main() {
+// The Corsair's SONIC and the Raptor's BBQ-ROCKET fire the same missiles; their hits tell whose they were (presentation only).
+// A Raptor moves only over a retail city, so a Venom's rocket stands for every craft that is no Corsair. Both
+// move by the disc's trigonometry tables: a mission cache's steering.bin, the program's argument.
+void sonic_or_bbq(const char* path) {
+    const auto tables=load_steering_tables(path);
+    for(const bool corsair:{true,false}) {
+        Flight f;f.spawn({0,6000,0},0);f.inventory.configure(corsair?953:3365);f.inventory.slots.fill(50);f.inventory.secondary=corsair?4:2;
+        FlightWorld w;w.space=corsair;w.math_tables=&tables;
+        for(const int type:{11,12,15}){MissileProfile p;p.launch_speed=p.cruise=60000;p.urban_life=p.space_life=4000;p.damage=100;w.weapon_assets.missiles[type]=p;}
+        w.solids.push_back({{-50000,-50000,30000},{50000,50000,30001}});
+        int seen[2]{};bool right=true;FlightInput i;i.secondary_fire=true;
+        for(int field=0;field<100;++field) {
+            f.step(.02,i,w);if(field==30)i.secondary_fire=false;
+            for(const auto& hit:f.impacts)if(hit.weapon==FlightWeapon::missile){++seen[hit.type==12];right=right && hit.from_corsair==corsair;}
+        }
+        check(right && (corsair?seen[0]>=2 && seen[1]>=1:seen[0]>=1),corsair?"a SONIC's hits are a Corsair's":"another craft's are not");
+    }
+}
+
+int main(int argc,char** argv) {
+    if(argc>1)sonic_or_bbq(argv[1]);
+    else std::cout << "without a steering.bin: whose a SONIC's and a BBQ-ROCKET's hits are was not checked\n";
     flight_trace();
     timing_and_steering();
     sweeps();

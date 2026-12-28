@@ -25,6 +25,9 @@ typedef struct {
     float emission_gain; /* Explicit source-classified plain face; never inferred from brightness. */
     float ui_emission_gain; /* Explicit HUD/menu primitive; zero excludes. */
     int world_haze; /* Transparent projected world draw; never HUD/cockpit. */
+    int dome_lattice; /* Additive dome-lattice panel, raised in the dome scope (gp_render_dome_scope). */
+    int lamp_surface; /* Only set by the relief trial. 1 ground, 2 building piece. */
+    int glare_engine; /* A craft engine jet's hot layer: its glare has its own rectangle (bloom_pass.inc, 21 December 2026). */
 } gp_render_material;
 typedef enum { GP_RENDER_NEAREST, GP_RENDER_BILINEAR, GP_RENDER_CRISP, GP_RENDER_SHARP_BILINEAR } gp_render_filter;
 typedef enum { GP_RENDER_ASPECT_AUTO, GP_RENDER_ASPECT_4_3,
@@ -119,6 +122,9 @@ typedef struct {
      * Zero when unknown. */
     uint64_t shown_previous;
 } gp_render_present_sample;
+/* Register before creating the GL thread. Output composition happens on
+ * the context owner, after the final blit and before the swap. */
+void gp_render_output_hook(void (*draw)(int,int),int (*refresh)(void));
 void gp_render_present_hook(void (*hook)(const gp_render_present_sample *sample));
 /* Frame parts for the benchmark frame log (GP_FRAME_PARTS=off|cpu|finish,
  * docs/FRAME-PARTS.md). CPU ticks spent in each part since the previous
@@ -171,6 +177,8 @@ typedef struct {
     int32_t craft[3];
     int16_t craft_basis[9],craft_low[3],craft_high[3];
 } gp_shutter_pose;
+void gp_render_film_probe(const double *(*focus)(void));
+int gp_render_film_visibility(void);
 void gp_render_shutter_enable(int enabled);
 /* [Graphics] BlurIntensity, 10..100: the Remastered trails' length in percent
  * of the longest (100 doubles the 10 December 2026 blur). */
@@ -199,11 +207,43 @@ enum { GP_RENDER_FX_LIGHTS=16 };
 typedef struct { float position[3],radius,rgb[3]; } gp_render_fx_light;
 typedef struct { float origin_x,origin_y,focal_x,focal_y,near_z,far_z,axis[3]; } gp_render_fx_view;
 void gp_render_fx_glare_enable(int enabled);
+/* The threshold of the craft engine jets' own glare pass (bloom_pass.inc; weapon_fx.c sets its
+ * ENGINE_GLARE_CUT when the effects are configured, 21 December 2026, verdict 3). The weapons' pass keeps its own. */
+void gp_render_fx_engine_glare_cut(float cut);
 void gp_render_fx_lights_enable(int enabled);
 int gp_render_fx_lights_available(void);
 int gp_render_fx_lights(const gp_render_fx_view *view,const gp_render_fx_light *lights,unsigned count);
 /* Optional R8 mask follows the original texture UVs; NULL means full image. */
 int gp_render_texture_emission(uint32_t handle,float gain,const uint8_t *mask,size_t bytes);
+/* Surface class (shared/surface_shading.h) of a newly registered texture, from
+ * src/render/surface_catalog.h; ignored by the legacy renderer (docs/SURFACE-SHADING.md). */
+int gp_render_texture_surface(uint32_t handle,int surface_class);
+/* GP_SURFACE_TIMERS=1: the next available GPU time of a game frame's world drawing, in ms.
+ * Returns 1 with a new result, 0 without one since the last call, -1 when the timers are off. */
+int gp_render_world_gpu_ms(double *ms);
+/* Surface shading, stage 1 (docs/SURFACE-SHADING.md). The Effects level the
+ * options apply (0 original, 1 low, 2 medium), taking effect at the next
+ * frame. GP_SURFACE_ALTERNATE: its number of game frames (0 unset), the
+ * state of the frame being drawn or just presented and the state of the
+ * frame that issued the last world_gpu_ms result (1 on, 0 off, -1 when the
+ * switch is unset). gp_render_surface_lamps: the map light's CPU path runs
+ * in this frame (src/render/surface_lamps.c). */
+void gp_render_surface_level(int level);
+/* The game clock in milliseconds, once a game frame: it stops on pause, and the dome pulse with it. */
+void gp_render_surface_clock(uint32_t ms);
+int gp_render_surface_alternate_frames(void);
+int gp_render_surface_state(void);
+int gp_render_world_gpu_state(void);
+/* Game presentation number that issued the last complete timer result. */
+uint64_t gp_render_world_gpu_frame(void);
+int gp_render_surface_lamps(void);
+uint64_t gp_render_surface_frame(void);
+/* The world draws that follow are faces the map light gave corner colours:
+ * they ignore the flat-shading request (other world faces keep it). */
+void gp_render_surface_corners(int on);
+int gp_render_surface_relief(void);
+unsigned gp_render_surface_generation(void);
+void gp_render_surface_mask(const uint8_t *pixels,int width,int height,int x,int z,int pitch);
 /* Separate reviewed interface source; never enables world emission. */
 int gp_render_texture_ui_emission(uint32_t handle,float gain);
 int gp_render_world_effects_begin(void);
@@ -268,6 +308,10 @@ int gp_render_texture_size(uint32_t texture,int *width,int *height);
 uint32_t gp_render_atlas_rgba(int size,int levels,const uint8_t fill[4]);
 /* Replaces a width x height block of one level of an atlas at (x, y). */
 int gp_render_atlas_update(uint32_t texture,int level,int x,int y,int width,int height,const uint8_t *pixels);
+/* A texture of our own fire (fx_card.h): RGBA8 with every mipmap level given, sides powers of two, always filtered
+ * smoothly and clamped, whatever Texture Filtering says. Drawn additively it takes its material's emission_gain,
+ * and consecutive packets of it become one draw (fx_art.inc). 0 when the driver has no room for it. */
+uint32_t gp_render_fx_art(int width,int height,int levels,const uint8_t *const *rgba);
 /* Source-owner classification, not a blend-state guess. Updates flush queued
  * draws first; replacement pixels revoke the classification. */
 int gp_render_texture_diffuse_smoke(uint32_t texture,int enabled);
@@ -299,6 +343,9 @@ void gp_render_hud_layout_begin(gp_hud_layout_group group);
 void gp_render_hud_layout_end(void);
 void gp_render_hud_number_scope(int enabled);
 void gp_render_hud_scope(int enabled);
+/* While enabled, additive world-haze draws are dome-lattice panels: the native
+ * dome scope (gp_world_dome_begin/end) brackets them (docs/DOME-REVEAL-20261219.md). */
+void gp_render_dome_scope(int enabled);
 int gp_render_read_rgb(uint8_t *pixels, size_t bytes); /* full drawable, top down */
 /* Bounded, opt-in diagnostic during an open native frame. Reads scene depth
  * at one logical pixel without changing the active draw target/state. */

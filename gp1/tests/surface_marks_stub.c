@@ -8,11 +8,13 @@ int stub_marks_taking,stub_marks_on_mark;
 unsigned stub_marks_hits,stub_marks_kind;
 uint32_t stub_marks_seed;
 double stub_marks_point[3];
+unsigned stub_marks_cold;   /* the last hit asked for a mark without embers, */
+float stub_marks_within;    /* and for a surface this near */
 void gp_surface_marks_configure(int level){(void)level;}
 void gp_surface_marks_frame_begin(int game_phase,uint32_t tick,int clock_ok){(void)game_phase;(void)tick;(void)clock_ok;}
 int gp_surface_marks_hit(const gp_mark_hit *hit){
     if(!stub_marks_taking||!hit)return 0;
-    stub_marks_hits++;stub_marks_seed=hit->seed;stub_marks_kind=hit->kind;
+    stub_marks_hits++;stub_marks_seed=hit->seed;stub_marks_kind=hit->kind;stub_marks_cold=hit->cold;stub_marks_within=hit->within;
     return 1;
 }
 int gp_surface_marks_taking(void){return stub_marks_taking;}

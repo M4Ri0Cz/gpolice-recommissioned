@@ -1,6 +1,7 @@
 #pragma once
 
 #include "music.hpp"
+#include "subtitle_clock.hpp"
 #include "../../../shared/readonly_file.h"
 #include <SDL.h>
 #include <array>
@@ -31,6 +32,8 @@ class MissionAudio {
     std::map<std::string, Clip> clips_;
     std::array<Voice,24> voices_{};
     Voice radio_;
+    SubtitleClock subtitles_;
+    std::map<std::string,std::string> subtitle_keys_;
     bool remastered_=true;
     std::map<std::string,std::filesystem::path> clip_paths_;
     void load_clip(const std::string&,const std::filesystem::path&);
@@ -48,6 +51,10 @@ public:
     void briefing_voice(const std::filesystem::path&);
     explicit MissionAudio(const std::filesystem::path& directory,bool remastered=true);
     void select_remaster(bool);
+    // Instance-local clip names only identify a recording within one import.
+    void subtitle_story(int story);
+    void subtitle_message(int index,int bank,int channel);
+    void draw_subtitles(SDL_Window* window) {subtitles_.present(device_,window);}
     ~MissionAudio();
     MissionAudio(const MissionAudio&) = delete;
     MissionAudio& operator=(const MissionAudio&) = delete;
@@ -67,7 +74,7 @@ public:
     void player_engine(double left,double right,double pitch);
     void cannon_loop(int resource,double left,double right,double pitch);
     void raptor_servo(double left,double right,double pitch,bool restart);
-    void field(int mood);
+    void field(int mood,bool scripted=false);
     void restart();
     void pause(bool paused);
     std::uint64_t audible_frames = 0;

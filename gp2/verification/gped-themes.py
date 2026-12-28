@@ -40,7 +40,7 @@ w.resizeDocks([w.docks["Properties"]], [270], Qt.Horizontal)
 w.rows[0].setSizes([690, 310])
 w.split.setSizes([560, 440])
 w.set_tool("Paint")
-w.commands["Road"].trigger()
+w.commands["Within one block (8 × 8)"].trigger()
 w.construction.hide()
 w.activate("3d")
 a.pump(12)
@@ -212,6 +212,18 @@ for name in CHOICES:
     a.pump(5)
     a.screenshot(w.toolbar, tag+"-stop")
     assert w.toolbar.faces[PLAY].text()=="Stop"
+    bar = w.camera.play_hints
+    assert bar.isVisible() and bar.text() == "F8 Release mouse  ·  Shift+F5 Stop Play"
+    assert bar.palette().windowText().color() == QColor(w.theme.pane_label)
+    assert bar.fontMetrics().horizontalAdvance(bar.text()) <= bar.contentsRect().width()
+    frame = w.frames["3d"]
+    image = frame.grab(frame.rect().adjusted(0, 0, 0, w.game_stack.y()-frame.height()))
+    assert image.save(str(a.home/(tag+"-play-bar.png")))
+    ratio = contrast(w.theme.pane_label, w.theme.pane)
+    out.setdefault("play_bar", {})[name] = [w.theme.pane_label, w.theme.pane, round(ratio, 2)]
+    print("Play bar", name, out["play_bar"][name])
+    if name != "System":
+        assert ratio >= 4.5
     w.set_playing(False)
     a.pump(5)
 assert len(set(map(tuple, out["controls"].values()))) == 1

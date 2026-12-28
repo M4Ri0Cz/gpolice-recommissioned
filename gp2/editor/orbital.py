@@ -143,7 +143,7 @@ def rebuild_space(k, p, bank):
         owner = sector_at(k, obj, p)
         if owner is None:
             raise ValueError(f'{obj["name"]} lies outside the orbital sectors')
-        shapes = bank.shapes(obj["asset"])
+        shapes = bank.placed(obj)
         for start in range(0, len(shapes), 16):
             batch = shapes[start:start+16]
             compound = bytearray(struct.pack("<II", 0, len(batch)))

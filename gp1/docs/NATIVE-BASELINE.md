@@ -1,5 +1,31 @@
 # G-Police: Recommissioned — active native baseline
 
+**26 December 2026 · Local Windows I1–I2.** [The f9d396e integration guide](WINDOWS-UPSTREAM-F9D396E.md) records the current development branch and its validation scope. The accepted Windows install and Unicode installer remain separate checkpoints.
+
+<a id="presentation-20261226"></a>
+**26 December 2026 · Presentation.** Rebuild with the supplied fonts and HD artwork using [the current instructions](../BUILDING.md#menu-artwork-and-crt). [Source checks](DEVELOPMENT.md#presentation-20261226). Compare custom profiles separately from the stock template.
+
+**26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
+
+**26 December 2026 · Unicode runtime candidate.** The owner approved the narrow
+runtime changes needed for Czech installation destinations. A separate Windows
+`wmain`/UTF-8 file adapter candidate is being validated in Debug/Release, retaining
+the accepted binary and reference installation. Its new identity and independent
+acceptance are separate from the older upstream-1002 reference.
+[Current implementation](../../BUILDING.md).
+
+**26 December 2026 · Private installer candidate.** A separate installation
+workflow reuses the accepted upstream-1002 executable without changing gameplay.
+It imports owned original media, keeps tools/temp on the selected drive, preserves
+profiles on managed updates and provides standalone native launchers.
+[Design, checks and limits](../../BUILDING.md). This adds no public installer
+or independent installer/gameplay acceptance.
+
+Independent installer QA subsequently returned FAIL for frontend error exits
+and unsupported Czech destinations. A focused frontend correction is prepared;
+Unicode destination support remains open pending scope approval. The accepted
+game binary/reference are unchanged. [Current correction](../../BUILDING.md).
+
 **Windows upstream-1002 update.** Accepted GP1 code includes shared sources,
 C++17 and upstream GP1-008/010/011 corrections. Independent technical, gameplay
 and performance QA passed within scope; Mario confirmed manual acceptance.

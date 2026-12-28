@@ -24,8 +24,11 @@ template<class Rand> MeshEffect epp_orbit_effect(int actor,Vec3 origin,int radiu
 template<class Rand> void epp_orbit_effects(std::vector<MeshEffect>& effects,int actor,
     Vec3 origin,int radius,unsigned now,Rand&& random,bool super=false) {
     if(radius<=0)return;
-    for(int pitch:{0,8192,16384,32000})
+    std::uint8_t number=0;
+    for(int pitch:{0,8192,16384,32000}) {
         effects.push_back(epp_orbit_effect(actor,origin,radius,now,pitch,random,super));
+        effects.back().orbit_glow=super?0:++number;   // presentation only: a fire of the Super EPP's is not a glow
+    }
 }
 // MAING80060f00: radius effects rotate in world axes and follow target
 // translation. The target's own attitude does not rotate their orbit.

@@ -74,9 +74,13 @@ def checked_member(disc, files, name, size, digest):
     return data
 
 
-def validate_media(cue, bios):
+def validate_native_media(cue):
     with data_track(cue).open("rb") as disc:
         checked_member(disc, root_files(disc), BOOT_NAME, BOOT_SIZE, BOOT_HASH)
+
+
+def validate_media(cue, bios):
+    validate_native_media(cue)
     if hashlib.sha256((bios / "scph5502.bin").read_bytes()).hexdigest() != PAL_FIRMWARE:
         raise ValueError("Expected the SCPH-5502 PAL firmware in WOJ_BIOS_DIR")
 

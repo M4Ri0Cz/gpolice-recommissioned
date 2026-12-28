@@ -148,10 +148,14 @@ def bounds(vertices):
     return [min(a) for a in axes]+[max(a) for a in axes]
 
 
+class Resources(dict):
+    """Optional normalised project UVs, keyed by compiled shape then polygon."""
+
+
 class AssetBank:
     def __init__(self,target):
         self.target=target
-        self.changed={}
+        self.changed=Resources()
         self.claimed=set(target.binding)
         self.next=26000
         self.serial={}
@@ -221,6 +225,12 @@ class AssetBank:
             desc=struct.pack("<4H6I",8,8,0,4,0xffffff,1,p,b,0,0)
             self.serial[key]=self.write(self.alloc("TEX"),"TEX",desc,(16,20))
         return self.serial[key]
+
+    def placed(self,obj):
+        if obj.get("paint"):
+            from paint import shapes
+            return shapes(self,obj)
+        return self.shapes(obj["asset"])
 
     def shapes(self,ref):
         k,rid=resolve(ref,"SHP")

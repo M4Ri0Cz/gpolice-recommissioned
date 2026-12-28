@@ -107,6 +107,41 @@ class Workspace:
         settings=Gtk.MenuButton(label="Settings");menu=Gtk.Menu()
         for name,fn in (("Graphics…",h.graphics_settings),("Editor display…",h.editor_display),("Game libraries…",h.libraries)):
             item=Gtk.MenuItem(label=name);item.connect("activate",lambda _,call=fn:call());menu.append(item)
+        renderer=Gtk.MenuItem(label="3D renderer")
+        choices=Gtk.Menu()
+        def refresh_renderer(sub):
+            for item in sub.get_children():
+                sub.remove(item)
+            live=h.perspective.live
+            available = not h.child and h.p["version"] >= 2
+            for title, sensitive, action in (
+                ("Editor", not h.child, lambda: live.choose(False)),
+                ("Native · Custom Player", available, lambda: live.choose(True)),
+                ("Retry native", available and live.enabled, live.retry),
+                (live.review_action(), live.can_review(), live.toggle_review),
+            ):
+                item=Gtk.MenuItem(label=title)
+                item.set_sensitive(sensitive)
+                item.connect("activate",lambda _, call=action:call())
+                sub.append(item)
+            status=Gtk.MenuItem(label=live.status)
+            status.set_tooltip_text(live.info)
+            sub.append(status)
+            status.connect("activate",lambda *_:h.notice(live.info or live.status))
+            for item in sub.get_children():item.show()
+        self.renderer_menu = choices
+        choices.connect("show",refresh_renderer)
+        renderer.set_submenu(choices)
+        menu.append(renderer)
+        debug=Gtk.MenuItem(label="Debug")
+        sub=Gtk.Menu()
+        debug.set_submenu(sub)
+        players=Gtk.MenuItem(label="Test player")
+        self.player_menu=Gtk.Menu()
+        self.player_menu.connect("show",h.player_choices)
+        players.set_submenu(self.player_menu)
+        sub.append(players)
+        menu.append(debug)
         menu.show_all();settings.set_popup(menu);title.pack_end(settings)
         # Allow keyboard access to every menu even when magnification exceeds the work area.
         self.settings_menu=settings
@@ -293,6 +328,7 @@ class Workspace:
                 lock.connect("toggled",lambda w,n=n:h.layer_toggle(n,w.get_active(),True))
         h.flight_fog=pack(layers,Gtk.CheckButton(label="Flight fog range"))
         h.flight_fog.set_active(h.graphics["Editor.FlightFog"]=="true")
+        h.flight_fog.connect("toggled",lambda control:h.perspective.live.fog_changed(control.get_active()))
         h.flight_fog.connect("toggled",lambda *_:h.perspective.queue_render())
         h.ins=pad(box(True,7),10)
         self.props=box(True,3)
@@ -319,7 +355,10 @@ class Workspace:
     def panel_key(self,window,event):
         if event.keyval==Gdk.KEY_Escape:return self.hide_panel(window)
         if event.keyval==Gdk.KEY_F6:self.toggle_panels();return True
-        if event.keyval==Gdk.KEY_F5:self.host.play();return True
+        if event.keyval==Gdk.KEY_F5:
+            if event.state & Gdk.ModifierType.SHIFT_MASK:self.host.stop()
+            else:self.host.play()
+            return True
         if event.state&Gdk.ModifierType.CONTROL_MASK:
             name=(Gdk.keyval_name(event.keyval) or "").lower()
             if name in ("s","n","o") or (name in ("z","y","d") and not isinstance(window.get_focus(),(Gtk.Entry,Gtk.TextView))):
@@ -498,5 +537,5 @@ class Workspace:
     def help(self):
         h=self.host
         dialog=Gtk.MessageDialog(transient_for=h,modal=True,buttons=Gtk.ButtonsType.CLOSE,text="GPed viewport controls")
-        dialog.format_secondary_text("Click a pane to activate it. Use □ to maximise or restore. Home fits the active view. Frame centres the selection in every view.\n\nPlan and elevations: wheel to zoom, middle or right drag to pan, Shift-click to extend selection. Drag a marker to move it. Front edits X/Y and Side edits Z/Y.\n\n3D: drag to look, WASD to fly, Q/E for altitude. Ctrl-drag moves a selection, Alt-drag changes height.\n\nF6 hides or restores panels. F5 starts a private playtest. Ctrl+Esc returns to editing.")
+        dialog.format_secondary_text("Click a pane to activate it. Use □ to maximise or restore. Home fits the active view. Frame centres the selection in every view.\n\nPlan and elevations: wheel to zoom, middle or right drag to pan, Shift-click to extend selection. Drag a marker to move it. Front edits X/Y and Side edits Z/Y.\n\n3D: drag to look, WASD to fly, Q/E for altitude. Ctrl-drag moves a selection, Alt-drag changes height.\n\nF6 hides or restores panels. F5 starts a private playtest. F8 releases the mouse. Shift+F5 returns to editing.")
         dialog.run();dialog.destroy()

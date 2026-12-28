@@ -1,19 +1,25 @@
 #include "mission_loading.hpp"
+#include "windows_platform.hpp"
 #include <array>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
 #include <stdexcept>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 #include <vector>
 
+#ifndef _WIN32
 extern char** environ;
+#endif
 namespace woj::mission {
 namespace {
+#ifndef _WIN32
 struct Worker {
     int input=-1;
     pid_t pid=-1;
@@ -27,11 +33,30 @@ struct Worker {
         }
     }
 };
+#endif
 }
 std::filesystem::path prepare_selection(const std::filesystem::path& launcher,
     const std::filesystem::path& menu,const std::string& phase,const std::string& kind,
     int number,const std::function<void(int)>& service) {
     const auto script=launcher.parent_path()/"native/mission/mission_loading.py";
+#ifdef _WIN32
+    std::string buffer,reason;std::filesystem::path result;int stage=phase=="world"?-1:0;
+    auto consume=[&](std::string_view chunk) {
+        buffer.append(chunk);
+        for(auto end=buffer.find('\n');end!=std::string::npos;end=buffer.find('\n')) {
+            auto line=buffer.substr(0,end);buffer.erase(0,end+1);
+            if(!line.empty() && line.back()=='\r')line.pop_back();
+            if(line.size()>16384)throw std::runtime_error("Invalid mission preparation reply");
+            if(line.size()==7 && line.compare(0,6,"stage ")==0 && line[6]>='0' && line[6]<='9')stage=line[6]-'0';
+            else if(line.rfind("ready ",0)==0)result=std::filesystem::u8path(line.substr(6));
+            else if(line.rfind("error ",0)==0)reason=line.substr(6);
+        }
+        if(buffer.size()>16384)throw std::runtime_error("Invalid mission preparation reply");
+    };
+    const auto code=platform::python({script.u8string(),phase,menu.u8string(),kind,std::to_string(number)},consume,[&]{service(stage);return true;});
+    if(code || !buffer.empty() || !result.is_absolute())throw std::runtime_error(reason.empty()?"Could not prepare "+kind+" "+std::to_string(number):reason);
+    return result;
+#else
     std::vector<std::string> args={"python3",script.string(),phase,menu.string(),kind,std::to_string(number)};
     std::vector<char*> argv;for(auto& s:args)argv.push_back(s.data());argv.push_back(nullptr);
     int pipefd[2];
@@ -78,5 +103,6 @@ std::filesystem::path prepare_selection(const std::filesystem::path& launcher,
     if(waited!=pid || !WIFEXITED(status) || WEXITSTATUS(status)!=0 || !result.is_absolute())
         throw std::runtime_error(reason.empty()?"Could not prepare "+kind+" "+std::to_string(number):reason);
     return result;
+#endif
 }
 }

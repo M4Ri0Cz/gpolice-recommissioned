@@ -1,0 +1,2 @@
+/* Generated from FireArt.bin (fire_art.py). */
+static const unsigned char fire_art_packed[] = { @settings_bytes@ };

@@ -172,7 +172,7 @@ def rebuild(k,project,bank):
         cx=r.x+(cell%r.columns)*CELL+CELL//2
         cz=r.z+(r.rows-cell//r.columns)*CELL-CELL//2
         x,z=rotate(o["x"]-cx,o["z"]-cz,-turn*16384)
-        for model in bank.shapes(o["asset"]):
+        for model in bank.placed(o):
             if model not in slots:
                 slot=len(parts[136])//12
                 parts[136].extend(struct.pack("<3I",model,0,0))

@@ -1,5 +1,6 @@
 """GPed graphics preferences and translation to the two native INI schemas."""
 import configparser
+import re
 import json
 import os
 from pathlib import Path
@@ -21,12 +22,12 @@ PAGES = {
         ("Bloom.Enabled", "Selective bloom", "true", BOOL),
         ("Bloom.Strength", "Bloom intensity (%)", 35, (0, 100)),
         ("Graphics.Lensflare", "Lens flare · GP1 and combined", "true", BOOL),
-        ("Graphics.Effects", "Effects · GP1", "medium", "original low medium"),
+        ("Graphics.Effects", "Effects · GP1", "medium", "original low medium high"),
         ("Graphics.AnimatedTextures", "Animated textures · GP1 and combined", "extreme", "low normal high extreme"),
     ],
     "World": [
         ("Editor.FlightFog", "Use flight range in 3D view", "false", BOOL),
-        ("Camera.ViewDepth", "View depth", "further", "original further"),
+        ("Camera.ViewDepth", "View depth", "further", "original further furthest"),
         ("Editor.PCDepth", "GP1 original depth", "very-far", "near mid far very-far"),
         ("Camera.FurtherScalePercent", "Further range scale (%) · GP1 and combined", 1, (0, 100)),
         ("Camera.UnlockedDrawDistance", "Unlock draw distance", "false", BOOL),
@@ -127,7 +128,7 @@ def read():
 
 
 def save(values):
-    from custom_maps import hud_layout, save_layout
+    from custom_maps import hud_layout, hud_path, save_layout
     profile = validate(values)
     layout = profile.pop("Editor.Layout")
     target = path()
@@ -140,9 +141,21 @@ def save(values):
             stream.flush()
             os.fsync(stream.fileno())
             stream.close()
-            if hud_layout() != layout:
+            changed = hud_layout() != layout
+            if changed:
+                old = hud_path().read_bytes() if hud_path().exists() else None
                 save_layout(layout)
-            temp.replace(target)
+            try:
+                temp.replace(target)
+            except OSError:
+                if changed:
+                    if old is None:
+                        hud_path().unlink(missing_ok=True)
+                    else:
+                        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as undo:
+                            undo.write(old)
+                        os.replace(undo.name, hud_path())
+                raise
         finally:
             temp.unlink(missing_ok=True)
 
@@ -157,7 +170,7 @@ def preset(index):
         "Editor.PCDepth": "very-far", "Camera.UnlockedDrawDistance": "false",
         "Graphics.Haze": "atmospheric" if index >= 3 else "original",
         "Shadows.Setting": str(index + 1), "Graphics.TrafficDensity": "high",
-        "Graphics.Effects": ("original", "low", "medium", "medium", "medium")[index],
+        "Graphics.Effects": ("original", "low", "medium", "high", "high")[index],
         "Graphics.FullDetail": hd, "Graphics.Lensflare": "true", "Graphics.AnimatedTextures": "extreme",
         "Bloom.Enabled": "true" if index >= 2 else "false", "HUD.HDInstruments": hd,
         "HUD.HDFonts": hd, "Graphics.HDMenuFonts": hd, "CRT.Enabled": hd,
@@ -184,7 +197,12 @@ def pc_effects_available():
     return template.has_option("Graphics", "Effects")
 
 
-def write_ini(target, values, pc_root=None):
+def accepts_effects_high(template):
+    """A GP1 player from before 22 December 2026 refuses Effects = high. Its shipped template lists what it accepts."""
+    return re.search(r"^; original \| low \| medium \| high\b", template.read_text(encoding="utf-8"), re.M) is not None
+
+
+def write_ini(target, values, pc_root=None, *, custom=False):
     """Translate a validated snapshot. Only the session copy can be edited by a game."""
     p = validate(values)
     cfg = configparser.ConfigParser(interpolation=None)
@@ -207,6 +225,8 @@ def write_ini(target, values, pc_root=None):
         if not cfg.has_section(section):
             cfg.add_section(section)
         cfg[section][name] = str(value)
+    if custom:
+        cfg["Graphics"]["Effects"] = p["Graphics.Effects"]
     cfg["Display"]["Fullscreen"] = "true" if p["Editor.Window"] == "fullscreen" else "false"
     if p["Editor.Window"] == "embedded":
         cfg["Display"].update(ResolutionMode="fixed", Width="1024", Height="768")
@@ -225,6 +245,8 @@ def write_ini(target, values, pc_root=None):
             cfg["Camera"]["ViewDepth"] = p["Editor.PCDepth"]
         if p["Graphics.BlurMode"] == "original":
             cfg["Graphics"]["BlurMode"] = "off"
+        if cfg["Graphics"].get("Effects") == "high" and not accepts_effects_high(template):
+            cfg["Graphics"]["Effects"] = "medium"
         cfg["Graphics"]["Preset"] = "custom"
         cfg["HUD"]["Style"] = "hd" if p["HUD.HDInstruments"] == "true" else "original"
         cfg["Frontend"]["Style"] = ("original" if p["Graphics.HDMenuFonts"] == "false"
@@ -238,6 +260,31 @@ def write_ini(target, values, pc_root=None):
         cfg.write(stream)
 
 
+SHARED = {"Graphics.AntiAliasing", "Graphics.TextureFilteringMode", "Graphics.GammaCorrection",
+          "Bloom.Enabled", "Bloom.Strength", "Graphics.Lensflare", "Graphics.AnimatedTextures",
+          "Camera.ViewDepth", "Camera.FurtherScalePercent", "Camera.UnlockedDrawDistance",
+          "Camera.UnlockedDistanceUnits", "Graphics.Haze", "Graphics.HazeStrength", "Graphics.FullDetail",
+          "Camera.FOVDegrees", "Display.AspectRatio", "Native.OpenGLVersion"}
+LEGACY = (PC_ONLY - SHARED - {"Graphics.Effects"}) | {"Editor.PCDepth"}
+
+
+def caption(key, name, project):
+    if project.get("version", 1) < 2:
+        return name
+    scope = ("GP1 only" if key in LEGACY else "Editing only" if key == "Editor.FlightFog"
+             else "3D + Play" if key in SHARED else "Play only")
+    title = {"Editor.Layout":"Instrument style", "Native.OpenGLVersion":"OpenGL ceiling",
+             "Shadows.Setting":"Vehicle shadows (1 = off here)"}.get(key, name.split(" · ")[0])
+    return title+" · "+scope
+
+
+def adjustments(v, unavailable, modern):
+    reasons = [key.split(".")[-1]+" "+value for key,value in sorted(unavailable) if v[key]==value]
+    if not modern:
+        reasons.extend(k for k in ("Bloom.Enabled","Graphics.Lensflare","CRT.Enabled") if v[k]=="true")
+    return "Unavailable here · "+", ".join(reasons)+" · review before Apply" if reasons else ""
+
+
 def capabilities(v, preview, project):
     locked = v["Camera.UnlockedDrawDistance"] == "false"
     separate = v["Editor.Window"] != "embedded"
@@ -246,19 +293,32 @@ def capabilities(v, preview, project):
     modern = gl == "auto" or float(gl) >= 3
     shaders = gl == "auto" or float(gl) >= 2
     unavailable = set()
-    if preview and preview.library:
+    custom = project.get("version", 1) >= 2
+    live = getattr(preview, "native_caps", None) if custom else None
+    if preview and preview.library and not (live and live[0] == gl):
         for count in (2, 4):
             if count not in preview.samples:
                 unavailable.add(("Graphics.AntiAliasing", f"msaa{count}"))
             if count > preview.anisotropy:
                 unavailable.add(("Graphics.TextureFilteringMode", f"anisotropic{count}"))
+    if live and live[0] == gl:
+        modern = modern and live[1]
+        shaders = shaders and live[2]
+        for count in (2, 4):
+            if count not in live[4]:
+                unavailable.add(("Graphics.AntiAliasing", f"msaa{count}"))
+            if count > live[3]:
+                unavailable.add(("Graphics.TextureFilteringMode", f"anisotropic{count}"))
+    if custom:
+        unavailable.add(("Shadows.Setting", "1"))
     if not modern:
         unavailable.update({("Graphics.AntiAliasing","smaa"), ("Graphics.BlurMode","remastered"),
-                            ("Graphics.Effects","medium")})
+                            ("Graphics.Effects","medium"), ("Graphics.Effects","high")})
     if not shaders:
         unavailable.add(("Graphics.Haze", "atmospheric"))
+        unavailable.add(("Camera.ViewDepth", "furthest"))
     enabled = {
-        "Graphics.Effects": pc_effects_available(),
+        "Graphics.Effects": custom or pc_effects_available(),
         "Display.ResolutionMode": separate, "Display.Monitor": separate,
         "Display.Width": fixed, "Display.Height": fixed,
         "Editor.Limit": v["Graphics.FrameRate"] == "fixed",
@@ -275,4 +335,9 @@ def capabilities(v, preview, project):
         "HUD.TextStrokePercent": v["HUD.VectorText"] == "true",
         "HUD.PhosphorIntensity": shaders and v["HUD.HDInstruments"] == "true",
     }
+    if custom:
+        enabled.update(dict.fromkeys(LEGACY, False))
+        if project["environment"] == "Orbital":
+            enabled.update(dict.fromkeys(("Graphics.Haze","Graphics.HazeStrength","Camera.ViewDepth",
+                                         "Camera.FurtherScalePercent","Camera.UnlockedDistanceUnits","Editor.FlightFog"), False))
     return enabled, unavailable, modern

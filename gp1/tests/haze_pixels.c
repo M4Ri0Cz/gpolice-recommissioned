@@ -212,6 +212,44 @@ static void check(unsigned samples){
    else for(unsigned i=0;i<sizeof pixels;i++)assert(abs(pixels[i]-reference[i])<=1);
   }
  }
+ /* Long-range dome model (19 December 2026): a radial profile at Unlocked
+  * range with the dome bound and the squared veil. Surfaces nearer than the
+  * walls take the medium over their own distance, surfaces beyond a wall and
+  * the empty sky take it to the dome exit (roof only for rising rays). GPU
+  * against the CPU reference gp_haze_medium/gp_haze_dome_exit, red = A and
+  * green = T. Under GP_TEST_LEGACY this checks the GLSL 1.10 program too. */
+ clip_far=2147483648.f;
+ for(int case_=0;case_<2;case_++){
+  f=profile();f.far_depth=clip_far;f.radial=1;f.fade_start=8368608;f.fade_end=8388608;
+  f.colour[0]=1;f.colour[1]=f.colour[2]=0;f.base_height=100000;f.ceiling=65536;f.camera_y=case_?130000:300000;
+  f.density=2.f/786432;f.veil=sqrtf(2.5f)/786432;f.bounded=1;
+  const float dome[5]={-300000,250000,-100000,600000,case_?60000:150000};memcpy(f.dome,dome,sizeof dome);
+  const float far_[8]={50000,150000,300000,450000,580000,700000,900000,0};
+  assert(gp_render_begin(GP_RENDER_GAME,320,240,black)&&gp_render_haze_set(&f));
+  for(int c=0;c<7;c++)box(c*40.f,60,40,120,far_[c],0x00ff00,GP_BLEND_OFF,255,1);
+  assert(gp_render_haze_opaque_end()&&gp_render_world_effects_end()&&gp_render_end()&&read_pixels(pixels,sizeof pixels));
+  for(int c=0;c<8;c++)for(int r=0;r<5;r++){
+   const int rows[5]={10,40,70,170,225};int px=c*40+20,py=rows[r],surface=c<7&&py>=60&&py<180;
+   double ray[3]={(px+.5-160)/160,(120-py-.5)/160,1},n=sqrt(ray[0]*ray[0]+ray[1]*ray[1]+1),d[3]={ray[0]/n,ray[1]/n,1/n};
+   double horizon=fmin(f.fade_end,gp_haze_dome_exit(f.dome,d)),m[2],back[2];
+   gp_haze_medium(f.camera_y-f.base_height,f.ceiling,f.density,f.veil,d,horizon,back);
+   double t=0,a=back[1];
+   if(surface){gp_haze_medium(f.camera_y-f.base_height,f.ceiling,f.density,f.veil,d,fmin(far_[c]*n,horizon),m);t=m[0];a=m[1];}
+   int red=pixels[(py*320+px)*3],green=pixels[(py*320+px)*3+1];
+   if(fabs(red-255*a)>=4||fabs(green-255*t)>=4)fprintf(stderr,"dome case=%d c=%d y=%d got=%d,%d want=%f,%f\n",case_,c,py,red,green,255*a,255*t);
+   assert(fabs(red-255*a)<4&&fabs(green-255*t)<4);
+  }
+ }
+ /* Unbounded frames ignore stale planes: today's sphere-only result. */
+ f=profile();f.far_depth=clip_far;f.radial=1;f.fade_start=248352;f.fade_end=276736;f.base_height=100000;f.camera_y=300000;
+ f.colour[0]=1;f.colour[1]=f.colour[2]=0;
+ for(int stale=0;stale<2;stale++){
+  if(stale){const float dome[5]={-1000,1000,-1000,1000,1000};memcpy(f.dome,dome,sizeof dome);}
+  assert(gp_render_begin(GP_RENDER_GAME,320,240,black)&&gp_render_haze_set(&f));box(100,60,120,120,150000,0x00ff00,GP_BLEND_OFF,255,1);
+  assert(gp_render_haze_opaque_end()&&gp_render_world_effects_end()&&gp_render_end()&&read_pixels(pixels,sizeof pixels));
+  if(!stale)memcpy(reference,pixels,sizeof pixels);else assert(!memcmp(reference,pixels,sizeof pixels));
+ }
+ clip_far=32768;
  /* Below the layer, a downward-facing camera sees no fog; orientation affects
   * density in world space, not a fixed screen-half gradient. */
  f=profile();f.camera_y=-10000;f.inverse[4]=0;f.inverse[8]=0;f.inverse[7]=-1;f.inverse[5]=1;
@@ -268,7 +306,7 @@ static void check(unsigned samples){
  }
  assert(gp_render_begin(GP_RENDER_FRONTEND,320,240,black)&&!gp_render_haze_active());box(0,0,320,240,1000,0xffffff,GP_BLEND_OFF,255,0);
  assert(gp_render_end()&&read_pixels(pixels,sizeof pixels)&&pixels[0]==255);
- gp_render_close();SDL_DestroyWindow(w);printf("PASS haze pixels samples=%u: RGB regions, analytic reference, pitch/altitude, transparent replay, UI isolation\n",samples);
+ gp_render_close();SDL_DestroyWindow(w);printf("PASS haze pixels samples=%u: RGB regions, analytic reference, pitch/altitude, transparent replay, UI isolation, dome bound and veil\n",samples);
 }
 int main(void){
  if(getenv("GP_TEST_LEGACY")){gp_render_legacy_configure(1);gp_render_legacy_effects_configure(1);}

@@ -292,7 +292,7 @@ class Dialogs:
                 w = spin(default, *values) if isinstance(default, int) else combo(values)
                 fields[key] = w
                 w.setObjectName(key)
-                form.addRow(name, w)
+                form.addRow(graphics.caption(key, name, self.p), w)
             tabs.addTab(scroll(page), title)
         feedback = label("")
         box.addWidget(feedback)
@@ -314,9 +314,8 @@ class Dialogs:
                 next((i for i in range(5) if graphics.preset(i).items() <= v.items()), 5)
             )
             feedback.setText(
-                "An unavailable effect will use the player fallback."
-                if any(v[k] == value for k, value in unavailable)
-                else "Apply updates 3D and the next private playtest."
+                graphics.adjustments(v, unavailable, modern)
+                or "Apply updates 3D and the next private playtest."
             )
 
         def fill(settings):
@@ -339,6 +338,8 @@ class Dialogs:
             draft = graphics.preset(idx)
             _, off, _ = graphics.capabilities(dict(values(), **draft), self.perspective.preview, self.p)
             for k, v in off:
+                if k == "Shadows.Setting":
+                    continue
                 if draft.get(k) == v:
                     draft[k] = {
                         "Graphics.TextureFilteringMode": "trilinear",
@@ -346,11 +347,13 @@ class Dialogs:
                         "Graphics.Effects": "low",
                     }.get(k, "off")
             fill(draft)
+            if any(draft[k] != v for k,v in graphics.preset(idx).items()):
+                feedback.setText("Unsupported preset options adjusted in this draft. Review before Apply.")
 
         preset.activated.connect(select)
         fill(
             dict(
-                self.graphics, **{"Editor.FlightFog": "true" if self.flight_fog.isChecked() else "false"}
+                self.graphics, **{"Editor.FlightFog": "true" if self.perspective.live.editing_fog() else "false"}
             )
         )
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -361,7 +364,10 @@ class Dialogs:
         d.resize(620, min(640, self.screen().availableGeometry().height() - 72))
         if d.exec():
             profile = values()
-            graphics.save(profile)
+            try:
+                graphics.save(profile)
+            except (OSError, ValueError) as error:
+                return self.error(f"Could not save graphics settings. {error}")
             self.graphics = profile
-            self.flight_fog.setChecked(profile["Editor.FlightFog"] == "true")
+            self.perspective.live.apply_fog(profile["Editor.FlightFog"] == "true")
             self.perspective.apply_graphics()

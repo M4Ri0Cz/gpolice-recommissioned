@@ -1,6 +1,334 @@
 # GPed handbook
 
-*Public edition, 18 December 2026: files that are not in this repository (verification evidence, private checks and records, plans, artwork made from the game's models) are named in plain text instead of linked. The dated sections below describe the editor's tools as the maintainers built them between 14 and 17 December 2026; each was checked with the programs in `verification/`, and none has yet had its hands-on review. The maintainers' notes on their own installations are left out.*
+<a id="presentation-20261226"></a>
+**26 December 2026 · Source installation.** The editor icon and game typefaces ship with both development branches. Keep the game folders and hidden artwork together. [Prepare the game libraries](../README.md#prepare-your-game-libraries) and restart GPed after rebuilding. The Editor view remains the default. F5 uses the Custom Player and the project's play settings.
+
+## Source installation · 26 December 2026
+
+Prepare [G-Police](../../gp1/BUILDING.md) and [Weapons of Justice](../README.md#build-the-native-player) with your own game libraries. Build the expansion with `./build.sh --native` in `gp2`. Keep `woj-native-mission`, `gped-player`, `gped-routes` and `libgped-preview.so` together in `build/`. Rebuild the whole set if a player or preview protocol is missing.
+
+Use Python 3 with PySide6 including Qt OpenGL Widgets, Pillow with JPEG and zlib, NumPy, Cairo and Python Xlib. Run these commands from `gp2`.
+
+```sh
+./GPed --check-install
+./GPed --check examples/gped/motorway-workshop.gped
+./GPed --check "examples/projects/Night Shift/project.gpedproject"
+./GPed --ui qt
+```
+
+A successful check reports preview 1 and stills 1 for the Custom Player. If a library is missing, use **Settings → Game libraries**, reopen the editor and repeat the checks. The source checkout uses `./GPed` wherever the older package notes say `gpolice-editor`. Keep copies of your projects before editing with a newer version. The sections below describe features in the order they were added, newest first.
+
+<a id="reviewed-popouts"></a>
+## Tools open in separate windows · 25 December 2026
+
+Save your work and reopen **Games → GPed**. This update needs no preference change. **Block**, **Road**, **Plan route**, **Terrain blocks**, the asset browsers and all seven **Window** panels open separately. A clean workspace starts with the four views clear. Opening a project can still bring up Project.
+
+- Choose **Window → Scene** or **Properties** to open a panel. Drag its title to move it. Click **Dock** only when you want it attached. Use the overlapping squares on an attached panel, or **Pop out** in a browser, to detach it. A very short City panel has the title control.
+- Switching between Block and Road keeps an open window where you put it. F6 hides and restores the workspace panels in place. Closing a tool ends its docking choice. Reopening it starts a pop-out. Restarting restores previously visible panels as separate windows. **Window → Restore workspace…** can still bring back a deliberately saved dock arrangement. **Reset workspace** clears the panels and recentres Four.
+- In **Motorway workshop**, open Block, choose **Block sets → Structural supports**, then search for `W-M3/98`. Look for **Paired ribbed uprights**. Turn on **Show duplicate sources** and clear the source query to compare its other origins. Try `W-B4/89` and `W-B7/26` in **Industrial floors** to compare the perforated decks over orange and grey floors.
+- With both supported libraries, search All for `confirmed` to see the 6,955 reviewed designs. Flat starter is separate. **Unclassified** only appears for an unknown or unreadable record. If a design seems missing, choose **Reset filters**, try its exact code, and check both libraries with `./GPed --check-install`. Keep your collections and maps.
+
+**Fit unknown** refers to the target cell and clearance. The visual review status appears under **Source and placement details**.
+
+<a id="city-library-grid"></a>
+## City construction with the library tree and grid
+
+**25 December 2026.** Start the usual **GPed** launcher. The new files install together with the editor. There is no project conversion or theme import. Keep both game libraries configured as before. Use **Tools → Block** to work on cells. For a look without changing tools, open **Terrain blocks** from the command palette (Ctrl+Shift+P). **Objects** returns to object selection. Editor remains the default 3D renderer.
+
+### Try a placement
+
+1. Open a disposable copy of **Motorway workshop**. Choose **Block** and select empty cell `0/49` in Plan. The heading identifies the actual destination. Picking a card changes the preview. The map stays as saved.
+2. In **Place blocks**, open **Block sets → High-rise centre** and type `P-S1/`. Choose **Split towers and gate** (`P-S1/24`). With a narrower window use the set selector. In a very short dock open **More filters** for the selectors and **Preview** to see the inspector. **Library** returns you to the same results. Pop out with the title-bar button. Drag splitters to divide the space.
+3. Drag left to orbit, drag right to pan, wheel to zoom. **Frame block** recentres at normal magnification and preserves the angle. **Reset view** or double-click also restores the viewing angle. Neither rotates the actual piece. Turn the preview with the arrows, the angle field, R or Shift+R. Adjust **Height** in steps of 2,048 units. Manual turn and height choices pin the pose. **Best fit** clears both pins and selects the first result on this page. With All it can change the design completely. Use Recommended to rank adjoining evidence first.
+4. **Place block** or Enter applies an empty-cell preview. Alternatively drag a whole design or its **Drag to Plan** grip to an empty square. R and Shift+R work during the drag. **Use as brush** starts direct placement from a selection. Esc cancels a preview. Ctrl+Z and Ctrl+Shift+Z undo and redo in map focus. On an existing cell, a direct rotation can be an immediate undoable edit. **Apply changes** commits adjusted fields. A pending replacement always has a separate **Replace…** review. Decline to leave the map intact.
+5. Try `P-M17/127` on occupied `0/26`. Read the lane warning. Choose **Connections**, inspect the edge and return using **Back to blocks**. Cancel to recover the original. Save experiments under a new name, reopen, run **Check** (F7) and **Play** (F5). Keep the example file unchanged.
+
+### Finding the right piece
+
+- **My library** includes All, Favourites, Recent, In Use, My Prefabs, Recommended, Original review and Unavailable. The star near Search filters favourites. The star beside the preview toggles the exact source. Choose **Collections…** under More filters to edit personal names. The existing block theme file and its backup remain separate from shipped sets.
+- Search by name, category, alias, feature or source. Words combine. A number can match a longer number, so verify the final code in the inspector. Open **Original maps** or choose a map and district in More filters. **Original layout** keeps repeated cells in order when a source map is selected in All. **Related blocks → Original surroundings…** shows the actual neighbourhood for each occurrence. Select a neighbour and choose **Find source** to search for it. This never stamps an assembly.
+- The tree starts a fresh search for a collection, set or map. Combine it with a category and search. Remove a single filter with its × or choose **Reset filters**. **Show duplicate sources** unfolds all origins. **Include empty slots** includes unused table space. Unused populated pieces are already searchable with `unused`. **Unclassified** appears only for unrecognised designs.
+- Choose **Isometric** (default), **Overhead**, **Compact** or **Technical**. Use − and + to resize cards. Arrows move through the list or grid. A multiplier counts exact origins in the result. Choose an origin from the selector beneath the grid or expand the Technical row. **Related blocks → Variants** finds visually related designs. Check the ID, gates, lights and pose before placing. Sub-blocks, pavement and My Prefabs use the technical rows. Use the small paging buttons for further results.
+- **Repeat** keeps the piece ready. **Continue** follows a sole road exit or asks for an edge and takes precedence over Repeat. A short footer puts these choices in **After…**. With a prefab, **Independent copy** detaches the placed copy. Leave it off to keep the pinned link. **Build** includes grouping, the pivot, export, import and **Manage linked prefabs**.
+- The editor remembers the view, card size, order, splitters, floating size, Neighbours and disclosure sections. Searches and uncommitted placements are temporary. Existing favourites, recent sources, personal collections and keyboard settings are retained.
+
+### Checking a connection
+
+**Find neighbour** advances to an adjoining destination and asks for candidates. **Roads → Check adjoining cell** starts a checked single extension in one direction. **Plan route** starts a multi-cell review. Choose pins or drag in Plan. Review directions, heights, preserved pieces and replacements before **Build route**. Direct drag completion retains its existing behaviour. **Inspect connections** opens the edge strips and individual native lane samples. **Build** also has the existing local 8 × 8 strokes. Pin points, preview the stroke and choose **Apply changes** or **Cancel stroke**.
+
+In More filters click a compass direction once to require an exit, again to exclude it, and again to clear it. `E S -N` means east and south required, north excluded and west unrestricted. **Compatible only** needs one pose matching all occupied neighbours. **Prefer current set** only changes ranking. The checked edges at `0/27` in Motorway workshop have a real floor step. Zero strict matches there is useful information. Clear Compatible only to inspect alternatives. At `0/36` two occupied neighbours admit matching poses.
+
+**✓** means the stated edge comparison or straight samples passed. **△** asks for review of a step, pavement or traffic result. **×** means a conflicting lane end. Rotate or try another design. **○** means evidence is missing. Choose a target and inspect its neighbours. **Check fit** tests straight traffic samples. No badge promises turns, clearance, flight safety or functioning mission gates. Use **Source and placement details** to inspect the evidence, **Neighbours** to see adjacent pieces and F5 to fly the route.
+
+**Edit contents** operates directly on selected owners. Filter for `5832` on `0/35`, cycle the two owners and frame a part before moving it. Ctrl or Shift extends selection. Double-click for exact properties. Open **Groups, clipboard and surfaces** for group, lock, hide, copy, paste, save, mesh and revert. Hidden components remain in builds. Ctrl+Z reverses an edit.
+
+If a picture fails, use Technical and **Source and placement details → Retry previews**. Check Unavailable for media errors. If the list is empty, reset filters and check the selected map and district. If editing is disabled, return from Objects, stop Play, resolve a script draft and show and unlock Terrain. There is no need to delete settings or maps. See [implementation details](GPED-IMPLEMENTATION.md#city-library-grid).
+
+**25 December 2026 · Drag the 3D camera.** In Qt GPed, choose **Objects → Select** (1), then left-drag the yellow circle or its direction wedge in Plan, Side or Front. The 3D preview follows immediately. Right-click **Move camera here** still works. Save your work and restart the updated GPed from Games. No new setting is required. In Four view, try dragging in Plan to move over a tower (X/Z), then upward in Side (Z/Y) or Front (X/Y) to gain height. Each drag keeps the unseen coordinate and viewing direction. The dashed line leads to the pivot and cannot be dragged.
+
+If the eye is missing, check **View → Camera → Orthographic views → Show 3D camera** (on by default), zoom out or use **Go to player**. Hide the guide to select an object directly underneath. Use a plain left drag without modifiers, outside link editing and Play. The pointer stays visible. A click alone leaves the camera still. Dragging pauses Follow 3D in the source pane. Re-enable it from Orthographic views. Esc ends movement at the last position. Use **View → Camera → Camera Back** once to return to the starting view. The player start and F5 are unchanged.
+
+<a id="street-fit"></a>
+## Street fitting in Plan · 21 December 2026
+
+Choose **Road** on the left. In **Plan**, hold the left button on a road or empty ground, drag and release. You can also click a starting square once, let go, then drag from there or the next square. The first click just marks the start. Pull back to shorten the run or move sideways for a bend. You can keep drawing after each successful placement.
+
+| Plan feedback | What you can do |
+|---|---|
+| Dashed amber boundary | Stay inside this line. On clear ground an edge drag can move inward and shorten to avoid the dome wall. Check the new position before letting go. |
+| Amber path | Keep moving or release. GPed checks the path and will place it when ready if you leave the editor active. |
+| Green street | The stripe shows the fitted lane. Release to place it. One undo restores all affected cells. |
+| Red path | Read the reason in the status line. Shorten the run or choose a different connection. Releasing a rejected path leaves the map untouched. |
+
+**Try a junction.** In a 6 × 6 City, start at a north-facing road in block 27. Drag up through 21 and 15 onto a standard east–west Street at 9. The tool can keep the starting block, match its pavement, lay the two missing road pieces and turn 9 into a T. Stopping at 15 can also connect to 9. Drag through a standard Street to make a four-way crossing. The tool keeps existing exits. A rotated plain starter still counts as ground.
+
+**Cancel with Esc** while dragging or while the check runs. New input after release stops automatic placement. If the checked proposal is still visible, inspect it and press Enter to apply. **Ctrl+Z** undoes a completed drag. **Ctrl+Shift+Z** restores it.
+
+Only plain, unlinked ground and exactly recognised, unmodified two-lane Street pieces can be adapted. A stock block can provide the starting exit. Linked, locked, raised, decorated or incompatible blocks can block a join. Route around them. A green line covers local car checks. Fly the rest of the map in **F5**. [How it works](GPED-IMPLEMENTATION.md#street-fit)
+
+<a id="plan-drag"></a>
+## Draw streets and place blocks in Plan · 21 December 2026
+
+Save your work and reopen **Games → GPed** after the Qt update. Run `./GPed --check-install` to check the game libraries and player. Use a combined **City** with Terrain visible and unlocked. Show **Plan** using Four if necessary. Leave City construction docked or move it clear of Plan. Right-drag still pans. All the new placement drags use the **left mouse button in Plan**. The 3D pane shows the temporary blocks.
+
+**Try a street.** On a blank 6 × 6 City, put P-M8/33 at block 27 with a 90° turn and zero height. Choose **Road** on the left. Drag from the warehouse in Plan straight up two squares to 15, through 21. Release and wait for the check. The warehouse stays put. Two new Street blocks should appear. The straight through lane may need the new pieces turned 180°. GPed tests that fit automatically. The last square becomes the starting point for another drag.
+
+- On empty ground, drag along a row or column. Move sideways to add a corner. Start along the direction you want first. Pull back to shorten the run. In **Block**, drag outwards from a selected block’s N, E, S or W handle to extend a street. Zoom in if the handles are hidden. Click one in Block for the existing single-neighbour chooser.
+- Use the [Street colours](#street-fit) for a drag. For manual pins, **+** marks new cells and **=** marks retained cells. Keep the construction preview visible. For Motorway, Raised crossing or Upper deck, review **Extend** and press **Enter** in Plan to apply.
+- For more corners or branches, click [route pins](#m73) instead. **Backspace** removes a pin. **Enter** places a checked route. The Plan header menu switches road types. For sub-block work right-click **Road → Within one block (8 × 8)**. The original Build controls are still available.
+- **Block** opens the Library. Drag a row or the preview’s **Drag to Plan** button onto an empty square. Each drop places one block. Drag elsewhere on the thumbnail to orbit. To paint a run, select a source, choose **Pick as brush** and drag across empty squares. A brush click places one copy. The **Draw** menu in the Plan header recalls a recent source at its default orientation. Pick an edited cell as a brush to copy its local details.
+- With no brush armed, drag a placed block from its centre to an empty cell to move it. The dotted square marks the origin. A warning lists affected road connections. Choose **No** to keep the map unchanged. Inspect **Seams** before accepting a broken connection. Use **Move cells…** for groups and the existing Prefab workflow for assemblies.
+- **R** and **Shift+R** turn the preview in quarter turns. With one block selected in Block and no brush, R turns that block. **Esc** during the drag or release outside Plan cancels. Esc during the road check discards the proposal. If a brush is still armed, press Esc again. **Ctrl+Z** reverses a whole drag. **Ctrl+Shift+Z** restores it.
+
+**If a drop fails**, read the status line. A red edge marks a mismatched join. Use **Seams** for the adjoining cells and **Details…** for a checked route. Shorten the path or change the endpoint. One gesture stays in a single dome and covers at most 24 cells. Existing cells may anchor a road at its ends. A Street drag can adapt plain starters and recognised street templates. Other occupied middle cells prevent placement. **Replace…** remains explicit. A drag never routes around an obstacle for you.
+
+No new preference is needed. Recent sources use `city/recent` in `$XDG_CONFIG_HOME/gped/qt-workspace.ini` (normally `.config/gped/qt-workspace.ini`). Save and reopen the map, check with **F7** and fly it with **F5**. Stop with **Shift+F5**. Test approaches beyond the short connection checked by the road tool. [Implementation](GPED-IMPLEMENTATION.md#plan-drag)
+
+**21 December 2026 · Anchored camera drags.** Right-drag in 3D to look around or in Plan, Front or Side to pan. After the drag threshold the pointer stays hidden and is repeatedly returned to the first press on X11/XWayland. Release the last button or press Esc to finish. Switching applications releases capture without moving the pointer back into GPed. Ordinary clicks, selection and object edits keep their previous controls. Restart GPed after changing display scale. If forced to native Wayland, global pointer return is unavailable. Use the normal launcher with XWayland available.
+
+<a id="stills"></a>
+## Put your own sign in a mission · Rows 7 and 6a · 19 December 2026
+
+Use the Qt workspace with both game libraries. Check the installation with `./GPed --check-install`. The Custom Player must report protocol 1, preview 1 and stills 1. GTK retains preview and Play. Use Qt for importing and face assignment.
+
+<a id="flight-check"></a>
+**Check flight appearance · Qt and GTK.** The approved default is **Editor**. To see how a sign will look on approach, open a combined map and select **Settings → 3D renderer → Check flight appearance**. Wait for **Native · Flight range**. Fly the approach with **F5**, then stop Play and choose **Restore previous renderer and range** from that menu. The command leaves the current camera in place. The renderer choice applies across tabs until you change it or close the window.
+
+Flight fog starts off unless you saved a different setting. During the check **Graphics…** shows the range to return to. Applying other settings keeps the temporary range out of your preferences. Clearing Flight fog by hand ends the check and keeps Native selected. Choosing a renderer directly also ends the check and restores the previous range. **Retry native** preserves the return option. A filter or temporary edit may still show Editor. Check the badge. Legacy maps cannot start a check and Play pauses preview. Orbital has its own range, independent of City haze.
+
+1. **Work on a copy.** Copy the entire Night Shift folder from Custom Maps to a new location. Open its `project.gpedproject` with **Ctrl+O**. Docks opens first. For a loose combined map use **File → Save a copy as project…** in a new folder. For a blank City, place a scenery model with a textured face first. The source library is independent of placement.
+2. **Choose artwork.** Open **Window → Assets → Project textures**. On **Sources** select `Textures/Shared/warning.png` and choose **Convert…**. For your own work use **Import image…** or drop a local PNG, JPEG, BMP or TGA on the main window. Put an independent image under a descriptive path such as `Textures/Signs/West.png`. Review the path and credit. A duplicate content warning lets you choose a new identity. Existing names, including case variants, are protected.
+3. **Review the result.** Compare Original with Converted over the checkerboard. Zoom **Fit**, **1×** for pixels or up to **16×** and scroll each view. Default **Recommissioned** preserves RGBA at original size up to 2048 per axis. **Classic** permits up to 256 per axis, starts at 256 colours, supports 16, and leaves Dither off. Both use cut-outs in flight. Classic needs binary alpha. For soft edges set **Alpha threshold** deliberately, for example 128 retains alpha 128–255 as opaque. With **Keep aspect** on, change one dimension and check the other. Original uses both zero values. Resizing and threshold changes affect the converted image only. Check the loss, sizes, memory and free slots before **Import** or **Replace shared source**. Cancel discards the proposal.
+4. **Pick the face.** Select the relay in Docks and frame it with **F**. Move close and face the panel. In 3D use **Ctrl+Shift+I** or **Assign…** on Sources. Move over a textured face until its owner, original material and polygon appear. Try relay polygon 24, material 7982, from X 4095232, Y 7500, Z 4074232 looking along +Z. Press **T** over the surface. Use **Off** or **SMAA** for anti-aliasing while inspecting. Move away from mixed edges. Transparent holes can reveal another face. Check its name.
+5. **Check scope before OK.** Start with **This polygon**. Alternatives cover the same original material on this object, all textured faces here or matching material on selected or all placed scenery from that library. The list shows affected object names and polygon numbers. Original UVs are the default. The preview shows the texture inside the UV extent before shading. **Fit full image** stretches one image over each face’s UV bounds. Try **Flip V** for inverted text, **Flip U** for mirrored text or a 90° turn. **Tile** starts at 100%, 200% repeats twice per axis. U/V start at 0%, 25 shifts a quarter repeat. **Reset transform** keeps the texture. Choose **Restore original mapping** to remove the override.
+6. **Check the flight.** Use **Ctrl+Z** and **Ctrl+Shift+Z** for map edits. **Ctrl+S** saves map and new references. Close and reopen the manifest. Use **F7**, select **Settings → 3D renderer → Check flight appearance** and wait for **Native · Flight range**. **Renderer details…** shows the effective worker settings. Use the same menu to return to **Editor**. Clearing Flight fog restores extended City construction range. The launch default remains Editor. **F5** plays from the real start, **Restart** repeats the run, **F8** releases the pointer and **Shift+F5** stops Play. **Mission → Play from here** requires a committed modular cell and may bypass triggers.
+7. **Revise and share.** Select the texture, **Find uses**, then **Reimport…** a revision. Every use of that ID changes. **Undo import** and **Redo import** cover the last import or conversion while its files and manifest still match. Undo new face assignments first. For just one sign use **Manage → Duplicate…** without reassigning a whole mission, reimport into the copy and bind that one polygon. **Rename or move…** retains the ID. **Delete unused…** requires unbound faces and no mission or dependency references. Remove obsolete explicit uses with **Manage → Assign missions…** after saving. For the entire project copy the whole folder. For this map alone use **File → Save a copy as project…**. Send the resulting folder with the original artwork and adjacent `.gpedmeta` files. The recipient opens the manifest, checks and plays with their own game libraries.
+
+**Troubleshooting.** A magenta texture means the original cannot be verified. **Refresh sources** and **Relink…** the exact original to restore a missing file or sidecar. Choose Reimport for a deliberate change. If a project changed during review, reopen before applying. For an interrupted trusted save, open the manifest and accept restoration of the previous revision. For a recovered unsaved textured tab, save a new project copy. If native preparation fails, continue in Editor, check the installation, then Retry in Settings. Geometry filters and temporary tools can deliberately show Editor. Confirm the badge before judging light, distance or orientation.
+
+This revision covers placed scenery on combined City v2, modular City v3 and Orbital v2 maps. Terrain, original campaign formats, vehicles, actors, compound parts and untextured colour faces have no new T operation. A visible face need not support collision. Flight uses the chosen graphic filter and the original material’s lighting. Bright artwork alone does not create a lamp. Check the sign from a moving cockpit before deciding it works.
+
+<a id="live-6b"></a>
+## Compare the two 3D views · Row 6b · 19 December 2026
+
+1. Choose **File → Custom maps… → Example · Blackout Run**, then **Ctrl+Shift+S** to make a copy. Start in **Editor**, the default on each launch. Focus 3D. Use **View → Camera → Go to player**, right-drag to look, **WASD** to fly, **Q/E** down/up and the wheel to dolly. Hold right for keyboard flight in Modern. Your existing bindings still apply.
+2. Switch on **Flight fog** for comparison. Choose **Settings → 3D renderer → Native · Custom Player**. Leave the camera still until the badge reads **Native · Flight range**. In Qt open **Renderer details…** in that menu for the device and settings. Choose **Editor** at the same position to compare. **Settings → Toggle native renderer** also works from the Qt command palette (**Ctrl+Shift+P**) and has no default key. The choice lasts for the editor session. Legacy format 1 tabs use Editor.
+3. Aim at the amber pylons. In Qt use **View → Inspect surface** (**Ctrl+Shift+I**, unless reassigned), then **Esc**. For placement select **Waypoint**, change **3D target** from **Plane Y** to **Visible surface**, set **Offset** to 0, and aim at a road. Wait for an origin and triangle before clicking. **Ctrl+Z**, **Ctrl+Shift+Z** undo and redo. With the camera below a bridge the lower surface should win. Use **Off** or **SMAA** for inspection and placement. MSAA has multiple depth samples. A disputed hit is refused. Re-aim away from edges or switch to Editor.
+4. **F7** checks the copy. **F5** runs it in the Custom Player whichever viewport you chose. Fly through the amber pylons and north gate towards the blue receiver. Open **Mission → Mission debugger**. Press **F8** to release the embedded mouse, wait until it can leave the image and move it to **Mission → Restart test**. **Shift+F5** restores editing. Click the game picture to recapture. Try **Outer beacon** for Orbital, or **Motorway workshop → Tools → Block**, select dome 0 cell 27 and try **Mission → Play from here**. Temporary starts can bypass events. Test the real start too.
+5. GTK also has **Settings → 3D renderer**, with a status item and **Retry native**. Its tool set is unchanged. Use Qt for the surface commands and multi-document workflow.
+
+**Graphics.** Choose **Settings → Graphics…**. Select Original, Low, Medium, High, Extreme or edit a value for Custom. Review adjusted choices before **Apply**. **Cancel** leaves the active profile in place. The saved profile is shared across documents. Neither renderer selection nor **Instrument style** selects a game executable.
+
+| Scope on a custom map | Examples and defaults |
+|---|---|
+| 3D + Play | Native projection and world, automatic framing, 80° at 4∶3, trilinear, SMAA, normal gamma, full detail, selective bloom 35%, flare on, animation Extreme. City defaults to Further at 1% with original haze. Lighting follows the world. |
+| Editing only | **World → Use flight range in 3D view** is off by default. With **Flight fog** off Native keeps at least 786,432 units to black for City construction. Turn it on to use Play distance. Orbital has no City haze or construction extension. |
+| Play only | Vehicle shadows, cockpit, HUD, marks, moving weapon lights and effects, display, frame pacing and blur. Effects Original, Low and Medium control weapon treatment. Medium is the default. Auto instruments use GP1 for Havoc and Venom and GP2 for other craft. Explicit GP1 instruments require a supported craft. |
+| GP1 only | PC-specific controls such as original PC depth have no effect on combined maps. |
+
+**Recovery.** During build, resize, incompatible filters, transformations and some temporary geometry previews, the badge explicitly says **Editor**. Finish or cancel the edit and restore visible layers to resume Native. A timeout or crash leaves the document open. Read the reason, check **Settings → Game libraries…**, shrink very large 3D panes and use **Settings → 3D renderer → Retry native**. If the problem persists select **Editor**, save your copy and check the installation. For a failed settings write check free space and write access to `~/.config/gped`. Reopen Graphics to confirm the saved values. Avoid changing game INIs.
+
+**Furthest · 19 December 2026.** Launch `./GPed examples/gped/relay-shift.gped`. In **Settings → Graphics… → World**, switch **Unlock draw distance** off, choose **View depth → Furthest** after Further, select **Haze → Atmospheric** and enable **Use flight range in 3D view**. Apply and press **F5**. The option works with both updated players on PC, GP2 and combined City maps. The distance depends on the selected dome. The 3D pane previews the fade on geometry from the editor camera. Play shows the dome lattice and the sky behind it. Try climbing to see the roof appear. Turn the flight range preview off to return to the usual long editing view. Orbital views are unchanged.
+
+Further remains the default, and the range scale slider applies only to Further. Unlock overrides View depth. A graphics ceiling below OpenGL 2.0 disables Furthest. If Play reports a shader limit, use Further or restore a supported renderer. If an older player rejects `furthest`, use Further until you update the player. The choice stays in the editor's `graphics.json` and travels to the session INI, leaving the project and campaign preferences alone. [Implementation and checks](GPED-IMPLEMENTATION.md#furthest)
+
+<a id="city-block-fits"></a>
+## Extend a City street from a block
+
+### Try the crossing
+
+1. Choose **File → Custom maps… → Example · motorway-workshop** and **Ctrl+Shift+S** to work on a new copy. Try the hard case first. In **Block**, select `0/28` in Plan and press **Delete**. Select the crossing `0/27`, press **F** to frame it and use **→ E** on the **Extend** row. The three neighbours have no shared fit. Open **Details…** to see which edges rule it out. **Esc** returns to Library.
+2. For a clear practice area leave only `0/27` in this copy. Delete the other occupied cells `0/19, 0/20, 0/21, 0/26, 0/29, 0/30, 0/35, 0/43`. Start each selection from **Block** and use the cell address above Library to check before Delete. Save the copy. Select `0/27` again. It should read `W-M1/36`, **0°**, **Steps 0**.
+3. Click **→ E**, the small **E** handle on the Plan edge, or the adjacent empty square. You can also pick the existing block and adjacent square in 3D. A roof selects the block that owns that visible surface. If several levels overlap, check the address, change angle or use Plan. The header should say East to `0/28`, joining from W. North is up in Plan (+Z). Wait for a picture. **More** replaces the current page. The blue stripe marks the candidate edge facing your selection. Y is the base in game units. One step is 2,048.
+4. Select **P-M1/22 · 90° · Y 0**. The block appears in place and the lower preview shows its neighbours. Drag there to orbit and wheel to zoom. **R** turns clockwise, **Shift+R** back. Each turn needs a new check. The wrong orientation stays unplaceable. Return to 90° and wait for the tick. On a small display scroll the dock and the Extend tab or enlarge the panel.
+5. Click the preview **on the map**, click **Place · Enter**, or press **Enter** in the map or picture list. Tab reaches the direction buttons and pictures, Space activates a button and the arrow keys move through pictures. One placement selects `0/28` and checks east towards `0/29`. Nothing else is placed. **Esc** cancels the current suggestion. **Ctrl+Z** undoes one edit, **Ctrl+Shift+Z** restores it. Try both, **Ctrl+S**, then **Ctrl+O** on the copy.
+6. Undo is in memory. To try south after reopening, delete the extension on the copy. Otherwise undo once before closing. Press **Esc** for Library, pick `0/27` in Plan and press **R** in the map to turn the crossing to 90°. Choose **↓ S**. The same source now fits `0/35` at **180° · Y 0**. Check **F7** and fly with **F5**. Use **Shift+F5** to return to editing.
+
+### If there is no picture
+
+- **Checking** means work is still in progress. Click another side or **Esc** at any time. Changing the document, dome, focus outside the application or starting Play can cancel the preview. Choose the side again after returning.
+- **No pass in this batch** offers **More**. **No checked fit here** means the search finished without a passing choice on this page and there are no further pages. Inspect **Details…**, try another edge or inspect the adjoining levels and local changes. Never force a picture through an occupied, locked or out-of-dome target. For a deliberate replacement go back to **Library**, select the occupied cell, preview a different source, then use **Replace…** and read the confirmation. Local edits on the replaced cell will be lost if you confirm.
+- **Check source…** tests one exact library pose on the active side. Type `W-M1/6 90 0` on the original east edge. The fields are source, clockwise degrees and base steps (−32 through 31). The lanes line up but the native test requires lane changes and encounters a junction. Try `P-M1/22 90 0` instead. Use **Details…** for the refusal or the sampled result.
+- **Checks unavailable** means a prerequisite failed. Check the player and libraries, unlock and show Terrain, finish any script draft or read the named problem. Do not treat it as an empty catalogue. On a v2 copy align off-grid lights before adding v3 blocks. Existing maps are never silently snapped.
+
+### Organise blocks without editing
+
+Use **Browse → Blocks**, **All**, **Blocks**, **All themes**. Clear the search and tick **Every source** to separate duplicates. Select a source for its preview. Choose **Themes…**, enter `Motorways, Foundry, Freight` and confirm. The names in the prompt are examples. No tags are assigned automatically. Edit the comma-separated list to change it, or confirm a blank list to remove all its tags. The filter works on All, In Use, Recent and Favourites. A matching theme moves checked pictures forward on their page. It cannot change the checks. Use **Pick as brush** to switch from browsing to manual placement.
+
+Tags belong to an exact source and live in `$XDG_CONFIG_HOME/gped/block-themes.json` (normally `~/.config/gped/block-themes.json`). Rebuilding the catalogue leaves them alone. If unreadable, close GPed, keep the bad file separately and copy `block-themes.json.bak` to `block-themes.json` if available. Reopen before editing externally changed tags. Without a backup, moving the file aside starts an empty list.
+
+<a id="snap-wire"></a>
+## Snap grid and Plan wireframes · 21 December 2026
+
+Choose **Four**, enable **Grid** beside Labels and select Snap below the panes. At close range each interval matches Snap (default 2,048). Zoom out and alternate lines disappear in stages. A Grid reading of 8,192 with Snap 2,048 means four snap steps per visible interval. Zoom back in to see each one. Free keeps a 2,048-unit reference while allowing whole-unit edits. Plan’s units bar measures distance independently. Enable **3D Grid** separately to see the 3D guide. It lies at Plane Y (zero for Paint), thins with distance and can be seen through objects. Look down from above the plane if it is edge-on. Inspection hides the guide. Grid visibility leaves snapping and wireframes unchanged.
+
+Plan now draws visible object meshes from above, including rotated scenery, beneath markers and labels. Place two copies of SHP GpctCltower, rotate one and compare their footprints in Plan with Front and Side. Check layer visibility if a model is absent. Objects without accessible mesh data retain their symbols. Plan keeps its terrain tiles.
+
+
+**21 December 2026 · Optional 3D ground grid.** Use **3D Grid** beside **Grid** on the lower toolbar. It starts off each session. Grid independently controls Plan, Front and Side and starts on. Neither switch changes snap, object wireframes or F5 Play.
+
+
+**21 December 2026 · City browser previews.** Open Block → Library and select a source. Drag the divider to give the right-hand model more space. Drag inside the model to orbit or use the wheel to zoom. Extend keeps checked blocks on the left. Route replaces those choices with route controls in the same column. If space is tight, use Pop out and widen the window. A new floating browser opens up to 930 logical pixels wide, limited by the screen.
+
+<a id="m73"></a>
+## Build a connected City road · Row 6, 19 December 2026
+
+**Start with the mouse.** In **Block**, click **Route** beside the four Extend arrows. Or open the **Road** flyout → **Plan route**, or use **Build → Plan route**. In the 21 December update the Road face opens Street. For the older local tool choose **Within one block (8 × 8)**. Use the **Extend** tab for both multi-block and [single-block](#city-block-fits) work. The first route starts in Street. The type stays selected in that panel until changed.
+
+1. Click a start and end in **Plan**. Block numbers begin at zero in the north-west, increasing across each row. **Pin by number…** takes just the number in the current dome. Choose a straight row or column. Street also offers both bend orders for a diagonal pair. To set a specific path, click each corner in order. To branch, retrace to an earlier block and click out along a free side. Do not close a loop.
+2. Wait for the checks. Plan marks proposed cells **+** blue, retained neighbours **=** grey, provisional cells **?** amber and a refused proposal **×** red. **L** and **U** show world exits at 0 and +32,768 when zoomed in. **Details…** lists the actual exit heights, turns and tested drives. The footprint includes the side arms of a crossing. Replacements are always zero. No compatible choice means Apply stays disabled. Zoom in, check the named cells, remove the last pin or try a different type.
+3. Compare the textured group in Extend, the tinted 3D preview and the side and front profiles. Use the choices list or **[** and **]** for checked alternatives. **R** or **Shift+R** turns the layout ±90° about the first pin. **Remove pin**, **Backspace** or right-click in Plan backs up one point. Change type to reuse the pins. **Esc** or **Cancel** abandons the whole draft and keeps Extend open. Click Library to return to browsing. Switching tools, losing application focus or changing the map can also clear it.
+4. Click **Apply route** or use **Enter** in Plan after the picture appears. A focused button has its usual action. The last pin becomes the selection. **Ctrl+Z** undoes all additions together and **Ctrl+Shift+Z** restores them. Save, reopen and press **F7**, then **F5**. Use **Shift+F5** to return. Check and Play are unavailable during a proposal. Inspect individual owners after placement with **Ctrl+Shift+I**.
+
+| Type | Try on a fresh 8 × 8 City unless stated | What to check |
+|---|---|---|
+| Street | Click 25 then 43. Compare bend orders. For a T click 25 → 29 → 27 → 43. Continue to 11 through 27 for four arms. | Two-way pavement, local stripe 4 or 5. In a separate run apply 25 → 26, then 26 → 29. The second route keeps 26 and matches the facing lanes. |
+| Motorway | On a [cleared workshop copy](#city-block-fits) keep only 27 and pin 27 → 30. | Six straight lanes. Compare Open, Tunnel and Lights. On empty ground opposite offsets can also pass. Tunnel can obscure a flight approach. |
+| Raised crossing | Pin 25 → 29. Expect five blocks along the run and arms at 19 and 35. | Two ramps, a supported high road running east–west through 27 and a separate lower north–south road. Use an odd length of at least five with both sides of the midpoint free. Rotate on a fresh run starting at 17 to leave room. |
+| Upper deck | Pin 25 → 29 on a fresh map or 27 → 11 on the cleared workshop. | A supported straight at +32,768. Check both offsets. This isolated run needs a matching elevated connection. Use Raised crossing for automatic grades. |
+
+**Gate exercise.** On a separate [Blackout Run](#fly-blackout-run) copy, before placing any modular block, set the Z coordinates of **blueWest light** and **blueEast light** to **4,656,384** in Properties, down 64 from 4,656,448. This aligns the old example to the v3 lamp grid. Route refuses to move the lamps for you. Place **W-M1/36**, turn **270°**, base **0** at **0/26** with Library. Start **Route → Motorway**, pin **26**, then click **To gate**. Check 20 and 14, the dashed amber **Fly gap** and the reported gate height 12,288. Try Open before Tunnel. Save this copy and test the original script. The road is offset from the gate centre. Fly towards the amber pylons, then the blue receiver.
+
+**Limits and remedies.** Up to 64 pins and 24 new or requested blocks including arms, one dome per operation. Keep a block clear of the boundary if a drive hits the wall. Street handles turns and junctions. Automatic motorway bends, arbitrary grades, loops, road replacements, gate roads and deck changes at a crossing are unavailable. Pin an existing road only at a compatible end. Route preserves the whole existing block, including linked data. Inspect hidden, locked or closed parts in Contents. For other shapes use Library, the four Extend arrows, bounded Road, Ramp or Supported bridge strokes, and Seams → Probe chosen lanes. Use Replace… deliberately on a copy. If no checker or usable 3D picture is available, reopen GPed, check both game libraries and the [installed helper](GPED-IMPLEMENTATION.md#m73). A passed car trial covers a specific clearance. Check the actual craft, gate state, sight line and escape route in Play.
+
+<a id="m72"></a>
+## Place an origin on a visible surface • 18 December 2026
+
+Save your work, close GPed and reopen **Games → GPed** or run `./GPed`. The M7.2 update uses your existing installation. No map conversion or new graphics setting is needed.
+
+1. Try **File → Custom maps… → Example · motorway-workshop**. Press **Ctrl+Shift+S** to save a copy. In **Block**, select cell `0/27` in Plan and press **F**. Return to **Objects** and show and unlock Terrain and the destination layer. Use **Ctrl+Shift+I** to inspect a surface if you wish. Exit inspection before placing. It stays read-only.
+2. Choose **Waypoint**, or **Scenery → Browse…** for a model. Check the donor and **Heading** (native 0–65535). In Properties change **3D target** from **Plane Y** (initially 2048) to **Visible surface**. Start with **Free**. The target and the typed **Offset Y** are remembered per tool in this open tab. The offset starts at **0**. It moves the origin vertically in native units, positive up and negative down.
+3. Point inside a face in 3D. Alternatively use **Aim in 3D** or press Return in **Offset Y** to start at the centre. In 3D, **Alt+arrow** moves one logical pixel, **Alt+Shift+arrow** ten. If the desktop takes a chord, use the pointer. Check the highlighted triangle, cell, hit XYZ, support Y and final **Origin** XYZ. A gold guide connects the face to the dashed origin marker. Small windows abbreviate the display with an arrow to the saved position. Properties and the accessible description carry the full readout.
+4. Click the previewed point once or press **Enter** in 3D. For **Actor**, use Heading or **Shift+drag** in 3D to aim from the anchor. Check the heading and the Startup / Appear review. Choose **Apply** only if correct. A new preview after movement or a changed frame needs another confirmation. **Esc** or **Cancel tool** backs out. With **Repeat** (initially on), check each new point separately. Undo once to remove the entire addition, including its script effect. Redo, save, reopen and compare the origin.
+5. **F7** checks the map. **F5** plays it. **F8** releases the mouse, click the picture to recapture, **Esc** pauses or resumes and **Shift+F5** stops Play. Check the restored 3D view and document. A waypoint can be invisible in flight. Use a scenery model for a visual comparison.
+
+**Choose the level with your view.** Around X 4,003,596 and Z 4,119,168, look down from above for the upper road (Y about 32,782). Move below the bridge and look down for the lane (Y 0). A waypoint at offset +2048 on the lane should read Y 2048. From above, an obscured lane cannot be targeted through the deck. At zero the origin sits at the nearest whole height. A model with its origin above its base sinks into the surface. Raise it by the distance to its base, or lower a model whose pivot is below its base. For `gp1/story/1/7936` at heading 0 try +12994, giving Y 45776 on the upper road. This compensates for the model's lowest vertex on a flat face. Check overhang, collision and clearance yourself. There is no automatic tilt, levelling or attachment when the block later moves.
+
+**If there is no preview**, read the refusal in Properties. Aim further inside a top face, move closer or choose Free. Snap rounds X/Z first (Free still rounds to whole units), then recomputes height on that same visible triangle. Edges, obscured anchors, back faces, walls, undersides and slopes steeper than 45° are refused. Enter whole offsets only. Both offset and final Y must fit ±8,388,607. A v3 Lamp must fit the exact local 128-unit grid on all three axes. Try Snap 512 and +4096 on the flat lower lane. A snapped point on a seam still fails.
+
+**Availability.** Qt 3D City v2/v3 supports Scenery, Waypoint and Actor. Only v3 supports surface Lamp. Use opaque City block geometry with AA Off or an unambiguous interior under SMAA. MSAA, missing depth and unsupported OpenGL states give a reason. Graphics settings stay as chosen. Placed objects cannot become supports. Use **Plane Y** for Orbital, original v1 maps, classic lamps, interactive Duplicate and explicit group operations. GTK retains its existing controls. **Plan** always uses Plane Y. Front and Side still lack depth. Switch back to **Plane Y** for typed X/Z, **Apply placement** and 3D **Add here**. An invalid surface never chooses a plane for you.
+
+<a id="m71"></a>
+## Inspect a visible surface • 18 December 2026
+
+Reopen **Games → GPed** or run `./GPed`. The local M7.1 update uses the existing installation and maps. Inspection starts off. It needs the Qt 3D view with a working OpenGL preview. There is no map conversion.
+
+1. Choose **File → Custom maps… → Example · motorway-workshop**. Use **Ctrl+Shift+S** for a disposable copy. Choose **Block**, select cell `0/27` in Plan and press **F**. Look for `W-M1/36` at base 0. Finish or cancel any preview. Use the [camera controls](#m2) to look down on the north–south road where it crosses the east–west lanes.
+2. Choose **View → Inspect surface** or press **Ctrl+Shift+I**. Aim at the middle of a lane. Move or click in 3D to read a face. The outlined cross takes the place of 3D edit handles and markers. The arrows move it one logical pixel, **Shift+arrow** moves ten and **Enter** reads again. The readout moves away from the cross. Hover over the readout for its full details in a small window.
+3. Read the owner, material, draw, triangle, native X/Y/Z, depth and frame. A locked layer is marked. Depth runs from near 0 towards far 1. Compare heights using **Y**. Draw and triangle identify a primitive in that frame. They can change as the camera moves.
+4. Press **Esc**, use **Exit** or repeat the shortcut. Move between decks and inspect downwards, then up towards the underside. Near X 4,003,596 and Z 4,119,168 the top is about Y 32,782, the lower road about 0 and the underside about 28,658. Both road tops can say `0/27` and material 5982. The drawn mesh sits slightly above the upper design level of 32,768.
+
+**If a value disappears**, wait for the next picture after a zoom or resize. Returning to editing, switching tabs, changing tools or losing focus may end inspection. Reopen it in 3D. An existing shortcut assignment can take precedence. Use the View menu if needed.
+
+- In **Settings → Graphics… → Picture → Anti-aliasing**, **SMAA** is the default. Point farther inside a face at a mixed edge. **Off** allows individual pixels. MSAA cannot give one reliable depth here. Inspection never changes your graphics settings. Restore your preferred setting after a comparison.
+- Sky, bars, clipped or hidden geometry, opaque fog, partial transparency, a missing depth buffer and unavailable preview features can leave no result. A fully cut-out texel can expose the real face behind it. Bloom, flares and labels have no independent world point. Try the centre of an opaque surface. An older GTK workspace has no inspection command.
+- A reading describes rendered geometry. Use a flight to test clearance. Nothing snaps to the result. Exit to select or edit normally. For placement, choose **Plane Y** or [Visible surface](#m72) after leaving inspection. Front and Side still cannot supply the missing coordinate.
+
+<a id="play-keys"></a>
+## Play shortcuts in the 3D title bar • 18 December 2026
+
+Reopen GPed normally. Open **Night Shift → Docks** and press **F5**. In the default embedded mode the 3D title bar shows **F8 Release mouse** and **Shift+F5 Stop Play** in place of the camera controls. The shortcuts stay visible through pause, mouse release and restart.
+
+- **F8** frees the pointer and keeps the mission running. Left-click inside the picture to capture it again without firing.
+- **Esc** pauses or resumes. **Shift+F5** stops Play and restores the editor camera controls. The old Ctrl+Esc shortcut no longer stops the test.
+- If the pane is narrow the hints shorten or stack. Widen the pane to see the full wording. All five choices under **Settings → Editor display…** use the current theme. System follows the desktop palette.
+- If the bar is missing, check **Settings → Graphics… → Display**. A separate player window keeps its own controls. Use **Mission → Stop and edit** in GPed. The earlier GTK workspace shows the keys in its play header.
+
+No settings reset is needed. [Mouse capture](#play-capture)
+
+<a id="play-capture"></a>
+## Capture the mouse in embedded Play • 18 December 2026
+
+Reopen GPed from the usual launcher. Open **Night Shift → Docks** and press **F5** with **Settings → Graphics… → Display** set to **Embedded** (the default). Keep GPed in front as the flight starts. When the mouse is captured, the desktop pointer disappears. You can keep turning past the edges of the picture. Look for the shortcut in the status bar or the GTK play header.
+
+| During embedded Play | Result |
+| --- | --- |
+| **F8** | Free the desktop mouse. The mission continues. Moving the pointer over the picture no longer steers. |
+| **Left-click inside the picture** | Capture again. This first click does not shoot. Use another click to fire. |
+| **Esc** | Pause or resume the game. While captured on Wayland, move the mouse to steer the game's menu pointer. |
+| **Shift+F5** | End the test and return to editing. |
+
+Pause before freeing the mouse if you want time to examine the debugger. Click the picture again before resuming. F8 is reserved during embedded Play only. No new preference or player configuration is required. On Wayland, changing focus releases capture. If GPed was in the background at launch or after switching windows, click inside the flight picture. If the pointer is outside the editor, move it into the window so the desktop can grant capture.
+
+**Troubleshooting.** On Wayland, “No pointer lock” means the desktop or toolkit lacks a required interface. Movement is then limited to the picture as described below. Use A/D for longer turns or choose **Windowed** to use the native player's capture. On X11 the player controls capture during flight and releases it for menus. F8 hands focus back to the editor until the next click. Windowed and fullscreen players keep their own controls. [How it works](GPED-IMPLEMENTATION.md#play-capture)
+
+<a id="play-camera"></a>
+## Embedded Play camera • 18 December 2026
+
+In the updated local build, reopen GPed, load Night Shift → Docks and press **F5**. Move the pointer over the flight picture. The first position establishes the starting point. Move right or left to turn, away from you to pitch up or toward you to pitch down. Holding the mouse still should hold the direction. **Esc** pauses and resumes. **Shift+F5** ends the test. No settings reset or map conversion is needed.
+
+On Wayland, motion in the embedded picture uses the distance you move inside the pane. Leaving the picture and returning establishes a fresh starting point. For a long turn use **A/D** or choose **Settings → Graphics… → Display → Windowed** for native mouse capture. The editor camera keeps its own controls. If the craft spins down immediately on entry, stop, close the old window and relaunch the updated editor. [Technical details](GPED-IMPLEMENTATION.md#play-camera)
+
+<a id="p1"></a>
+## Portable projects • 18 December 2026
+
+Copy the entire [Night Shift](../examples/projects/Night%20Shift/project.gpedproject) folder from `gp2/examples/projects` to a new working folder. Keep the original intact. Open the copy with Ctrl+O. If you want the project to appear under Custom maps, put that working folder directly inside `~/.local/share/gpolice-recommissioned/Custom Maps/`.
+
+### Try Night Shift
+
+1. Choose **File → Custom maps…**. Select **Project · Night Shift**. Read the ordered list, then choose **Open**. The star marks the starting mission. **Open and play** launches that mission. **Map** marks a loose custom file and **Example** an installed example.
+2. **Window → Project** brings back the dock. Float, resize or dock it like Properties. The tab at the top of the editor tells you which map you are editing. **Project → Missions** lists the files. Selecting a row chooses a target for list actions. Double-click it or use **Open** to edit that map. Each open map has its own script, undo history and unsaved state. The dock follows the active tab, including across different projects.
+3. Open Docks, press **F7** to check, then **F5** to play. Use **Restart test** to repeat or **Shift+F5** to stop. Open Escape and repeat. These are two independent missions based on Relay shift and Outer beacon. Order and start control the editor. There is no automatic handover after debrief.
+4. Open **Sources**. Clear the filter and turn off **Used by selected mission** to see everything. Search for `warning`, select the PNG and choose **Find uses**. Docks and Escape share the sign and siren. Only Escape uses `pursuit.ogg`. Try the mission filter with each row selected. Read [Credits](../examples/projects/Night%20Shift/Credits/licences.txt) before sharing.
+
+### Create a project or keep a loose map
+
+- **File → New project…** starts with **New project**, **City**, release `1.0` and `Maps/01.gped`. Choose Orbital if needed. Give the new folder a unique name. **Browse…** changes its containing directory. Avoid existing folders, nested projects and names with path separators. Change the displayed title or release later under **Missions → Details…**. The folder name stays put.
+- **Ctrl+N** still makes a loose map. **File → Save a copy as project…** copies the active map including its script draft to a new folder. It leaves the original tab and file alone. Check and fix any script errors before copying. Only that map travels this way. To copy the whole project, close its tabs and copy the folder as described below.
+- **New map…** creates a City or Orbital mission. **Add map…** copies a saved `.gped` from disk. Enter a unique filename. Save pending edits first if you want them in this copy. Reassign project sources when copying a map between projects. **Move up**, **Move down** and **Set start** work on the selected row. Neither filenames nor open map contents change.
+- **Ctrl+S** saves the active map. **Ctrl+Shift+S** saves a detached loose map outside the project’s `Maps` directory and takes that tab out of the project. A City upgrade to v3 also requires a new file. Use **Add map…** to include that file. A project copy of a campaign mission stays separate from campaign publishing.
+- **Project changes save immediately**, including order, start, source assignments and metadata. **Ctrl+Z** and **Ctrl+Shift+Z** apply to map edits. Use the opposite list action to reverse an order change and keep a backup before replacing or removing a file.
+
+### Work with original files
+
+Choose **File → Add project source…** or **Sources → Add source…** and select a file. On a loose map you will be offered a project copy. Cancel either dialog to leave the originals alone. If copying the source fails after project creation, reopen the new map and retry.
+
+The proposed path uses type and filename, for example `Sounds/Shared/siren.wav`. Types are **Textures**, **Sounds**, **Music**, **Meshes** and **Other**. Choose one explicitly if the extension gives the wrong hint. A folder such as `Docks/Sounds` also works. Use forward slashes, ordinary files and exact spelling. Supply a credit and licence. **Active mission** is the default, **All missions** assigns the missions present now, and **Leave unassigned** keeps a spare. New missions start with no source assignments.
+
+| In Sources | Worked example |
+| --- | --- |
+| **Manage → Assign missions…** | Tick Docks and Escape for a shared sound. Untick both to remove direct uses. **Find uses** also lists dependent sources and missions reached through them. |
+| **Manage → Edit metadata…** or double-click | Read the checksum, enter the credit, keep `{}` or try `{"loop": true}`, and tick dependencies. These settings are notes for future conversion. A circular dependency is rejected. |
+| **Manage → Rename or move…** | Enter `Signs/Shared/Beacon.png`. GPed moves both files and keeps the ID. For a case-only change use an intermediate distinct name. |
+| **Manage → Duplicate…** | Select Docks on Missions first. Give the sign a new path and tick **Replace direct use in the selected mission only**. Escape keeps the original. Leave the box clear for an unassigned copy. A duplicate gets its own ID and retains the original dependencies. |
+| **Relink…** or **Manage → Replace source…** | Review the affected missions. Choose a known good original to restore it, or select a replacement and confirm the checksum change. Every use of that ID follows the change. Duplicate first if only Docks should change. |
+| **Manage → Delete unused…** | Remove direct assignments and references in other sources first. Confirm only if the file and its metadata can be permanently removed from this project. |
+
+### Move, share and repair
+
+Close all tabs for that project before moving it. Copy or rename the whole folder to a different location. Use **Ctrl+O** on `project.gpedproject` or drop that file on GPed. A listed file directly under `Maps/` also opens in context. No index, original directory, library registration or personal settings file needs to travel. Each recipient needs the corresponding GPed version and their own game libraries. Do not redistribute the game data. Check every mission in one pass with
+
+```sh
+./GPed --check "$HOME/.local/share/gpolice-recommissioned/Custom Maps/Night Shift/project.gpedproject"
+```
+
+- **Stale list or moved source** — Use **Refresh sources**. If moving a source outside GPed, keep its sidecar beside it with the matching filename. Search by ID, path, type or credit. An unregistered extra sidecar needs inspection. Move that pair aside before adding a fresh copy. Keep only one writer, especially on network shares.
+- **Missing, changed or damaged** — Read the warning below the source list. Clear both filters to find an unresolved ID. Use **Find uses**, then **Relink…**. Selecting the present file explicitly accepts its bytes and restores saved metadata. A missing registration can be rebuilt as **Other**. Remove an unwanted direct assignment instead if appropriate. A missing start map needs restoring from backup, or open a surviving listed map and set a new start. Restore all missing maps before a whole-project check.
+- **Duplicate ID** — Choose **Manage → Resolve duplicate ID…**. Select the extra pair, leaving the original at its saved path. An extra gets a new ID. A known file with the wrong copied sidecar can recover its own ID if its bytes still match. For ambiguous copies preserve both outside the working folder while restoring one known good pair.
+- **Save refused** — Keep the tab open. Save a loose copy elsewhere to protect your draft. Check space, write access and other writers. Refresh project details or reopen a changed map. A read-only source folder can still be inspected. Never edit a newer manifest down to v1 by hand.
+- **Interrupted project save** — Close other writers. Preserve the entire folder including hidden files. Reopen the manifest and approve restoration only for a trusted project. If another file changed since interruption, retain both versions and restore a known complete backup. Never discard `.gped-pending` to silence an error. **File → Recover…** handles unsaved map work separately.
+
+See the [format and limits](GPED-IMPLEMENTATION.md#p1).
 
 <a id="tidy-20261218"></a>
 ## 18 December 2026 · Source tidy: nothing changes for you
@@ -18,7 +346,7 @@ Save your work, close the old window and reopen GPed. The Arc + Orbit icon, sett
 2. Leave Recommended open, choose **Select** and check the scope reads **Objects**. Inspect both asset browsers. Search for `7936` and choose the exact GP1 Story 1 source. Set Plane Y to 12288 and place in Plan. Select the copy, press Ctrl+D, select the pair and preview Align. Measure between two points without changing the map. Repeat with the browser hidden. Plane Y stays explicit even when the pointer is over a bridge.
 3. In **Contents** at `0/35`, filter for `5832`. Select `m/8/part/0`. In Transform, keep **Parent** axes and add 128 to X. Check `m/9/part/0` stays still. Switch back to Objects, focus Plan, undo, redo, F7, save and reopen the copy. The scope beside the tabs determines what Ctrl+D and Delete affect.
 4. In a copy of **Relay shift**, use **Mission → Link…** to preview changing only the Startup destination `approach` to `finish`. Show and unlock the destination layer if picking is refused. Cancel once. Apply once, undo and redo with map focus. The separate land test must keep its original centre. Restore the original route before flight. [Mission and world walkthrough](#m6)
-5. Press **F7**. For **F5**, allow extra time for the first build and game startup. A visible game window can still be loading. Repeat Play or Restart in the same editor window to reuse driver work where supported. Each run still builds a private snapshot. **Stop** or **Ctrl+Esc** returns to the previous layout and pane. Wait for the player to exit before editing. For a real mission result, test from the saved start.
+5. Press **F7**. For **F5**, allow extra time for the first build and game startup. A visible game window can still be loading. Repeat Play or Restart in the same editor window to reuse driver work where supported. Each run still builds a private snapshot. **Stop** or **Shift+F5** returns to the previous layout and pane. Wait for the player to exit before editing. For a real mission result, test from the saved start.
 
 ### When work is interrupted
 
@@ -39,7 +367,7 @@ Save your work, close GPed and reopen **Games → GPed**. Keep both installed ga
 1. Choose **File → Custom maps… → Example · blackout-run → Open**. Save As a new name in your Custom folder. Reopen that copy. The [editable City project](../examples/gped/blackout-run.gped) includes the briefing, debrief, a Havoc with 48 Cannon and 6 Scatter rounds, four towers, four coloured lamps, two waypoints, two domes and a gate pair. See **Mission → Mission settings…** and **Mission → Mission script**. All the instructions and events travel with the map. Models come from the installed games.
 2. Press **F7**, then **F5**. Use the normal start. Keep the aircraft level and hold forward thrust (**W** on the default keyboard) between the amber pylons. The key opens the gate and starts a 15-second timer. The first objective turns complete. The second is still required.
 3. Keep flying straight through the gate between the blue towers. Reaching the receiver cancels the timer and restores power. Wait for the debrief. On another run release thrust as soon as the key loads and wait short of the receiver. The timer closes the gate and fails objective 2. If you coast too far, release earlier.
-4. Open **Mission → Mission debugger**. Double-click `blackout · fired` to stop and see the timed condition, line 25 in the supplied file. The success event is `restore`, line 21. To change the challenge, try `TimeRelative 20` in your copy and update the briefing and radio message to agree. Check again. **Ctrl+Esc** returns from Play. **Mission → Restart test** reruns a test.
+4. Open **Mission → Mission debugger**. Double-click `blackout · fired` to stop and see the timed condition, line 25 in the supplied file. The success event is `restore`, line 21. To change the challenge, try `TimeRelative 20` in your copy and update the briefing and radio message to agree. Check again. **Shift+F5** returns from Play. **Mission → Restart test** reruns a test.
 
 ### Review a link before changing it
 
@@ -102,7 +430,7 @@ Save open work and reopen GPed. No new setting is required.
 
 **Where to grab.** Use the name, the spare header space or the camera readout. A hand cursor marks the drag area. A click still focuses the pane. Press **Esc** before releasing to cancel, or drop on the original pane or outside the grid. Starting in the drawing still edits or moves the camera. The depth and camera menus and maximise button keep their usual actions.
 
-**Pair** shows 3D with Plan or Side with Front in their current reading order. Swapping a pair exchanges those two positions in Four as well. **Ctrl+Tab** cycles in the new order. From **Single**, restore with **Space** or the maximise button before dragging. Return from Play with **Ctrl+Esc** first. Viewports stay in the grid. Panels and asset browsers retain their own docking controls.
+**Pair** shows 3D with Plan or Side with Front in their current reading order. Swapping a pair exchanges those two positions in Four as well. **Ctrl+Tab** cycles in the new order. From **Single**, restore with **Space** or the maximise button before dragging. Return from Play with **Shift+F5** first. Viewports stay in the grid. Panels and asset browsers retain their own docking controls.
 
 The arrangement applies to all tabs on this desktop. A swap keeps the live camera, zoom, depth slices, selection and editing tool with the views. The saved workspace describes layout only. Map files and Undo history are unaffected. See [workspace settings](#arrange-the-workspace) and [technical details](GPED-IMPLEMENTATION.md#pane-order).
 
@@ -140,7 +468,7 @@ Save your work and reopen GPed. Instructions about separate arrow buttons descri
 
 1. On a copy of Motorway workshop, click the bottom-right of **Waypoint**. The tool arms. Click in Plan only when ready to place a point. Right-click the same button to inspect its options.
 2. Open **Properties** and choose **Road**. Pick a cell. The panel identifies the current tool and target, map turn and base height. **Show City construction** returns to the working controls. Select returns to object editing. A library window can stay open.
-3. Right-click **Check** for Problems or **Play** for testing options. Left-click Check (F7) to validate. Play (F5) becomes Stop in the same space. Ctrl+Esc returns from the test.
+3. Right-click **Check** for Problems or **Play** for testing options. Left-click Check (F7) to validate. Play (F5) becomes Stop in the same space. Shift+F5 returns from the test.
 
 **Settings → Editor display…** defaults to Corsair (Dark) with Auto sizing. Auto follows the desktop font and Qt follows each screen’s display scale. System uses the desktop palette. The 100, 125, 150, 175 and 200 percent options adjust type independently of the desktop scale. Keep Auto for the reference proportions on a 200% desktop. The settings live in `~/.config/gped/qt-workspace.ini` or the corresponding XDG configuration directory.
 
@@ -189,7 +517,7 @@ Reopen GPed. Use **Save as…** on a disposable copy of [Motorway workshop](../e
 6. Enter **Contents** at `0/35`, filter to `5832` and select `m/8/part/0`. Focus a map pane. Alt+. and Alt+, step between coincident owners or matching source instances. Choose Move components, Parent and ΔX **128**. Inspect the destination and apply. Check `m/9/part/0` separately. Focus the map and use Ctrl+Z and Ctrl+Shift+Z. Return to Block and rotate the edited cell with R. World ΔX still means east after the turn.
 7. **Move cells** takes whole columns east, rows south and clockwise quarter turns. Negative values reverse direction. Review the outlined destinations. Occupied destinations outside the selection, invalid pivots and out-of-dome moves are refused. Cell bases range from −32 to +31. A local light needs exact multiples of 128 in parent XYZ. X and Z range from −65,536 to 65,408 and Y from −262,144 to 262,016. A radial light has no heading.
 
-Run **F7** for project and resource checks. Use **F5** for private Play and **Ctrl+Esc** to return. On v2 Cities, browsing, previews and cancelled edits preserve v2. The first accepted modular recipe promotes the draft to v3. Give it a new filename. **Classic City copy** only writes to a new path when everything can be represented in v2. Keep your v3 original and use its matching player. The settings in `~/.config/gped/qt-workspace.ini` retain existing display and shortcut preferences. Working guides, lane results and previews are temporary. No new configuration is required.
+Run **F7** for project and resource checks. Use **F5** for private Play and **Shift+F5** to return. On v2 Cities, browsing, previews and cancelled edits preserve v2. The first accepted modular recipe promotes the draft to v3. Give it a new filename. **Classic City copy** only writes to a new path when everything can be represented in v2. Keep your v3 original and use its matching player. The settings in `~/.config/gped/qt-workspace.ini` retain existing display and shortcut preferences. Working guides, lane results and previews are temporary. No new configuration is required.
 
 <a id="m4-items"></a>
 ## 16 December 2026 · Repeating Scenery and Lamps in Motorway workshop
@@ -199,7 +527,7 @@ Save your work, close the earlier session and reopen **Games → GPed** or `gpol
 1. Use **File → Save as…** on [Motorway workshop](../examples/gped/motorway-workshop.gped). Choose **Four**, press **1**, select the player and press **F**. Click the Plan header. Use **Plane Y** and X/Z snap of **2,048** each.
 2. Choose **Scenery**, browse for `gp1/story/1/7936` and press **Use selection**. Leave **Repeat** checked. Place several towers near the player. Watch the model, its Plan footprint and the Properties coordinates on each click.
 3. Choose **Lamp**. The default RGB555 is **32,767** and radius **16,384**. Place lights along the road. Try **31,744** and **65,535** for a wider red light. Only the two strongest lights on each model count, so a weaker nearby light may have no visible effect. Check the Lamp marker and its coordinates.
-4. With a map pane focused, use **Ctrl+Z** and **Ctrl+Shift+Z** to undo and redo individual placements. Check lamp colour, selection and camera. Press **F7**, save the copy and reopen it. **F5** starts Play and **Ctrl+Esc** returns.
+4. With a map pane focused, use **Ctrl+Z** and **Ctrl+Shift+Z** to undo and redo individual placements. Check lamp colour, selection and camera. Press **F7**, save the copy and reopen it. **F5** starts Play and **Shift+F5** returns.
 
 A new model, changed construction, pinned prefab or texture override may take longer. A click still waits for validation and the recovery file. If refused, read the status, correct the input and try again. For modular City lamps, use exact 128-unit local steps and stay inside the packed range. An invalid coordinate such as Y **2,049** on this example must leave history unchanged. [Other placement controls and limits](#m4) still apply. The placement plane cannot identify which road deck you see.
 
@@ -210,7 +538,7 @@ Open **Games → GPed** after closing the old session. [Technical guide](GPED-IM
 
 On a copy of [Motorway workshop](../examples/gped/motorway-workshop.gped), use Four, select the player, press F and activate the Plan header. Choose Waypoint and leave Repeat on. Place several points near the player at **Plane Y 2,048**. Watch Plan and the other panes, then press **1**, **Ctrl+Z** and **Ctrl+Shift+Z** with the map focused. The 3D marker appears only if its position is in view. A point on the plane can be well below the player. Set Plane Y to the player's height to compare markers at the same level.
 
-A first placement may still take longer. A changed block, prop, lamp, material or prefab may need more work. Source, native limits and recovery errors still refuse the edit. Use F7 to recheck the map. Save a copy and use F5 then Ctrl+Esc to test. See the measurements and remaining limits.
+A first placement may still take longer. A changed block, prop, lamp, material or prefab may need more work. Source, native limits and recovery errors still refuse the edit. Use F7 to recheck the map. Save a copy and use F5 then Shift+F5 to test. See the measurements and remaining limits.
 
 <a id="m4"></a>
 ## 16 December 2026 · Rapid placement in Qt
@@ -241,7 +569,7 @@ Use **Games → GPed** or `gpolice-editor --ui qt`. Start with **File → Save a
 
 **Measure** starts from the first and last selected origins. Alternatively pick two points on explicit planes in Plan and 3D or type A and B. Set Plane Y before each pick. Read signed deltas, horizontal run, straight distance and rise/run. In [Gate Watch](../examples/gped/gate-watch.gped), Receiver yard, select `relay` then `beacon`. Expect vertical +13,000. Move only the beacon up one Delta step of 2,048 and repeat for +15,048. Undo the move. Type (0,0,0) and (3,000,12,000,4,000) for run 5,000, distance 13,000 and slope +2.4. Coincident points have no slope. Measurement makes no revision.
 
-**If a preview stops**, check the active dome or sector, visibility, locks, source and script draft. Position checks do not promise a successful link. F7 rechecks dependencies. Use F5 and Ctrl+Esc on your copy. A plane remains a plane even through glass or over a bridge. [Motorway workshop](../examples/gped/motorway-workshop.gped) has levels near 0 and 32,768. Choose Y deliberately. The current picker cannot certify a visible surface from the displayed frame. Behind-camera, parallel, clipped and letterbox rays are refused. At large scales scroll the rail or Properties, widen the dock or use Single.
+**If a preview stops**, check the active dome or sector, visibility, locks, source and script draft. Position checks do not promise a successful link. F7 rechecks dependencies. Use F5 and Shift+F5 on your copy. A plane remains a plane even through glass or over a bridge. [Motorway workshop](../examples/gped/motorway-workshop.gped) has levels near 0 and 32,768. Choose Y deliberately. The current picker cannot certify a visible surface from the displayed frame. Behind-camera, parallel, clipped and letterbox rays are refused. At large scales scroll the rail or Properties, widen the dock or use Single.
 
 <a id="m3"></a>
 ## 15 December 2026 · Precision editing in Qt
@@ -268,7 +596,7 @@ A disabled tool gives its reason in the tooltip and command palette. For a block
 
 **Turning.** Choose Free, 1°, 5°, 15° (default), 45° or 90°. A single target turns in place. A group starts at **Bounds centre**. Select **Primary**, **Individual** or right-click Plan → **Set rotation pivot here**. For keyboard access enter Pivot X and Pivot Z and choose **Set world pivot**. Picked pivots belong to this selection. Changing selection discards the point. A lamp cannot turn. Resize is limited to City map lamps. Models, blocks, gates, triggers, sectors and local block lights have no free scale here.
 
-**Read the preview.** Check the old outline, proposed marker and model bounds, signed change, primary result, selection count and ✓ Valid or ✕ Stop. The 3D lamp circle shows the radius at the lamp's depth. The preview leaves the linked model in its original place until release. Zoom or maximise with Space if labels overlap. Properties gives the full readout on narrow panes. A valid project can still fail resource linking or have blocked routes. Run F7, F5 and Ctrl+Esc separately.
+**Read the preview.** Check the old outline, proposed marker and model bounds, signed change, primary result, selection count and ✓ Valid or ✕ Stop. The 3D lamp circle shows the radius at the lamp's depth. The preview leaves the linked model in its original place until release. Zoom or maximise with Space if labels overlap. Properties gives the full readout on narrow panes. A valid project can still fail resource linking or have blocked routes. Run F7, F5 and Shift+F5 separately.
 
 **Five-minute example.** In [Gate Watch](../examples/gped/gate-watch.gped) choose Receiver yard and select `beacon` above `relay`. Focus Front, press F then 2. Drag Y up one Delta step, from 13,000 to 15,048. Esc before release restores the start. Compare Grid at 14,336 and cancel again. Repeat Delta and release. X stays 7,377,120 and Z stays 2,448,832. Press 4 and enter radius 32,768 in place of 28,416. Undo twice, redo twice and save a copy. In [Relay shift](../examples/gped/relay-shift.gped) try four +90° turns of `relay`, then add `approach` and compare the pivots.
 
@@ -309,7 +637,7 @@ Click the **3D** title to focus without placing. The **Fly** button next to it o
 - With a map pane focused, **Ctrl+1…4** store and **Alt+1…4** recall the four slots in this tab. **Camera → Session bookmarks** works if the desktop or a saved command takes a key. A saved shortcut wins. Check **Settings → Keyboard shortcuts…** before rebinding. Slots disappear when the map closes. No camera history enters a project, recovery copy, save or card.
 - **Camera → Orthographic views → Show 3D camera** starts on. The hollow eye, heading wedge and dashed pivot line are guides. Right-click **Move camera here** in Plan, Front or Side to move just the two visible coordinates. **Follow 3D** starts off for each pane. Turn it on individually. Panning or zooming by hand pauses that pane until re-enabled.
 
-**Practice without saving.** Open [Relay shift](../examples/gped/relay-shift.gped), pick `relay` in Scene, focus 3D and press F. Orbit halfway, drive past the tower and lift with both buttons. Store slot 1. In [Gate Watch](../examples/gped/gate-watch.gped) select Receiver yard and `beacon`, press F, lower speed and inspect the mast gap. Try Back. In [Outer beacon](../examples/gped/outer-beacon.gped) speed up, level and frame `beacon`. Switch back and recall slot 1. In [Motorway workshop](../examples/gped/motorway-workshop.gped) choose Block, pick `0/35`, frame, enter Contents and frame `m/8/part/0`. Test F5 and Ctrl+Esc. A held movement key must be pressed again. Esc, switching tabs or leaving a pane cancels pending input. A chord, a drag out and back or a speed change must never place an item. Automated evidence and open checks.
+**Practice without saving.** Open [Relay shift](../examples/gped/relay-shift.gped), pick `relay` in Scene, focus 3D and press F. Orbit halfway, drive past the tower and lift with both buttons. Store slot 1. In [Gate Watch](../examples/gped/gate-watch.gped) select Receiver yard and `beacon`, press F, lower speed and inspect the mast gap. Try Back. In [Outer beacon](../examples/gped/outer-beacon.gped) speed up, level and frame `beacon`. Switch back and recall slot 1. In [Motorway workshop](../examples/gped/motorway-workshop.gped) choose Block, pick `0/35`, frame, enter Contents and frame `m/8/part/0`. Test F5 and Shift+F5. A held movement key must be pressed again. Esc, switching tabs or leaving a pane cancels pending input. A chord, a drag out and back or a speed change must never place an item. Automated evidence and open checks.
 
 <a id="m1"></a>
 ## 15 December 2026 · Which target am I editing?
@@ -326,7 +654,7 @@ Save your work and reopen **Games → GPed** or run `gpolice-editor --ui qt`. Th
 
 **Try it without saving.** In **File → Custom maps…** open [Relay shift](../examples/gped/relay-shift.gped). Choose `relay` in Scene, open **Browse → Blocks**, focus Plan and press Ctrl+D, F, Delete. Undo the deletion and the duplication separately with Ctrl+Z. Open [Motorway workshop](../examples/gped/motorway-workshop.gped), choose **Block**, select `0/35`, press Enter with no pending preview and filter Contents for `5832`. Choose the half under `m/8`. Return focus to the map, press F, Ctrl+D, Delete and undo twice. Hiding the browser leaves these targets intact. Copy, Frame and browsing add no undo steps. If editing is disabled, check the reason in the palette, show and unlock Terrain, then confirm a cell or component is selected. [Gate Watch](../examples/gped/gate-watch.gped) uses the original kit picker. [Outer beacon](../examples/gped/outer-beacon.gped) has no City terrain.
 
-**Find a command.** After Redo come Single, Pair, Four, Fit (Home), Frame (F), Browse and the panel buttons. **Script** opens custom source or the original event editor. **Window → Script panel** toggles the dock. **Check** (F7) has a Problems menu. **Play** (F5) becomes **Stop**. Ctrl+Esc returns from play. Space restores the previous split. On a narrow screen use **Panels**, the current layout button or **More**. At large type on very short screens the full menu bar moves to **More → Menus**. Scroll the tool rail and use Single when Four leaves too little height. Compact depth labels ±8k, ±32k and ±128k mean 8,192, 32,768 and 131,072 units.
+**Find a command.** After Redo come Single, Pair, Four, Fit (Home), Frame (F), Browse and the panel buttons. **Script** opens custom source or the original event editor. **Window → Script panel** toggles the dock. **Check** (F7) has a Problems menu. **Play** (F5) becomes **Stop**. Shift+F5 returns from play. Space restores the previous split. On a narrow screen use **Panels**, the current layout button or **More**. At large type on very short screens the full menu bar moves to **More → Menus**. Scroll the tool rail and use Single when Four leaves too little height. Compact depth labels ±8k, ±32k and ±128k mean 8,192, 32,768 and 131,072 units.
 
 **Keyboard and recovery.** Press Ctrl+Shift+P, search a command or dock, select a result and press Enter. Construction shortcuts need a focused map pane. Leave text, number and model controls before using map keys. Use **Settings → Keyboard shortcuts…** to rebind. Each construction shortcut takes one key combination. A repeated assignment is rejected. [Workspace settings](#arrange-the-workspace) stay in the same file. If the strip is missing after reopening, check [the selected installation](GPED-IMPLEMENTATION.md#gped-m1-install) and the Qt option. The GTK workspace keeps its earlier controls.
 
@@ -338,7 +666,7 @@ GPed creates combined maps for the two native Linux games. A map can use a PC bu
 
 ### Start GPed
 
-Choose **Games → GPed** or run `gpolice-editor` in an installation that includes the editor. For source builds follow the steps below. Open **File → Custom maps… → Example · relay-shift** and choose **Open and play**. Press Ctrl+Esc to return to the editor. F5 plays the current draft in the 3D pane.
+Choose **Games → GPed** or run `gpolice-editor` in an installation that includes the editor. For source builds follow the steps below. Open **File → Custom maps… → Example · relay-shift** and choose **Open and play**. Press Shift+F5 to return to the editor. F5 plays the current draft in the 3D pane.
 
 Both workspaces share projects. The original games keep their x86-64 and i686 targets. New editor and custom map development targets 64-bit Linux first. Windows and macOS releases depend on both games being ported there. The preview uses OpenGL. Vulkan experiments for the editor and both games are planned.
 
@@ -414,7 +742,7 @@ Open **Window → Assets → Scenery browser** in Qt or choose **Scenery → Bro
 1. Open **File → Custom maps… → Example · relay-shift → Open**. Save a copy with Ctrl+Shift+S. Ctrl+N opens a new city or orbital tab. Ctrl+O opens a file. Dropping local `.gped` files also opens tabs. Each tab keeps its own selection, cameras, script draft and undo history. A dot marks unsaved edits. Ctrl+S saves, Ctrl+W closes and **File → Recover…** lists interrupted, committed edits. Apply free-form script changes to include them in recovery.
 2. In a combined City, **Paint → Browse blocks…** opens [construction](#modular-construction). Choose **Block** to target cells. Pick an empty destination in Plan, select a design and choose **Place**. Keep the original Relay shift file by saving under a new name. Ctrl+Z and Ctrl+Shift+Z undo and redo. **Window → Assets** also [previews scenery and actors in 3D](#inspect-a-model-in-3d) and displays material images. Filter by text or source game and page through 300 headings or templates at a time. For material transfer select the existing texture first, then the replacement. An incompatible asset explains why **Use selection** is disabled. Paint and Lamp require city terrain.
 3. Return to Relay shift. Search for `approach` in **Scene**, select it and choose **Find script uses** in Properties. Choose the exact operand in [Link](#m6) and use **Go to source** to inspect its line. **Mission → Mission script** opens the source panel for custom logic or a searchable record editor for original logic. Use **Insert** for a command, **Insert ID** for a reference, **Apply script** to validate it or **Revert** to discard the draft. F7 checks the project and linked resources. Try an invalid command on a new line, press F7, click the error, remove that line and check again. For original events filter by record or operand, choose a record, edit its operands or text and accept. Unknown signatures stay read-only.
-4. Press F5. The native player runs the current draft **inside the 3D pane** by default. The other visible panes stay in place and editing pauses. If 3D was hidden, it opens temporarily. Click inside to play. **Mission → Mission debugger** shows available state and events. Activate an event row to stop and inspect its source. **Restart test** rebuilds the snapshot. Ctrl+Esc or **Mission → Stop and edit** returns to the same map, selection and layout. F5 also stops with editor focus. Use **Open and play** for the same route directly from the library.
+4. Press F5. The native player runs the current draft **inside the 3D pane** by default. The other visible panes stay in place and editing pauses. If 3D was hidden, it opens temporarily. Click inside to play. **Mission → Mission debugger** shows available state and events. Activate an event row to stop and inspect its source. **Restart test** rebuilds the snapshot. Shift+F5 or **Mission → Stop and edit** returns to the same map, selection and layout. F5 also stops with editor focus. Use **Open and play** for the same route directly from the library.
 5. If Play fails, read **Problems**, run F7 and check both games with `--check-install`. For embedded play check python-xlib and the display. On Wayland check Xvfb as well. Qt reports a missing bridge. Select **Settings → Graphics… → Display → Windowed** or **Fullscreen** explicitly if desired. Switch back to **Embedded** for in-pane tests. The live game, unlike the editing camera, runs the full simulation and instruments.
 
 [Qt source and reproducible checks](GPED-IMPLEMENTATION.md#qt-workspace) · [Dated results and limits](DEVELOPMENT.md#gped-qt-20261214)
@@ -453,7 +781,7 @@ Settings live under `$XDG_CONFIG_HOME/gped` (usually `~/.config/gped`). `graphic
 2. Choose **Mission → Mission settings…**. Give the map a title, briefing and success debrief. Both texts allow up to 4,096 Latin-1 characters. A short first sentence works best on the results panel. Select a starting vehicle. Changing between air and ground families resets the start altitude to 16,384 or 2,048 respectively. Check clearance after changing terrain or ceiling. The city sky colour applies to the active dome.
 3. For a free flight, press **Check**, then **Mission → Play / stop test** or F5. An empty `Startup` gives free play. For a short mission, choose **Waypoint**, set the altitude to 16,384 and place a point ahead of the Havoc. In a default city, set its inspector position to X 4,063,232, Y 16,384, Z 4,103,232 and press **Apply properties**.
 4. Open **Mission → Mission script…** and replace the text with the example below. Use the point's actual ID from the scene list if it differs from `point1`. Choose **Apply script**, **Save as**, **Check**, then F5. Hold W. Passing through the goal completes the mission.
-5. Click in the game to play. Ctrl+Esc or **Stop and edit** returns from an embedded test. **Restart** recompiles your edits. If integration is unavailable, close the separate game window or use the editor's stop button. **3D view** shows the world without running the mission.
+5. Click in the game to play. Shift+F5 or **Stop and edit** returns from an embedded test. **Restart** recompiles your edits. If integration is unavailable, close the separate game window or use the editor's stop button. **3D view** shows the world without running the mission.
 
 ```text
 objective 1 "Reach the marker."
@@ -561,7 +889,7 @@ Each elevation remembers recent zoom positions and depth bands. Panning back ove
 
 **GTK display settings.** Choose **Settings → Editor display…**. **Auto** uses the GTK desktop font size and effective text DPI. Overrides of 100%, 125%, 150%, 175% and 200% use a logical 14 px base at 100%. GTK separately supplies the framebuffer scale. A 4K desktop using 2× scaling can use Auto. Choose an override to enlarge or shrink text, previews, buttons, map labels and handles together. **Apply** takes effect in the current session. Open panels, previews and the Paint inspector resize immediately, and Auto follows a later desktop font or DPI change. It writes `{"scale":"125%"}`, for example, to `$XDG_CONFIG_HOME/gped/editor.json`, normally `~/.config/gped/editor.json`. A missing, unreadable or unrecognised scale uses Auto. An unset, empty or relative `XDG_CONFIG_HOME` uses `~/.config`. (Before the 2 December robustness audit, Apply with the Paint inspector open stopped with an error and left the dialog open. Panels created earlier could keep their old size. [Audit](#robustness-audit-2-december-2026).) The game's INI and its render resolution are independent.
 
-The main window and dialogs initially fit the active monitor’s logical work area. Scroll the side panels or a narrow tool strip for additional controls. The plan converts GTK coordinates to world X/Z before snapping. The perspective projects markers into logical coordinates and samples a depth-tested colour ID at the underlying framebuffer pixel when picking a visible surface. Transparent texels and foreground terrain affect that pick. Marker centres let you select points and actors with small meshes. Native X11 embedding works in physical child pixels. Ctrl+Esc returns focus to the viewport. Camera framing and visibility are session controls. A project saves the actual object poses. [Scale and work area](../editor/display_style.py) · [Plan](../editor/canvas.py) · [OpenGL picking](../editor/perspective.py) · [Embedding](../editor/playview.py).
+The main window and dialogs initially fit the active monitor’s logical work area. Scroll the side panels or a narrow tool strip for additional controls. The plan converts GTK coordinates to world X/Z before snapping. The perspective projects markers into logical coordinates and samples a depth-tested colour ID at the underlying framebuffer pixel when picking a visible surface. Transparent texels and foreground terrain affect that pick. Marker centres let you select points and actors with small meshes. Native X11 embedding works in physical child pixels. Shift+F5 returns focus to the viewport. Camera framing and visibility are session controls. A project saves the actual object poses. [Scale and work area](../editor/display_style.py) · [Plan](../editor/canvas.py) · [OpenGL picking](../editor/perspective.py) · [Embedding](../editor/playview.py).
 
 Shift-click a marker to add or remove a member. In the plan, drag a rectangle from empty space to select its unlocked visible markers. Shift-drag adds the enclosed objects. Scene, Properties and all four viewports use the same selection. Use **Move XZ**, **Move X** or **Move Z** to constrain a horizontal drag. Alt-drag in perspective changes altitude except on Modern, where it orbits. Use Move Y in an elevation for that profile. For an exact group transformation, enter signed XYZ offsets in the inspector and choose **Apply offsets**. Undo restores every member in one step.
 
@@ -621,7 +949,7 @@ Use the layer visibility checkboxes for terrain, actors, waypoints, scenery, lam
 | Switch views | In Qt use the View menu, layout buttons or Ctrl+Tab. Click a pane title to activate it. The earlier GTK workspace also has a lower view selector and Tab |
 | Duplicate, delete, undo, redo | Ctrl+D, Delete, Ctrl+Z, Ctrl+Shift+Z. The earlier GTK workspace also accepts Ctrl+Y. |
 | File operations | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S |
-| Test and return | F5, then Ctrl+Esc in an embedded test |
+| Test and return | F5, then Shift+F5 in an embedded test |
 
 The inspector uses native X, altitude Y, Z and heading in degrees. Apply commits the displayed values as one edit. A project stores heading as a 16-bit turn, where 16,384 is 90°. Actor and scenery stamps retain their original model orientation. **Duplicate** copies an editable instance with an offset. **Delete** removes project additions. Undo retains up to 80 project revisions in memory. Saving records the current revision to disk.
 
@@ -860,7 +1188,7 @@ Use the 64-bit Qt editor with both installed game libraries. The City tools run 
 3. In Plan, click a square. The breadcrumb shows the dome and a zero-based `dome/cell` address. Cells run west to east, then north to south. Use **Frame** or F with the viewport focused. The Build tab has **Return to view** for the last frame.
 4. Type `W-M1/36` in Library and choose the exact slot. Hover briefly or select a row for the textured preview. Drag the model to orbit, scroll to zoom and click **Reset view** to recenter. The city shows a temporary placement. Click a new destination to move the preview. Click the same cell, double-click the result or press Enter to place. An occupied target needs **Replace…** and confirmation. Check the lane warning before accepting a mismatch.
 5. Use **Ctrl+Shift+S** and give the draft its own name. The first modular edit of a v2 map promotes the draft to v3. Qt asks for a new file on Save. Keep the earlier source for an older player. **Build → Classic copy…** writes a separate v2 file when the design fits. Resolve the named unsupported edit if export stops.
-6. F7 resolves dependencies and reports the three terrain table counts. F5 starts a private session using the saved or unsaved draft. **Ctrl+Esc** returns to the editor. **Play from here** moves the start above this block in the test copy. Check overhead geometry before flying.
+6. F7 resolves dependencies and reports the three terrain table counts. F5 starts a private session using the saved or unsaved draft. **Shift+F5** returns to the editor. **Play from here** moves the start above this block in the test copy. Check overhead geometry before flying.
 
 ### Find and extend a street
 

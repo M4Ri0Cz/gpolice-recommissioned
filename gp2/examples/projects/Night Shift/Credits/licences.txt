@@ -1,0 +1,4 @@
+Night Shift — P1 editor demonstration
+Docks adapts Relay shift. Escape adapts Outer beacon. Both use your installed game libraries.
+The three original test inputs (warning icon, alternating siren and pursuit motif) are dedicated to the public domain under CC0 1.0. That dedication excludes the games and their assets.
+Source references only. No conversion, display or playback of these inputs in native flight.

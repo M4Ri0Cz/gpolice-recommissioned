@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 /* Diagnostic log for the five shipped menu-idle demos.
  *
  * Original playback (0x4684A0) runs one simulation step per recorded frame
@@ -82,7 +83,7 @@ static void finish_at_exit(void) { close_log("game closed"); }
 void gp_attract_log_configure(int on, const char *config_path, const GPConfig *config) {
     enabled = !!on;
     if (!enabled) return;
-    const char *chosen = getenv("GP_ATTRACT_LOG_DIR");
+    char *chosen = gp_host_getenv_path("GP_ATTRACT_LOG_DIR");
     int n;
     if (chosen && *chosen) n = snprintf(directory, sizeof directory, "%s", chosen);
     else {
@@ -90,6 +91,7 @@ void gp_attract_log_configure(int on, const char *config_path, const GPConfig *c
         n = slash ? snprintf(directory, sizeof directory, "%.*s/attract-logs", (int)(slash - config_path), config_path)
                   : snprintf(directory, sizeof directory, "attract-logs");
     }
+    free(chosen);
     if (n < 0 || n >= (int)sizeof directory) {
         fprintf(stderr, "[attract-log] Log directory path is too long; attract logging is off\n");
         enabled = 0;
@@ -120,7 +122,7 @@ static void open_log(int shipped_demo) {
     shipped = !!shipped_demo;
     int n = shipped ? snprintf(path, sizeof path, "%s/attract-%s-demo%u.log", directory, stamp, demo)
                     : snprintf(path, sizeof path, "%s/attract-%s-replay.log", directory, stamp);
-    if (n < 0 || n >= (int)sizeof path || !(out = fopen(path, "w"))) {
+    if (n < 0 || n >= (int)sizeof path || !(out = gp_host_fopen(path, "w"))) {
         fprintf(stderr, "[attract-log] Cannot write the demo %u log in %s\n", demo, directory);
         out = NULL;
         return;

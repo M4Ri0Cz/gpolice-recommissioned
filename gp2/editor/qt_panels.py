@@ -129,11 +129,22 @@ class Panels:
                 target += "\nPreview in progress"
         else:
             target = "Pick a cell in Plan or 3D."
+        if ui.street.routes.active:
+            r=ui.street.routes
+            self.workshop_name.setText("Route · "+r.mode.currentText())
+            self.workshop_target.setText(" → ".join(r.pins) or "Drag in Plan, or click a start and then drag.")
+            hint = {"Street":"Amber checks the road. Green fits. Red blocks placement. Release to place. Drag onto a Street to join it.",
+                    "Motorway":"Click a straight run. Use To gate to mark a flight approach.",
+                    "Raised crossing":"Click the ends of an odd run of at least five. Leave both sides of the middle free.",
+                    "Upper deck":"Click a straight run at +32,768. Allow space for approaches."}
+            self.workshop_help.setText(hint[ui.street.routes.mode.currentText()] +
+                " For manual pins, Backspace removes one and Enter applies. Esc cancels.")
+            return
         self.workshop_target.setText(target)
         self.workshop_help.setText({
             "Road": "Pin the start, bends and end in Plan. Press Enter to preview, then Accept in Build. Esc cancels.",
             "Paint": "Pin a path on the selected block. Preview the height changes before accepting the stroke.",
-            "Block": "Choose a source in Library. Check the turn, height and neighbouring lanes before placing it.",
+            "Block": "Drag a Library row into Plan. With a brush, drag across empty cells. Without a brush, drag a block to move it.",
             "Contents": "Select a component to inspect its owner and local position. Use the Contents tab to edit it.",
             "Prefab": "Choose an assembly in My Prefabs. Check its pivot and footprint before placing it.",
         }.get(active, "Review the selected cell in City construction."))
@@ -459,6 +470,9 @@ class Panels:
         if self.scope == "Objects" and not enter:
             return
         ui = self.browse("Block") if enter else self.construction
+        if ui.street.routes.active:
+            self.notice("Pin the route in Plan · use 3D to inspect it")
+            return
         if ui.path:
             self.notice("Finish or cancel the 8 × 8 stroke in Plan first")
             return
@@ -470,6 +484,7 @@ class Panels:
             elif path:
                 ui.mark(set(ui.selected())^{path} if extend else {path})
             return
+        elif not extend and ui.street.adjacent(key):return
         elif ui.pending and not extend:
             if ui.key == key:
                 ui.apply()

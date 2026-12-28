@@ -1,0 +1,11 @@
+{
+  "name": "gpolice-weapons-of-justice",
+  "version-string": "0.0.0",
+  "builtin-baseline": "ec48c11eae9448c8c6e7739d93e06fa2433aa95f",
+  "dependencies": ["sdl2", "freetype", "zlib"],
+  "overrides": [
+    { "name": "sdl2", "version": "2.32.10", "port-version": 1 },
+    { "name": "freetype", "version": "2.15.0", "port-version": 0 },
+    { "name": "zlib", "version": "1.3.2", "port-version": 3 }
+  ]
+}

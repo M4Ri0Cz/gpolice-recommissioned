@@ -25,7 +25,7 @@ int menus_choice(const display::Settings& s) {return s.hd_menu_fonts?(s.crt?2:1)
 std::string& monitor_state() {
     static std::string state=[] {
         std::unique_ptr<char,decltype(&SDL_free)> base(SDL_GetBasePath(),SDL_free);
-        return base?check_monitor(fs::path(base.get())/"WOJMonitor.bin"):std::string("Monitor pack missing: WOJMonitor.bin");
+        return base?check_monitor(fs::u8path(base.get())/"WOJMonitor.bin"):std::string("Monitor pack missing: WOJMonitor.bin");
     }();
     return state;
 }

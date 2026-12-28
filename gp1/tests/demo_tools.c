@@ -1,5 +1,6 @@
 /* File/lifecycle tests and playback orchestration through the real host call
  * adapter. Tiny guest callees verify dispatch without assets or user saves. */
+#include "demo_film.h"
 #include "host.h"
 #include "win32hle.h"
 #include "demo_tools.h"
@@ -56,6 +57,7 @@ unsigned gp_controls_strafe_record_timer(void){return slide_timer;}
 void gp_controls_strafe_replay_timer(unsigned timer){slide_timer=timer;direction=0;}
 int gp_controls_strafe_record_direction(void){return direction;}
 void gp_controls_strafe_replay_direction(int d){direction=d;}
+void gp_camera_tools_film_lens(unsigned mm){(void)mm;assert(0);}
 int gp_camera_tools_timestopped(void){return paused;}
 void gp_camera_tools_playback_paused(int value){paused=!!value;}
 void gp_camera_tools_playback(int value){playback=!!value;paused=0;}
@@ -404,6 +406,7 @@ static void fixture_v2(uint8_t data[HEADER+3*RECORD]){
 static void start_replay(void){
     assert(gp_demo_tools_play_start(0));assert(gp_demo_tools_mode()==2&&playback&&gp_demo_tools_play_buffer());
     assert(MEM32(0x531940)==10&&MEM32(0x531a0c)==1&&!MEM32(0x532494));
+    assert(!gp_film_target()&&!gp_film_view());
     unsigned old_polls=polls;assert(gp_demo_tools_frame()&&polls==old_polls);
     gp_demo_tools_mission_end();assert(MEM32(0x531940)==10&&gp_demo_tools_mode()==2);
     gp_demo_tools_restart();MEM32(0x531940)=0;MEM32(0x509e64)=1;

@@ -1,8 +1,10 @@
 """Published native mission folders used by the Weapons of Justice launcher."""
-import fcntl
 import os
 from pathlib import Path
 import tempfile
+
+if os.name != "nt":
+    import fcntl
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -13,6 +15,9 @@ def maps_path():
 
 def pin_campaign():
     # Keep the generation alive across exec and during every deferred load.
+    if os.name == "nt":
+        os.environ.pop("WOJ_CAMPAIGN_REVISION", None)
+        return
     maps = maps_path()
     if not (maps / ".current").exists():
         os.environ.pop("WOJ_CAMPAIGN_REVISION", None)
@@ -29,6 +34,8 @@ def revision():
 
 def prepare_world(cue, cache, kind, number, progress=None):
     from import_mission import prepare
+    if os.name == "nt":
+        return prepare(cue, cache, kind, number, progress=progress)
     route = revision() / ".native" / f"{kind}-{number}"
     if kind in ("story", "bonus") and route.is_dir():
         return route
@@ -49,6 +56,8 @@ def prepare_world(cue, cache, kind, number, progress=None):
 
 def campaign_menu(menu):
     """Present saved briefing text through the same catalogue the SDL menu reads."""
+    if os.name == "nt":
+        return menu
     native = revision() / ".native"
     briefs = list(native.glob("*/.campaign-briefing"))
     if not briefs:

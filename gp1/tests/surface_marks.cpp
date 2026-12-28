@@ -106,13 +106,40 @@ void plane(std::vector<Face>& out,int axis,double level,double from_a,double fro
 }
 unsigned marked(const Group& g) {unsigned n=0;for(std::size_t i=0;i<g.soot.size();i+=4)n+=g.soot[i+3]!=0;return n;}
 
+// The faces the copy keeps for a hit (surface_marks.cpp wanted(), 18 December
+// 2026): lay() must find the same mark on them as on every face.
+std::vector<Face> copied(const std::vector<Face>& faces,const Pattern& p,const double contact[3],const float n[3]) {
+    const double reach=p.outer();
+    std::vector<Face> out;
+    for(const auto& f:faces)
+        if(near_line(f.p,f.moving,contact,n,front_for(p.kind)+COPY_MARGIN,SURFACE_DEPTH+COPY_MARGIN,slab_of(reach)+COPY_MARGIN) &&
+           in_square(f.p,contact,n,copy_square(reach)))out.push_back(f);
+    return out;
+}
+// Lays the hit on every face and on the copied ones, and checks both give the
+// same mark, byte for byte.
+Laid lay_copied(const std::string& what,const std::vector<Face>& faces,const Pattern& p,const double contact[3],const float n[3],int usable) {
+    const Laid all=lay(faces,p,contact,n,usable);
+    const std::vector<Face> kept=copied(faces,p,contact,n);
+    const Laid some=lay(kept,p,contact,n,usable);
+    bool same=all.groups.size()==some.groups.size() && all.faces==some.faces && all.depth==some.depth && all.overflow==some.overflow &&
+              (all.groups.empty() || std::memcmp(all.centre,some.centre,sizeof all.centre)==0);
+    for(std::size_t g=0;same && g<all.groups.size();++g) {
+        const Group& a=all.groups[g];const Group& b=some.groups[g];
+        same=a.texture==b.texture && a.k==b.k && a.i0==b.i0 && a.j0==b.j0 && a.nx==b.nx && a.ny==b.ny && a.faces==b.faces &&
+             a.soot==b.soot && a.ember==b.ember;
+    }
+    expect(same,what+": the copied faces lay the same mark ("+std::to_string(kept.size())+" of "+std::to_string(faces.size())+" faces)");
+    return all;
+}
+
 void laying() {
     // A wall facing +X, its texture 64 texels over 1280 units (20 a texel);
     // the round's box touched 30 units out from it.
     {
         std::vector<Face> faces;plane(faces,0,0,-2000,-2000,8,500,7,64,2);
         const double contact[3]={30,100,-40};const float n[3]={1,0,0};
-        const Laid laid=lay(faces,bullet(11),contact,n,28);
+        const Laid laid=lay_copied("wall",faces,bullet(11),contact,n,28);
         expect(laid.groups.size()==1,"wall: one group ("+laid.why+")");
         expect(std::fabs(laid.depth-30)<1e-6,"wall: the surface lies 30 units in along the normal");
         expect(std::fabs(laid.centre[0])<1e-9,"wall: the mark lies on the wall");
@@ -133,7 +160,7 @@ void laying() {
     {
         std::vector<Face> faces;plane(faces,1,0,-1500,-1500,6,500,9,32,1);
         const double contact[3]={0,12,0};const float n[3]={0,1,0};
-        const Laid laid=lay(faces,laser(5,4),contact,n,60);
+        const Laid laid=lay_copied("floor",faces,laser(5,4),contact,n,60);
         expect(laid.groups.size()==1 && laid.faces>=8,"floor, wrapping texture: one group over "+std::to_string(laid.faces)+" faces");
         if(!laid.groups.empty()) {
             unsigned on=0,shifted=0;
@@ -150,7 +177,7 @@ void laying() {
         std::vector<Face> other;plane(other,1,0,1000,-1000,1,1000,9,32,1,32/3.);
         faces.insert(faces.end(),other.begin(),other.end());
         const double contact[3]={950,10,0};const float n[3]={0,1,0};
-        const Laid laid=lay(faces,laser(8,6),contact,n,60);
+        const Laid laid=lay_copied("offset floor",faces,laser(8,6),contact,n,60);
         expect(laid.groups.size()==2,"floor, offset by a third of a period: two groups ("+std::to_string(laid.groups.size())+")");
     }
     // A corner: the wall is too steep for a hit on the floor, but a hit on
@@ -159,7 +186,7 @@ void laying() {
         std::vector<Face> faces;plane(faces,1,0,-2000,-2000,4,1000,3,64,1);
         plane(faces,0,0,-2000,-2000,4,1000,4,64,1);
         const double contact[3]={60,20,0};const float n[3]={0,1,0};
-        const Laid laid=lay(faces,bullet(2),contact,n,28);
+        const Laid laid=lay_copied("corner",faces,bullet(2),contact,n,28);
         expect(laid.groups.size()==1 && laid.groups[0].texture==3,"corner: the floor alone takes a mark beside the wall");
     }
     // No face, and a hit with nothing behind it in reach.
@@ -180,7 +207,7 @@ void laying() {
     {
         std::vector<Face> faces;plane(faces,1,0,-4000,-4000,8,1000,3,64,1);
         const double contact[3]={0,-120,0};const float n[3]={0,1,0};
-        Laid laid=lay(faces,missile_scorch(6,4332.2314453125),contact,n,60);
+        Laid laid=lay_copied("pad",faces,missile_scorch(6,4332.2314453125),contact,n,60);
         expect(laid.groups.size()==1 && std::fabs(laid.depth+120)<1e-6 && std::fabs(laid.centre[1])<1e-6,
                "pad: a missile's scorch under the drawn surface lies on it ("+std::to_string(laid.depth)+")");
         laid=lay(faces,scorch(3,cooling::BOMBS[0].reach,{},{}),contact,n,60);
@@ -190,7 +217,7 @@ void laying() {
                "pad: a round under the surface lays nothing and says where it is ("+laid.why+")");
         plane(faces,1,500,-4000,-4000,8,1000,4,64,1);
         const double street[3]={0,200,0};
-        laid=lay(faces,missile_scorch(6,4332.2314453125),street,n,60);
+        laid=lay_copied("street under a roof",faces,missile_scorch(6,4332.2314453125),street,n,60);
         expect(!laid.groups.empty() && laid.groups[0].texture==3 && std::fabs(laid.depth-200)<1e-6,
                "a blast 200 over the street and 300 under a roof: the street takes it ("+std::to_string(laid.depth)+")");
         std::vector<Face> high;plane(high,1,700,-4000,-4000,8,1000,3,64,1);
@@ -205,11 +232,11 @@ void laying() {
         std::vector<Face> faces;plane(faces,1,0,-2000,-2000,4,1000,3,64,1);
         plane(faces,1,150,-300,-300,1,600,0,0,1,0,true);
         const double contact[3]={0,170,0};const float n[3]={0,1,0};
-        Laid laid=lay(faces,bullet(4),contact,n,28);
+        Laid laid=lay_copied("craft",faces,bullet(4),contact,n,28);
         expect(laid.groups.empty() && laid.why.rfind("the hit lies on a moving model",0)==0,"craft: a hit on a moving model lays nothing ("+laid.why+")");
         std::vector<Face> below;plane(below,1,0,-2000,-2000,4,1000,3,64,1);
         plane(below,1,-200,-300,-300,1,600,0,0,1,0,true);
-        laid=lay(below,bullet(4),contact,n,28);
+        laid=lay_copied("craft below the street",below,bullet(4),contact,n,28);
         expect(laid.groups.size()==1,"craft below the street: the street takes the mark");
     }
     // More grids than a mark may take: the rest go through the first group.
@@ -219,7 +246,7 @@ void laying() {
         std::vector<Face> faces;
         for(int t=0;t<16;++t)plane(faces,1,0,-1000+(t/4)*500,-1000+(t%4)*500,1,500,20+t,64,1);
         const double contact[3]={0,40,0};const float n[3]={0,1,0};
-        const Laid laid=lay(faces,scorch(3,cooling::BOMBS[0].reach,{},{}),contact,n,60);
+        const Laid laid=lay_copied("sixteen textures",faces,scorch(3,cooling::BOMBS[0].reach,{},{}),contact,n,60);
         expect(groups_for(SCORCH)==8 && laid.groups.size()==groups_for(SCORCH) && laid.overflow,
                "bomb over sixteen textures: eight groups and the rest through the first ("+std::to_string(laid.groups.size())+")");
         std::vector<Face> small;
@@ -238,12 +265,47 @@ void laying() {
         std::uint32_t r=12345;
         for(auto& f:faces)for(auto& p:f.p)for(double& c:p){r=r*1664525u+1013904223u;c+=(double(r>>8)/16777216.-.5)*12;}
         const double contact[3]={10,25,-30};const float n[3]={0,1,0};
-        const Laid laid=lay(faces,laser(9,3),contact,n,60);
+        const Laid laid=lay_copied("noisy floor",faces,laser(9,3),contact,n,60);
         unsigned on=0;
         if(!laid.groups.empty())for(const auto& f:faces){double shift[2];on+=on_grid(laid.groups[0],f.p,f.st,shift);}
         expect(laid.groups.size()==1,"noisy floor: one group ("+std::to_string(laid.groups.size())+")");
         expect(on==faces.size(),"noisy floor: every tile on the grid ("+std::to_string(on)+" of "+std::to_string(faces.size())+")");
         if(!laid.groups.empty())std::cout<<"  noisy floor: fitted residual "<<laid.groups[0].residual<<" texels\n";
+    }
+    // What the copy refuses (18 December 2026): a parallel floor out of the
+    // slab, a wall too steep to take the mark, the same floor beyond the
+    // mark's square, and a face with no area. A moving face of any slope on
+    // the line is kept: it may stand in front of the surface.
+    {
+        const double contact[3]={0,40,0};const float n[3]={0,1,0};
+        const Pattern p=missile_scorch(6,4332.2314453125);
+        const double reach=p.outer(),slab=slab_of(reach)+COPY_MARGIN,front=BLAST_FRONT+COPY_MARGIN,along=SURFACE_DEPTH+COPY_MARGIN;
+        auto tri=[](double a0,double a1,double a2,double b0,double b1,double b2,double c0,double c1,double c2) {
+            Face f;f.texture=3;f.width=f.height=64;
+            const double q[3][3]={{a0,a1,a2},{b0,b1,b2},{c0,c1,c2}};
+            std::memcpy(f.p,q,sizeof f.p);
+            return f;
+        };
+        const Face floor=tri(-500,0,-500,500,0,-500,500,0,500);
+        expect(near_line(floor.p,false,contact,n,front,along,slab) && in_square(floor.p,contact,n,reach),"copy: the floor under the hit is kept");
+        const double high=40+front+slab+10,low=40-along-slab+10;
+        const Face roof=tri(-500,high,-500,500,high,-500,500,high,500);
+        expect(!near_line(roof.p,false,contact,n,front,along,slab),"copy: a parallel surface past the front and slab is refused");
+        const Face below=tri(-500,low,-500,500,low,-500,500,low,500);
+        expect(near_line(below.p,false,contact,n,front,along,slab),"copy: a parallel surface just within the depth and slab is kept");
+        const Face wall=tri(1000,0,-500,1000,2000,-500,1000,2000,500);
+        expect(!near_line(wall.p,false,contact,n,front,along,slab),"copy: a wall too steep to take the mark is refused");
+        Face craft=wall;craft.moving=1;
+        expect(near_line(craft.p,true,contact,n,front,along,slab),"copy: a moving face of any slope near the line is kept");
+        const double square=copy_square(reach);
+        expect(square>=1.25*reach && square-reach>=COPY_MARGIN,"copy: the square reaches a quarter past the mark's");
+        const Face far=tri(square+10,0,-500,square+1000,0,-500,square+1000,0,500);
+        expect(near_line(far.p,false,contact,n,front,along,slab) && !in_square(far.p,contact,n,square),
+               "copy: the same floor beyond the copied square is refused");
+        const Face edge=tri(square-10,0,-500,square+1000,0,-500,square+1000,0,500);
+        expect(in_square(edge.p,contact,n,square),"copy: a face reaching into the square is kept");
+        const Face flat=tri(0,0,0,100,0,0,200,0,0);
+        expect(!near_line(flat.p,true,contact,n,front,along,slab),"copy: a face with no area is refused");
     }
 }
 
@@ -301,10 +363,25 @@ gp_render_vertex engine_vertex(const double p[3],double u,double v) {
     out.u=float(u);out.v=float(v);out.rgba[0]=out.rgba[1]=out.rgba[2]=out.rgba[3]=255;
     return out;
 }
+// `clutter` faces drawn first, as a city close to a mark draws thousands over
+// its screen box: upright faces standing on the street, of the street's own
+// texture, too steep to take a mark. They are large enough (some 20 pixels)
+// that whole screen pixels keep them upright when carried back to the world.
+void draw_clutter(unsigned clutter) {
+    std::vector<gp_render_vertex> v;std::vector<std::uint32_t> idx;
+    const unsigned side=unsigned(std::ceil(std::sqrt(double(clutter))));
+    for(unsigned k=0;k<clutter;++k) {
+        const double x=-1700+4000.*(k%side)/side,z=-1000+4000.*(k/side)/side;
+        const double c[3][3]={{x,0,z},{x+200,0,z},{x,400,z}};
+        for(const auto& q:c){idx.push_back(std::uint32_t(v.size()));v.push_back(engine_vertex(q,0,0));}
+    }
+    observer(0x10005u,v.data(),v.size(),idx.data(),idx.size(),.9f,0);
+}
 // One frame: the street drawn (a tile grid with a repeating texture), then a
 // model's faces, then the world complete.
-void frame(std::uint32_t tick,const gp_mark_hit* hit,int game=1) {
+void frame(std::uint32_t tick,const gp_mark_hit* hit,int game=1,unsigned clutter=0) {
     gp_surface_marks_frame_begin(game,tick,1);
+    if(observer && clutter)draw_clutter(clutter);
     if(observer)for(int i=-6;i<6;++i)for(int j=-6;j<6;++j) {
         const double c[4][3]={{i*1000.,0,j*1000.},{i*1000.+1000,0,j*1000.},{i*1000.+1000,0,j*1000.+1000},{i*1000.,0,j*1000.+1000}};
         const double uv[4][2]={{0,0},{1,0},{1,1},{0,1}};
@@ -422,6 +499,46 @@ void module() {
     gp_surface_marks_stats_read(&s);
     expect(s.laid==3 && report.kind==GP_MARK_MISSILE && report.seed==91 && report.found && on_street(report.point),
            "a missile's scorch is laid on the street and its surface reported ("+std::to_string(s.laid)+" laid)");
+    // Close to a scorch the city draws more faces over its box than the pool
+    // holds (seen in flight, 18 December 2026). Only the faces a mark or a hit
+    // can use are copied, so the scorch is drawn as before, and a new hit is
+    // still laid.
+    draws.clear();frame(332,nullptr);
+    const unsigned clear=count(soot,GP_BLEND_MODULATE2X);
+    draws.clear();frame(348,nullptr,1,9000);
+    gp_surface_marks_stats_read(&s);
+    expect(clear>0 && count(soot,GP_BLEND_MODULATE2X)==clear && s.full==0,
+           "9000 upright faces drawn first: the scorch keeps its "+std::to_string(clear)+" soot triangles ("+
+           std::to_string(count(soot,GP_BLEND_MODULATE2X))+" drawn, pool full "+std::to_string(s.full)+")");
+    gp_mark_hit second=m;second.origin[0]=-1500;second.origin[2]=1500;second.seed=92;
+    frame(364,&second,1,9000);frame(380,nullptr,1,9000);
+    gp_surface_marks_stats_read(&s);
+    expect(s.laid==4 && report.seed==92 && report.found && std::fabs(report.point[1])<12,
+           "a second missile's hit among 9000 upright faces is laid ("+std::to_string(s.laid)+" laid)");
+    // A scorch: with embers and unreported as a bomb's is; with a reach to its
+    // surface it is reported as the other kinds are, and laid only where one
+    // is that near; cold (an EPP's) it has its soot and no embers.
+    gp_surface_marks_configure(0);gp_surface_marks_configure(1);
+    auto cells=[&](gp_render_blend_mode blend){unsigned n=0;for(const auto& d:draws)n+=d.material.blend==blend?unsigned(d.v.size()/3):0;return n;};
+    gp_mark_hit b=h;b.kind=GP_MARK_SCORCH;b.spec=GP_MARK_BOMBLET;b.reach=5130.f;b.seed=101;
+    unsigned told=report.count;
+    frame(1000,&b);draws.clear();frame(1016,nullptr);
+    expect(cells(GP_BLEND_MODULATE2X)>0 && cells(GP_BLEND_ONE_ONE)>0 && report.count==told,"a bomblet's scorch has embers and is not reported");
+    gp_surface_marks_configure(0);gp_surface_marks_configure(1);
+    b.cold=1;b.within=1045.f;b.seed=102;
+    gp_surface_marks_stats_read(&s);const auto laid_before=s.laid;
+    frame(2000,&b);draws.clear();frame(2016,nullptr);
+    gp_surface_marks_stats_read(&s);
+    expect(s.laid==laid_before+1 && cells(GP_BLEND_MODULATE2X)>0 && cells(GP_BLEND_ONE_ONE)==0,"a cold scorch has soot and no embers");
+    expect(report.count==told+1 && report.kind==GP_MARK_SCORCH && report.seed==102 && report.found && on_street(report.point),"and its surface is reported");
+    b.origin[1]=1145;b.seed=103;
+    frame(2100,&b);frame(2116,nullptr);
+    gp_surface_marks_stats_read(&s);
+    expect(s.laid==laid_before+1 && report.count==told+2 && report.seed==103 && !report.found,"1,145 units over the street: no surface near enough, no mark");
+    b.origin[1]=945;b.seed=104;
+    frame(2200,&b);frame(2216,nullptr);
+    gp_surface_marks_stats_read(&s);
+    expect(s.laid==laid_before+2 && report.count==told+3 && report.seed==104 && report.found,"945 units over it: laid");
     gp_surface_marks_configure(0);
 }
 } // namespace

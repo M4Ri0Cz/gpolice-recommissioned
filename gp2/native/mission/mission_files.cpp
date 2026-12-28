@@ -9,7 +9,7 @@ namespace woj::mission {
 namespace {
 Scenario::Bytes read(const std::filesystem::path& path) {
     std::ifstream src(path,std::ios::binary);
-    if (!src) throw std::runtime_error("Cannot read "+path.string());
+    if (!src) throw std::runtime_error("Cannot read "+path.u8string());
     return {std::istreambuf_iterator<char>(src),std::istreambuf_iterator<char>()};
 }
 }
@@ -27,7 +27,7 @@ MissionFiles load_mission_files(const std::filesystem::path& dir) {
         std::ifstream src(manifest);
         if (!std::getline(src,result.title) || result.title.empty() || !(src>>script_id>>objective_id)
             || script_id<1 || objective_id<1 || objective_id==script_id)
-            throw std::runtime_error("Invalid mission asset manifest "+manifest.string());
+            throw std::runtime_error("Invalid mission asset manifest "+manifest.u8string());
     } else result.title="Back on Patrol";
     result.script=read(dir/(std::to_string(script_id)+".bin"));
     result.objectives=read(dir/(std::to_string(objective_id)+".bin"));
@@ -35,7 +35,7 @@ MissionFiles load_mission_files(const std::filesystem::path& dir) {
     for (std::string name;std::getline(weapons,name);) result.weapon_names.push_back(name);
     for (const auto& entry:std::filesystem::directory_iterator(dir)) {
         if (entry.path().extension()!=".bin") continue;
-        std::string stem=entry.path().stem().string();
+        std::string stem=entry.path().stem().u8string();
         int id=0;
         auto end=stem.data()+stem.size();
         auto parsed=std::from_chars(stem.data(),end,id);

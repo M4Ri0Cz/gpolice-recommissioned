@@ -1,6 +1,5 @@
 """Fit the user's GP1 remasters to PAL UI coordinates in a shared private cache."""
 import errno
-import fcntl
 from functools import lru_cache
 import hashlib
 import json
@@ -11,6 +10,7 @@ import struct
 import tempfile
 import unicodedata
 
+from import_lock import lock_exclusive
 from disc_assets import ROOT
 from frontend_disc import FrontendDisc
 from pal_disc import data_track
@@ -194,7 +194,7 @@ def prepare_fonts(cue, mission):
         identity.update(source.read_bytes())
     target=cache/(identity.hexdigest()[:24]+'.bin')
     with (cache/'import.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        lock_exclusive(lock)
         with tempfile.TemporaryDirectory(dir=cache) as directory:
             tmp=Path(directory)
             checksum=target.with_suffix('.sha256')
@@ -206,6 +206,18 @@ def prepare_fonts(cue, mission):
                 (tmp/'pack').replace(target)
                 (tmp/'checksum').replace(checksum)
             link=mission/'fonts.bin'
+            if os.name == 'nt':
+                # Stock cache directories do not need symlink privileges.
+                if link.is_file() and (os.path.samefile(link, target) or
+                                       digest(link)==checksum.read_text().strip()):
+                    return target
+                staged=tmp/'link'
+                try:
+                    os.link(target, staged)
+                except OSError:
+                    shutil.copyfile(target, staged)
+                staged.replace(link)
+                return target
             if link.resolve()!=target.resolve():
                 staged=tmp/'link'
                 try:

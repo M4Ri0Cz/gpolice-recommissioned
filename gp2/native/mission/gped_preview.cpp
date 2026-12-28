@@ -2,14 +2,33 @@
 // All texture matching and postprocessing use the native player's functions.
 #define GL_GLEXT_PROTOTYPES
 #include "graphics.hpp"
+#include "windows_gl.hpp"
 #include "bloom_catalog.hpp"
 #include "palette_gamma.hpp"
 #include <cstdio>
 #include <exception>
 
 using namespace woj::mission;
+#ifdef GPED_QT_WGL
+#define GPED_API extern "C" __declspec(dllexport)
+#else
 #define GPED_API extern "C" __attribute__((visibility("default")))
+#endif
 namespace {
+bool context_ready() {
+#ifdef GPED_QT_WGL
+    GLint major=0,minor=0;
+    if(wglGetCurrentContext()) {
+        glGetIntegerv(GL_MAJOR_VERSION,&major);
+        glGetIntegerv(GL_MINOR_VERSION,&minor);
+    }
+    if(major<3 || (major==3 && minor<2) || !woj::glbinding::hud_available()) {
+        std::fprintf(stderr,"[GPed] Preview requires a current desktop OpenGL 3.2+ context and framebuffer/shader functions.\n");
+        return false;
+    }
+#endif
+    return true;
+}
 struct RestoreFramebuffer {
     GLint id=0;
     RestoreFramebuffer() {glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&id);}
@@ -24,6 +43,7 @@ GraphicsCaps caps() {
 }
 
 GPED_API int gped_samples(int samples) {
+    if(!context_ready())return {};
     RestoreFramebuffer restore;
     try {
         SceneTarget probe(samples==2?woj::display::AntiAliasing::msaa2:woj::display::AntiAliasing::msaa4,caps());
@@ -32,6 +52,7 @@ GPED_API int gped_samples(int samples) {
 }
 
 GPED_API SceneTarget* gped_open(int aa,int strength,int flare) {
+    if(!context_ready())return {};
     RestoreFramebuffer restore;
     try {
         auto target=std::make_unique<SceneTarget>(static_cast<woj::display::AntiAliasing>(aa),caps(),strength || flare);
@@ -46,11 +67,13 @@ GPED_API SceneTarget* gped_open(int aa,int strength,int flare) {
 }
 
 GPED_API void gped_close(SceneTarget* target) {
+    if(!context_ready())return;
     RestoreFramebuffer restore;
     delete target;
 }
 
 GPED_API int gped_begin(SceneTarget* target,int width,int height) {
+    if(!context_ready())return -1;
     GLint id=0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&id);
     try {
@@ -63,7 +86,7 @@ GPED_API int gped_begin(SceneTarget* target,int width,int height) {
 }
 
 GPED_API void gped_finish(SceneTarget* target,int destination,int x,int y,int width,int height) {
-    if(destination<0)return;
+    if(destination<0 || !target || !context_ready())return;
     const int rect[]={x,y,width,height};
     target->finish(nullptr,rect,destination);
 }

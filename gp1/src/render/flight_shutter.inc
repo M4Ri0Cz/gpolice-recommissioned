@@ -28,6 +28,30 @@ static struct {
     gp_shutter_pose current,previous;
 } shutter;
 static int shutter_enabled;
+/* Read only the resolved world depth, before the blur gather and HUD.
+ * -1 means that no sample was available. Allow for a point inside a hull. */
+static const double *(*film_focus)(void);
+static int film_visible=-1;
+void gp_render_film_probe(const double *(*focus)(void)){film_focus=focus;}
+int gp_render_film_visibility(void){int v=film_visible;film_visible=-1;return v;}
+static void film_sample(const gp_shutter_pose *a,GLuint fbo,int h){
+    const double *target=film_focus();
+    if(!target)return;
+    double eye[3]={0};
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++)
+        eye[i]+=(target[j]-a->position[j])*a->basis[3*j+i]/16384.;
+    film_visible=0;
+    if(eye[2]<=0)return;
+    double x=a->origin_x+.5*a->focal_x*eye[0]/eye[2];
+    double y=a->origin_y-.5*a->focal_y*eye[1]/eye[2];
+    if(x<0||y<0||x>=r.info.logical_width||y>=r.info.logical_height)return;
+    float depth=0;
+    gl_BindFramebuffer(GL_READ_FRAMEBUFFER,fbo);
+    gl_ReadPixels(r.info.x+(int)(x*r.info.width/r.info.logical_width),
+        h-1-r.info.y-(int)(y*r.info.height/r.info.logical_height),1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
+    double z=16./((1.-depth)/a->near_z+depth/a->far_z);
+    film_visible=z+2600.+eye[2]*.03>=eye[2];
+}
 /* [Graphics] BlurIntensity as a share of the longest trails, 0.1..1. */
 static float shutter_share=1.f;
 static void shutter_reset(void){shutter.valid=shutter.pending=0;}
@@ -251,7 +275,7 @@ static int shutter_composite(void){
     Uint32 host_ms=SDL_GetTicks();
     int valid=a.focal_x>0&&a.focal_y>0&&a.near_z>0&&a.far_z>a.near_z;
     if(!valid){shutter_reset();goto restore;}
-    int usable=shutter.valid&&host_ms-shutter.last_world_ms<=250&&dt>0&&dt<=150&&a.mission==b.mission&&a.player==b.player&&
+    int usable=shutter.valid&&(film_focus||host_ms-shutter.last_world_ms<=250)&&dt>0&&dt<=150&&a.mission==b.mission&&a.player==b.player&&
         a.focal_x==b.focal_x&&a.focal_y==b.focal_y&&a.origin_x==b.origin_x&&a.origin_y==b.origin_y&&
         a.near_z==b.near_z&&a.far_z==b.far_z&&r.info.samples==shutter.samples&&
         r.info.logical_width==shutter.logical_w&&r.info.logical_height==shutter.logical_h&&
@@ -275,6 +299,7 @@ static int shutter_composite(void){
         gl_Disable(GL_SCISSOR_TEST);gl_BindFramebuffer(GL_READ_FRAMEBUFFER,scene->framebuffer);
         gl_ReadBuffer(colour);gl_BindFramebuffer(GL_DRAW_FRAMEBUFFER,shutter.fbo[SHARP]);
         gl_BlitFramebuffer(0,0,w,h,0,0,w,h,GL_COLOR_BUFFER_BIT|(r.info.samples?GL_DEPTH_BUFFER_BIT:0),GL_NEAREST);
+        if(film_focus)film_sample(&a,r.info.samples?shutter.fbo[SHARP]:scene->framebuffer,h);
         float sx=(float)view[2]/(w*(float)r.info.logical_width),sy=(float)view[3]/(h*(float)r.info.logical_height);
         float x0=(view[0]+.5f)/w,y0=(view[1]+.5f)/h,x1=(view[0]+view[2]-.5f)/w,y1=(view[1]+view[3]-.5f)/h;
         /* The player's craft in the presented eye; no box when it is unknown. */

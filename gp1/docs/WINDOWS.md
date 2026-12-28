@@ -1,8 +1,17 @@
 # Windows source development
 
-The current update integrates upstream Beta 3 `1002ef5` with the accepted Windows
-GP1 implementation. [Integration, ownership, validation and limits](WINDOWS-UPSTREAM1002.md)
-is the current guide; [BUILDING](../../BUILDING.md) and [INSTALL](../../INSTALL.md)
+The private Unicode runtime uses `wmain`, host UTF-8 argument ownership and wide
+Windows file adapters for installation paths. It has a new executable identity;
+earlier accepted players are retained. The guest ABI/rooted file layer is
+unchanged. [Implementation and checks](../../BUILDING.md).
+
+An owner-authorized [private setup workflow](../../BUILDING.md) now wraps the
+accepted campaign payload. It has separate tools/cache, versioned updates and
+profile ownership; it does not change the renderer or publish an installer.
+
+The local [I1–I2 integration](WINDOWS-UPSTREAM-F9D396E.md) advances the GP1
+source to `f9d396e`. The [previous integration](WINDOWS-UPSTREAM1002.md)
+records the accepted `1002ef5` checkpoint and its validation. [BUILDING](../../BUILDING.md) and [INSTALL](../../INSTALL.md)
 are the source-build and private-profile entry points. Linux installers, GP2 and
 GPed are not Windows deliverables. Earlier dated publication checks in the
 development record retain their original scope.

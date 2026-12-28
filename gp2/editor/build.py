@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import shutil
 import struct
-from desktop_io import clone_file, executable
+from desktop_io import clone_file
+from players import select
 import tempfile
 import textwrap
-from media import ROOT, PC_ROOT, PC_DATA, CUE, GP2_BINARY, pc, pal, resolve
+from media import pc_snapshot, ROOT, PC_ROOT, PC_DATA, CUE, pc, pal, resolve
 from assets import AssetBank
 from mission import script_bytes
 from project import entities,source,validate
@@ -24,6 +25,8 @@ class OverlayDisc(MissionDisc):
         self.track=src.track;self.files=src.files
         self.archive=bytearray(src.archive)
         self.entries=dict(k.binding);self.target=k.group
+        self.face_uv = getattr(changes,"face_uv",{})
+        self.project_stills = bool(self.face_uv)
         self.wide={rid:v[0] for rid,v in changes.items() if hasattr(v[0],"ext")}
         for rid,(data,refs,flags) in changes.items():
             pos=len(self.archive)
@@ -43,11 +46,14 @@ def copy_file(src,dst):
 
 def compile_gp2(k,p,changes,stage,sector_skies=None):
     from import_mission import prepare
-    from world_assets import export_world
+    from map_light_assets import export_world
     from collision_assets import export_collision
     from steering_assets import export_roads
     from ambient_traffic_assets import export_ambient
-    base=prepare(CUE,ROOT/".local/native-mission",k.category,k.number)
+    cache = Path(os.environ.get("WOJ_MISSION_CACHE", ROOT / ".local/native-mission"))
+    if not cache.is_absolute():
+        raise ValueError("WOJ_MISSION_CACHE must be absolute")
+    base=prepare(CUE,cache,k.category,k.number)
     out=stage/"mission"
     # Reflink when available. The native exporters may replace several sidecars.
     shutil.copytree(base,out,copy_function=clone_file)
@@ -174,18 +180,13 @@ def patch_gp1_mission(k,p,changes,out,campaign=False):
 
 def compile_project(p,stage,*,progress=None):
     from custom_maps import require_games
-    require_games()
     validate(p)
+    route=require_games(project=p)
     stage=Path(stage).resolve()
     if progress:
         progress("preflight")
     if stage.exists() and any(stage.iterdir()):raise ValueError("Build destination must be empty")
     stage.parent.mkdir(parents=True,exist_ok=True)
-    if p["version"]==3:
-        import subprocess
-        probe=subprocess.run([GP2_BINARY,"--gped-terrain-version"],capture_output=True,timeout=8)
-        if probe.returncode or probe.stdout.strip()!=b"3":
-            raise ValueError("This City requires the GPed v3 terrain importer and matching player. Update both.")
     if progress:
         progress("linking")
     k=source(p);bank=linked_assets(p)
@@ -197,6 +198,10 @@ def compile_project(p,stage,*,progress=None):
             out = compile_gp2(k,p,bank.changed,work, getattr(bank,"sector_skies",None))
         else:
             out = compile_gp1(k,p,bank.changed,work)
+        if route.role == "custom":
+            (out/"gped-session.txt").write_text(f'1 {p["version"]} {p["environment"]} primary\n')
+        if getattr(bank,"stills",None):
+            (out/"stills.json").write_text(json.dumps(bank.stills,sort_keys=True))
         work.rename(stage)
         return stage/out.name
 
@@ -247,6 +252,10 @@ def linked_assets(p, *, terrain_cache=None):
     if p["version"]>=2:
         from custom_maps import check_objectives
         check_objectives(p,k)
+    painted=any(o.get("paint") for o in p["props"].values())
+    if painted:
+        import paint
+        paint.install(bank,p)
     def replace(rid,pair):
         flags=(pal().resource_type(k.group,rid)<<16 if k.game=="gp2" else pc().record(k.binding[rid])[2][1])
         bank.changed[rid]=(*pair,flags)
@@ -256,7 +265,7 @@ def linked_assets(p, *, terrain_cache=None):
         builder=rebuild
         if p["version"]==3:
             from block_link import rebuild as builder
-        if terrain_cache is not None and p["version"] == 3:
+        if terrain_cache is not None and not painted and p["version"] == 3:
             bank, grid = terrain_cache.link(k, p, bank, builder)
         else:
             grid = builder(k, p, bank)
@@ -272,6 +281,7 @@ def linked_assets(p, *, terrain_cache=None):
     script,refs,mot=script_bytes(k,p,entities(p),models)
     replace(k.script_id,(script,refs))
     if mot is not None:replace(k.objective_id,(mot,[]))
+    if painted:paint.check_counts(bank)
     return bank
 
 
@@ -280,23 +290,35 @@ def launch_spec(p,stage,replay=None,captures=None,*,profile=None):
     cfgdir.mkdir(parents=True,exist_ok=True);(stage/"saves").mkdir(exist_ok=True)
     env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(cfgdir),XDG_DATA_HOME=str(home/"data"),
              XDG_STATE_HOME=str(home/"state"),XDG_CACHE_HOME=str(home/"cache"))
+    if os.name == "nt":
+        env.update(USERPROFILE=str(home), LOCALAPPDATA=str(home/"local"),
+                   APPDATA=str(home/"roaming"), TEMP=str(home), TMP=str(home))
     values = graphics.read() if profile is None else graphics.validate(profile)
-    if p.get("game", "gp2") == "gp2":
-        exe=GP2_BINARY
+    if os.name == "nt":
+        values = {**values, "Editor.Window": "windowed"}
+    route=select(p)
+    exe=route.build.path
+    for key in ("GP1_CAMPAIGN_MAPS","GP2_CAMPAIGN_MAPS","GPED_MAP_LIBRARY","WOJ_LAUNCHER",
+                "WOJ_NATIVE_BINARY","WOJ_CAMPAIGN_REVISION","GP_NATIVE_CONFIG","WOJ_CONFIG","GPED_PLAYER"):
+        env.pop(key,None)
+    if env.get("GPED_PLAYTEST_STATE") != str(stage.parent/"mission-state.json") or stage.name != "run":
+        env.pop("GPED_PLAYTEST_STATE",None)
+    if route.role != "gp1":
         ini=cfgdir/"GPoliceWOJ.ini"
-        graphics.write_ini(ini, values)
-        if p["version"] >= 2:
+        graphics.write_ini(ini, values, custom=route.role == 'custom')
+        if route.role == "custom":
             mission = stage / "mission"
             (mission / "custom-hud.txt").write_text(values["Editor.Layout"])
             effects = graphics.combined_effects(values)
             (mission / "custom-graphics.txt").write_text("%d %d %d\n" % effects)
         env["WOJ_CONFIG"]=str(ini)
         cmd=[exe,"--config",ini,stage/"mission","flight",replay or "",captures or ""]
+        if os.name == "nt":
+            cmd.insert(1,"--windowed")
     else:
-        exe=executable(PC_ROOT,"gpolice-native")
         ini=cfgdir/"GPoliceNative.ini"
         graphics.write_ini(ini, values, PC_ROOT)
         env.update(GP_AUTOPLAY="1",GP_NATIVE_CONFIG=str(ini))
-        cmd=[exe,PC_ROOT/"local/original-v2.gpn",stage/"data",stage/"saves",ini]
+        cmd=[exe,pc_snapshot(),stage/"data",stage/"saves",ini]
     if not exe.is_file():raise ValueError(f"Missing native game executable {exe}")
     return list(map(str,cmd)),env

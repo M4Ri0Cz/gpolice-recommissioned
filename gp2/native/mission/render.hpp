@@ -25,6 +25,7 @@
 #include "shadows.hpp"
 #include "palette_gamma.hpp"
 #include "remaster_effects.hpp"
+#include "restored_effects.hpp"
 #include "surface_marks.hpp"
 #include <functional>
 #include <SDL.h>
@@ -33,6 +34,7 @@
 #include <optional>
 #include <filesystem>
 #include <map>
+#include <tuple>
 #include <memory>
 #include <string>
 
@@ -63,6 +65,7 @@ struct Panel {
     // `camera` replaces the player's view (free camera, demo spectator); the
     // player's craft is then drawn and the cockpit is not.
     std::optional<SceneView> camera;
+    bool editor_view=false;
     bool hud_hidden=false, cockpit_hidden=false;
     struct DebugList {
         std::string title, footer;
@@ -128,10 +131,18 @@ struct Panel {
     // Serials for weapon effects' remastered forms (MeshEffect::fx_serial).
     // Presentation only: separate from effect_random, so the original sequence is untouched.
     std::uint32_t fx_serial=0;
+    // The launch puffs, the Raptor's flame and the shell casings: their own random
+    // sequence, serials and clocks. Presentation only.
+    RestoredEffects restored;
     // World contacts that leave a bullet hole or a burn mark (surface_marks.hpp),
     // newest last and at most 256; mark_serial counts them. Presentation only.
     std::vector<MarkHit> marks;
     std::uint32_t mark_serial=0;
+    // The EPP's and the BBQ-BOMB's contacts whose remastered form is more than
+    // a shape of the original (docs/WEAPON-EFFECTS.md#epp), newest last, kept
+    // for two seconds; energy_serial counts them. Presentation only.
+    std::vector<EnergyContact> energy_contacts;
+    std::uint32_t energy_serial=0;
     CameraShake camera_shake;
     DestructionFlash destruction_flash;
     int dock_flash_start=-1;
@@ -170,6 +181,11 @@ struct CockpitPose {
     int bank,height;
     steering::Matrix body;
 };
+struct WorldReadback {
+    std::array<double,16> projection{}, view{};
+    std::function<void()> read_depth;
+};
+
 class Renderer {
     Monitor* monitor_=nullptr;
     bool window_msaa_=false;
@@ -186,12 +202,13 @@ class Renderer {
     // the surface (MeshEffect::on_surface), found once per hit while its
     // layers last, and the frame's city surface to find it on
     // (docs/MARKS-DESIGN.md#spike-on-surface).
-    struct SurfaceAnchor {Vec3 from{},at{};std::uint64_t frame=0;};
+    struct SurfaceAnchor {Vec3 from{},at{},normal{};std::uint64_t frame=0;bool found=false;signed char around=-1;};   // normal: the surface's; around: surface_around(), -1 not asked yet
     mutable std::unordered_map<std::uint32_t,SurfaceAnchor> surface_anchors_;
     mutable marks::Surface effects_surface_;
     mutable std::uint64_t anchor_frame_=0;
     bool anchor_trace_=false;
     Vec3 surface_anchor(const MeshEffect&) const;
+    bool surface_around(const MeshEffect&) const;
     // How far the presented moment is behind the current field, in fields
     // (frame interpolation); the remastered effects move on that clock.
     double present_lag_=0;
@@ -212,6 +229,7 @@ class Renderer {
     void motion_object(const void*,const MotionPose&) const;
     MotionPose actor_motion(const MissionActor&,const Flight*) const;
     ViewRange view_range_{};                  // [Camera] ViewDepth; the default is the PAL range
+    std::vector<ViewRange> dome_ranges_;     // Furthest by region, view_range_ holds the widest for traffic
     display::Haze haze_=display::Haze::original; // [Graphics] Haze in effect (docs/HAZE.md)
     mutable SceneShader::Haze haze_frame_{};
     int haze_strength_=display::default_haze_strength;
@@ -244,6 +262,53 @@ class Renderer {
     struct BloomCatalogue { int matched=0, different=0, masked=0; } bloom_catalogue_{};
     void release_emission();
     void register_emission(const Sampling&);
+    // Surface shading, developer switches only (docs/SURFACE-SHADING.md).
+    // surface_other_: with WOJ_SURFACE_ALTERNATE, the program of the other
+    // state, swapped with scene_shader_ every N game frames. Each world
+    // texture's class goes to the surface program's per-texture records.
+    std::unique_ptr<SceneShader> surface_other_;
+    bool surface_state_=true;          // WOJ_SURFACE_ALTERNATE: scene_shader_ is the state-1 program
+    std::uint64_t surface_frames_=0;
+    bool high_effects_=false;   // Effects = high asked for and drawn
+    unsigned surface_elements_=0;      // SURFACE_* drawn (none at stage 0)
+    // The map light (docs/SURFACE-SHADING.md#lamps): drawn this frame, that is
+    // asked for, its cache loaded, and not in WOJ_SURFACE_ALTERNATE's state 0.
+    bool map_light_=false;
+    bool lamps_now() const {return map_light_ && surface_state_;}
+    // The Effects level this renderer can draw, 0 to 3, and why it is not the one asked for.
+    int effects_level(display::Effects,std::string& why) const;
+    void register_surface();
+    void smoke_begin(const Panel& p) const;
+    std::array<int,4> smoke_box(const MeshEffect&,const WorldMesh&,unsigned age) const;
+    float smoke_fade(const MeshEffect&,int model,const WorldMesh&,unsigned age) const;
+    mutable int smoke_depth_=0;      // this frame's depth copy: 0 not asked yet, 1 bound, -1 none
+    mutable std::array<int,4> smoke_area_{};   // the part of the screen it covers (x0, y0, x1, y1)
+    mutable GLint smoke_viewport_[4]{};
+    mutable GLdouble smoke_view_[16]{},smoke_projection_[16]{};
+    void surface_from(bool orbit) const;   // the light on painted metal, for this frame's view
+    void each_scene_shader(const std::function<void(SceneShader&)>&);
+    // WOJ_SURFACE_TIMERS=1: GL_TIME_ELAPSED queries around the world's
+    // drawing, from the start of the scene pass to the cockpit, read a few
+    // frames later without waiting.
+    struct WorldTimer {
+        static constexpr int queries=8;
+        bool on=false, open=false;
+        GLuint query[queries]{};
+        int state[queries]{};
+        unsigned head=0, tail=0;
+        double latest_ms=-1; int latest_state=-1; bool fresh=false;
+        void (APIENTRY* GenQueries)(GLsizei,GLuint*)=nullptr;
+        void (APIENTRY* DeleteQueries)(GLsizei,const GLuint*)=nullptr;
+        void (APIENTRY* BeginQuery)(GLenum,GLuint)=nullptr;
+        void (APIENTRY* EndQuery)(GLenum)=nullptr;
+        void (APIENTRY* GetQueryObjectiv)(GLuint,GLenum,GLint*)=nullptr;
+        void (APIENTRY* GetQueryObjectui64v)(GLuint,GLenum,GLuint64*)=nullptr;
+    };
+    mutable WorldTimer world_timer_;
+    void world_timer_begin() const;
+    // The end of the world in the scene pass: later draws (the cockpit) are
+    // outside the world, and the world timer stops.
+    void world_end() const;
     // Cockpit screens and lamps (bloom catalogue kind cockpit): an alpha mask
     // of each texture's lit texels, sampled like the scene textures, for every
     // renderer tier with or without bloom. The cockpit shadow pass leaves those
@@ -301,11 +366,44 @@ class Renderer {
         std::vector<unsigned char> group_current;
         std::size_t stale_groups=0;
         std::vector<std::array<float,3>> colours;
+        // The map light only (lit_lamps_): per group, the lamps each corner
+        // takes before flicker, worked out once (ground with both slots free
+        // of moving lights; placed pieces always), the flicker channels they
+        // use and the gains those channels had when the group was last lit.
+        struct CornerGroup {
+            bool ready=false;
+            std::uint32_t channels=0;
+            std::vector<std::uint32_t> first;   // per vertex of the group, then the end
+            std::vector<std::int32_t> lamp;     // ground: index in the region's table; pieces: slot 0 or 1
+            std::vector<std::uint8_t> strength; // weighted (ground) or measured (pieces) strength
+        };
+        std::vector<CornerGroup> corner_groups;
+        std::vector<std::uint64_t> gain_key;
     };
     mutable std::map<const WorldMesh*,LitMesh> lit_city_;
+    // The map light's own caches, so WOJ_SURFACE_ALTERNATE's state 0 keeps
+    // today's (lit_city_) exactly and neither state relights the other's.
+    mutable std::map<const WorldMesh*,LitMesh> lit_lamps_;
+    // WOJ_SURFACE_TRACE=1: counts for the map light, printed every 100 frames.
+    struct LampTrace {
+        bool on=false;
+        std::uint64_t centre=0,centre_same=0,origin=0,origin_same=0,pool_capped=0;
+        std::uint64_t groups_built=0,groups_relit=0,groups_reused=0,vertices_lit=0;
+        std::uint64_t shared=0,shared_differ=0;
+        // Placed-piece corners: the added light (0..255, channel mean, no flicker)
+        // with today's stored lamps, with the corner's strength and the stored
+        // direction (the lit path) and with the corner's own strength and angle.
+        std::uint64_t piece_vertices=0;double piece_today=0,piece_lit=0,piece_angle=0;
+        std::map<std::tuple<const void*,int,int,int>,std::uint64_t> corners; // region table, corner -> its lamps' hash
+        std::uint64_t frames=0;
+    };
+    mutable LampTrace lamp_trace_;
+    void print_lamp_trace() const;
+    void build_corners(const WorldMesh&,std::size_t group_index,LitMesh::CornerGroup&) const;
     void light_origin(LitMesh::LightOrigin&) const;
+    // corners: the map light (lit_lamps_ caches only).
     void light_colours(const WorldMesh&,std::vector<std::array<float,3>>&,LitMesh* cache=nullptr,
-                       const std::vector<CityVertexRange>* needed=nullptr) const;
+                       const std::vector<CityVertexRange>* needed=nullptr,bool corners=false) const;
     CityPath city_path_=CityPath::from_environment();
     SteeringTables space_math_;
     std::map<const WorldMesh*,CityVisibility> city_visibility_;
@@ -326,7 +424,7 @@ class Renderer {
     void mesh(const WorldMesh&,const std::vector<std::array<float,3>>* colours=nullptr,
               const WorldRegion* region=nullptr,const std::set<CollisionData::PlacementKey>* removed=nullptr,
               const CockpitLight* cockpit=nullptr,const std::vector<CityVertexRange>* visible=nullptr) const;
-    void gate_field(const WorldRegion&,int region,const CollisionData&,Vec3 eye) const;
+    void gate_field(const WorldRegion&,int region,const CollisionData&,Vec3 eye,int range) const;
     void urban_instruments(const Scenario&,const Flight&,const Panel&) const;
     void urban_radar(const UrbanRadar&) const;
     void orbital_hud(const Scenario&,const Flight&,const Panel&) const;
@@ -336,7 +434,8 @@ class Renderer {
     void scene(const Scenario&,const Flight&,const Panel&) const;
     void cockpit(const CockpitPose&) const;
     void actor_mesh(const MissionActor&,const Flight* player,int clock) const;
-    void craft_glows(const MissionActor&,const std::array<int,4>&) const;
+    void craft_glows(const MissionActor&,const std::array<int,4>&,unsigned clock) const;
+    void player_jets(const Panel&,PlayerVehicle,const GLdouble pose[16]) const;
     void sprite(int id,float x,float y,float w,float h,bool mirror=false) const;
     void region(int id,float x,float y,float w,float h,float u,float v,float du,float dv) const;
     void region(const Sprite& tex,float x,float y,float w,float h,float u,float v,float du,float dv) const;
@@ -405,7 +504,7 @@ public:
     void motion_frame(const Scenario&,const Flight&,const Panel&,float rotation_share,const SDL_Point* cursor);
     // One Remastered-blur frame before flight, discarded (docs/FRAME-RATE.md#first-flight-frame).
     void warm_motion(const Scenario&,const Flight&,const Panel&);
-    void frame(const Scenario&,const Flight&,const Panel&,const SDL_Point* cursor=nullptr);
+    void frame(const Scenario&,const Flight&,const Panel&,const SDL_Point* cursor=nullptr,WorldReadback* world=nullptr);
     std::array<double,2> frontend_point(int window_x,int window_y) const;
     int frontend_hit(const Panel::Frontend&,int window_x,int window_y) const;
     float frontend_width(std::string_view,bool heading=false,float tracking=0) const;
@@ -444,8 +543,12 @@ public:
     // [Bloom] Enabled and Strength (docs/BLOOM.md) are set here too: bloom
     // needs the scene shader and an offscreen target. Unavailable bloom adds a
     // note and the game runs without it.
+    // effects: the level set_effects will apply. Its surface elements decide
+    // the scene program (docs/SURFACE-SHADING.md#program); left out, no level's
+    // element beyond the map light is drawn.
     void set_graphics(display::AntiAliasing,display::TextureFiltering,ViewRange={},display::Haze=display::Haze::original,
-                      bool bloom=false,int bloom_strength=0,const std::function<void()>& service={});
+                      bool bloom=false,int bloom_strength=0,const std::function<void()>& service={},
+                      display::Effects effects=display::Effects::original);
     // True when bloom was requested and is available.
     bool bloom() const {return target_ && target_->bloom() && scene_shader_ && scene_shader_->features().bloom;}
     int bloom_strength() const {return bloom_strength_;}
@@ -478,8 +581,18 @@ public:
     // Medium falls back to low, with a line on stderr, where it cannot run.
     // Call after set_graphics.
     void set_effects(display::Effects effects,int gamma);
+    // Surface shading switches (docs/SURFACE-SHADING.md#switches). Call once
+    // per presented game frame, before drawing: with WOJ_SURFACE_ALTERNATE=N
+    // the surface state changes every N such frames.
+    void surface_next_frame();
+    // 1 or 0 with WOJ_SURFACE_ALTERNATE (the state of the frame drawn last),
+    // otherwise -1.
+    int surface_state() const {return surface_other_?(surface_state_?1:0):-1;}
+    // WOJ_SURFACE_TIMERS: the newest world GPU time since the previous call,
+    // in milliseconds, and the surface state of the frame that issued it.
+    bool take_world_gpu(double& ms,int& state) const;
     display::Effects effects() const {
-        return remaster_.medium()?display::Effects::medium:remaster_.enabled()?display::Effects::low:display::Effects::original;}
+        return remaster_.medium()?(high_effects_?display::Effects::high:display::Effects::medium):remaster_.enabled()?display::Effects::low:display::Effects::original;}
     // Frame interpolation: the presented moment is this many fields before the current one.
     void set_present_lag(double fields) {present_lag_=fields;}
     display::AntiAliasing antialiasing() const {return target_?target_->effective():display::AntiAliasing::off;}

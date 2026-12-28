@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
@@ -113,7 +114,7 @@ int gp_windows_startup_preflight_verify_snapshot_hash(const char *path) {
     if (!object) goto failed;
     status = BCryptCreateHash(algorithm, &hash, object, object_size, NULL, 0, 0);
     if (!BCRYPT_SUCCESS(status)) goto failed;
-    file = fopen(path, "rb");
+    file = gp_host_fopen(path, "rb");
     if (!file) goto failed;
     UCHAR block[65536];
     size_t n;
@@ -166,7 +167,7 @@ static int read_le(FILE *file, unsigned count, uint32_t *value) {
 
 int gp_windows_startup_preflight_verify_bindings(const char *path, uint32_t entry,
                                                   unsigned *handlers, unsigned *traps) {
-    FILE *file = fopen(path, "rb");
+    FILE *file = gp_host_fopen(path, "rb");
     if (!file) return 0;
     char magic[8];
     uint32_t base, size, expected_entry, resource_rva, resource_size, count;

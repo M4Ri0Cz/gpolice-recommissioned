@@ -111,6 +111,12 @@ static void engine_words(uint32_t address,uint32_t *out,size_t count){
     for(size_t i=0;i<count;i++)out[i]=(uint32_t)b[i*4]|(uint32_t)b[i*4+1]<<8|
         (uint32_t)b[i*4+2]<<16|(uint32_t)b[i*4+3]<<24;
 }
+/* Surface shading's map light (src/render/surface_lamps.c) registers the
+ * side channel that gives a textured face its corner colours. The hook
+ * returns 1 when it wrote them, and is called again with no vertices once
+ * that face is submitted, so that only such faces are drawn smooth. */
+static int (*face_colours)(uint32_t polygon,gp_render_vertex *vertices,unsigned count,const uint32_t *uv_keys);
+void gp_native_engine_face_colours(int (*hook)(uint32_t polygon,gp_render_vertex *vertices,unsigned count,const uint32_t *uv_keys)){face_colours=hook;}
 static uint32_t engine_word(uint32_t address){
     uint32_t value;engine_words(address,&value,1);return value;
 }
@@ -204,7 +210,14 @@ static gp_engine_view current_world_view(void){
     view.depth_bias=(int32_t)engine_word(0x53e010);
     view.depth_scale=gp_native_engine_depth_scale();return view;
 }
-int gp_native_engine_world_view(gp_engine_view *out){if(!active||!out)return 0;*out=current_world_view();return 1;}
+const uint8_t *gp_oem_runtime_guest(void);
+static int direct_world_view(const uint8_t *g,gp_engine_view *view);
+static int linked_lamp_face(uint32_t address,uint32_t descriptor,unsigned alpha);
+int gp_native_engine_world_view(gp_engine_view *out){
+    if(!active)return 0;
+    if(gp_render_surface_lamps() && direct_world_view(gp_oem_runtime_guest(),out))return 1;
+    *out=current_world_view();return 1;
+}
 int gp_native_engine_flat_face(uint32_t face_address){
     if(!active)return 0;
     gp_engine_view view=current_world_view();gp_engine_face face;char message[256];
@@ -229,6 +242,8 @@ int gp_native_engine_flat_alpha(uint32_t address){
 }
 static int textured_face_now(uint32_t address,uint32_t descriptor,int fullbright,unsigned alpha){
     if(!active)return 0;
+    if(!fullbright && face_colours && gp_render_surface_lamps() && gp_native_material_owner() &&
+       linked_lamp_face(address,descriptor,alpha))return 1;
     uint32_t handle,index=0,record=0;gp_engine_texture_slot_link link={0};
     if(gp_native_material_owner()){
         index=engine_word(descriptor+4)&65535u;record=0x5429e0+index*72u;
@@ -250,7 +265,9 @@ static int textured_face_now(uint32_t address,uint32_t descriptor,int fullbright
         }
     }
     gp_engine_view view=current_world_view();gp_engine_face face;char message[256];
-    if(!gp_engine_decode_textured_face_for_gpu(&view,address,tint,&face,message,sizeof message))reject(message);
+    uint32_t uv_keys[GP_ENGINE_FACE_VERTICES];
+    const int lit=face_colours&&!fullbright&&gp_render_surface_lamps();
+    if(!gp_engine_decode_lit_edges(&view,address,tint,lit?uv_keys:NULL,&face,message,sizeof message))reject(message);
     gp_render_class kind=alpha<255?GP_RENDER_BLEND:(texture.flags&1)?GP_RENDER_CUTOUT:GP_RENDER_OPAQUE;
     gp_engine_material_owner *owner=gp_native_material_owner();
     if(owner){
@@ -260,7 +277,9 @@ static int textured_face_now(uint32_t address,uint32_t descriptor,int fullbright
         for(size_t i=0;i<result.event_count;i++)if(!gp_engine_material_apply(&owner->state,result.events[i].id,result.events[i].value))reject("Invalid linked polygon material state");
         owner->current.current_state_word=result.cache_word;owner->current.current_device_texture_token=result.bound_texture;gp_native_material_commit();
     }
+    const int corners=lit&&face_colours(engine_word(0x53e000),face.vertices,(unsigned)face.vertex_count,uv_keys);
     if(!draw_face(kind,texture.texture,texture.flags,&face,visibility))reject(gp_render_error());
+    if(corners)face_colours(0,NULL,0,NULL);
     return 1;
 }
 static int textured_face(uint32_t address,uint32_t descriptor,int fullbright,unsigned alpha){
@@ -427,6 +446,11 @@ static identity_memo identity_memos[256];
 __attribute__((weak)) uint64_t gp_engine_resource_generation(void){static uint64_t g;return ++g;}
 static int identity_oracle=-1,identity_memo_on=-1;
 static identity_memo *identity_slot(const gp_engine_textured_variant *decoded,uint32_t index){
+    /* A lamp piece can only enter a run with all its identities ready.
+     * Use the registration index directly to avoid conflicts between the
+     * ground and buildings. The same generation and binding checks apply. */
+    static identity_memo piece_memos[4096];
+    if (gp_render_surface_lamps()) return &piece_memos[index & 4095u];
     return &identity_memos[(decoded->resource_handle^(decoded->resource_handle>>9)^index*0x9e37u)&255u];
 }
 static int identity_hit(const identity_memo *m,const gp_engine_textured_variant *decoded,uint32_t index){
@@ -488,10 +512,13 @@ static int textured_variant(uint32_t entry,uint32_t address){
     uint64_t perf_a=engine_perf.enabled&&active_phase==GP_RENDER_GAME?engine_perf_now():0;
     gp_engine_view view=current_world_view();gp_engine_textured_variant decoded;char error[256];
     if(!gp_engine_decode_textured_variant_for_gpu(&view,entry,address,&decoded,error,sizeof error))reject(error);
-    if(decoded_observer)decoded_observer(entry,address,&decoded);
+    if(decoded_observer&&!decoded.face.index_count)decoded_observer(entry,address,&decoded);
     uint64_t perf_b=perf_a?engine_perf_now():0;
     if(!decoded.face.index_count){engine_perf_record(perf_a,perf_b,perf_b,perf_b,perf_b);return 1;}
+    const int corners=face_colours&&face_colours(engine_word(0x53e000),decoded.face.vertices,(unsigned)decoded.face.vertex_count,NULL);
+    if(decoded_observer)decoded_observer(entry,address,&decoded);
     textured_submit(entry,address,&decoded,(uint16_t)(engine_word(0x53e06e)>>16),perf_a,perf_b,NULL);
+    if(corners)face_colours(0,NULL,0,NULL);
     /* The oracle counts the back-edges of guest code the submission ran
      * (a texture's first use resolves its descriptor through 47F8B8). */
     if(submitted_observer)submitted_observer();
@@ -509,7 +536,6 @@ static int textured_variant(uint32_t entry,uint32_t address){
  * also runs the checked view and decoder for every direct face and stops on any
  * difference; with GP_MATERIAL_ORACLE=1 the memo and identity hits are checked
  * as well. */
-const uint8_t *gp_oem_runtime_guest(void);
 static int faces_oracle=-1;
 static struct {uint64_t direct,declined,checked;} direct_faces;
 void gp_native_engine_direct_face_counts(uint64_t *direct,uint64_t *declined,uint64_t *checked){
@@ -582,13 +608,17 @@ static int textured_direct(uint32_t entry,uint32_t address){
         }
     }
     if(direct)direct_faces.direct++;
-    if(decoded_observer)decoded_observer(entry,address,&decoded);
+    if(decoded_observer&&!decoded.face.index_count)decoded_observer(entry,address,&decoded);
     uint64_t perf_b=perf_a?engine_perf_now():0;
     if(!decoded.face.index_count){engine_perf_record(perf_a,perf_b,perf_b,perf_b,perf_b);return 1;}
+    /* The map light's corner colours for this polygon (src/render/surface_lamps.c). */
+    const int corners=face_colours&&face_colours(guest_word(g,0x53e000),decoded.face.vertices,(unsigned)decoded.face.vertex_count,NULL);
+    if(decoded_observer)decoded_observer(entry,address,&decoded);
     uint16_t fade_word;
     if(direct)memcpy(&fade_word,g+0x53e070,2);
     else fade_word=(uint16_t)(engine_word(0x53e06e)>>16);
     textured_submit(entry,address,&decoded,fade_word,perf_a,perf_b,direct?direct_material_words:NULL);
+    if(corners)face_colours(0,NULL,0,NULL);
     if(submitted_observer)submitted_observer();
     return 1;
 }
@@ -650,6 +680,31 @@ static void material_full(const gp_engine_textured_material_input *input,gp_engi
 }
 static void material_memoised(const gp_engine_textured_material_input *input,gp_engine_material_state *state,
                               gp_engine_textured_material_result *result){
+    /* An opaque 498430 with matching blend state and no override also
+     * has no blend transition, like 499138. With
+     * shade already flat, no alpha gate and no keyed request, its only
+     * possible event is a texture bind. Keep the complete transition
+     * path for every other case. The caller consumes only the two words. */
+    const int plain_linked=input->entry==0x498430 && !(input->texture_flags5&0x70u) &&
+        !((input->desired_word^input->cache_word)&0xc10u);
+    if((input->entry==0x499138 || plain_linked) && !(input->cache_word & 10u) && !(input->face_flags6 & 1u) &&
+       input->polygon_count>=3 && input->polygon_count<=65535 &&
+       (input->alpha_state_id==27 || input->alpha_state_id==33) && gp_render_surface_lamps()){
+        const int bind=input->bound_texture!=input->texture_binding;
+        gp_engine_material_state check;
+        gp_engine_textured_material_result expected;
+        if(identity_oracle>0){
+            check=*state;
+            material_full(input,&check,&expected);
+        }
+        if(bind&&!gp_engine_material_apply(state,1,input->texture_binding))reject("Invalid lamp texture binding");
+        result->bound_texture=input->texture_binding;
+        result->cache_word=input->cache_word;
+        if(identity_oracle>0 && (!same_state(&check,state) || check.transition_count!=state->transition_count ||
+            expected.bound_texture!=result->bound_texture || expected.cache_word!=result->cache_word ||
+            expected.event_count!=(size_t)bind))reject("Lamp material prediction disagrees with original");
+        return;
+    }
     if(material_memo.valid&&same_input(input,&material_memo.input)&&same_state(state,&material_memo.before)){
         if(identity_oracle>0){
             gp_engine_material_state s=*state;gp_engine_textured_material_result r;
@@ -675,8 +730,92 @@ static void material_memoised(const gp_engine_textured_material_input *input,gp_
 void gp_native_engine_material_memo_counts(uint64_t *hits,uint64_t *misses){
     *hits=material_memo.hits;*misses=material_memo.misses;
 }
+/* Direct submissions can compare the live block at the fixed OEM
+ * material address, including after a guest callback. If the bytes are
+ * already right, a checked write would leave the same mirror. */
+static void commit_draw(gp_engine_material_owner *owner,material_words_reader direct){
+    if(direct && gp_render_surface_lamps()){
+        const uint32_t words[]={owner->current.current_state_word,owner->current.current_device_texture_token,
+                                owner->desired_state_word,owner->desired_device_texture_token};
+        if(!memcmp(gp_oem_runtime_guest()+0x57963c,words,sizeof words)){
+            owner->scene_globals.cache_word=words[0];
+            owner->scene_globals.desired_word=words[2];
+            return;
+        }
+    }
+    gp_native_material_commit();
+}
+/* On an opaque, unkeyed lamp run, 499138 can only bind the texture.
+ * 498430 can do the same when it has no blend transition. Read the
+ * two state bits and the live keyed flag before taking this short path.
+ * The full lookup and per-event path handles first use and tracing. */
+static int lamp_fans(uint32_t entry,uint32_t address,const gp_engine_textured_variant *decoded,
+                     const gp_engine_run_face *run,size_t count,uint16_t fade_word){
+    if((entry!=0x499138 && entry!=0x498430) || identity_memo_on<=0 || identity_oracle<0 ||
+       gp_native_material_effect_trace() || !gp_render_surface_lamps())return 0;
+    gp_engine_material_owner *owner=gp_native_material_owner();
+    if(!owner || (owner->state.alpha_state_id!=27&&owner->state.alpha_state_id!=33))return 0;
+    const uint32_t cache=owner->current.current_state_word;
+    const uint8_t *g=gp_oem_runtime_guest();
+    if((cache&10u) || (g[address+6u]&1u) ||
+       (entry!=0x499138 && ((g[decoded->texture_record_address+5u]&0x70u) ||
+         ((owner->desired_state_word^cache)&0xc10u))))return 0;
+    const uint32_t index=(decoded->texture_record_address-0x5429e0u)/72;
+    const identity_memo *m=identity_slot(decoded,index);
+    if(!identity_hit(m,decoded,index))return 0;
+    const int fog=!!guest_word(g,0x579618);
+    if(fog && !fog_bound)return 0;
+    gp_render_fan fans[GP_ENGINE_RUN_FACES];
+    if(run){
+        fade_word=run[0].fade_word;
+        for(size_t i=0;i<count;i++){
+            if(run[i].count<3 || run[i].count>8 || (fog && fade_word!=run[i].fade_word))return 0;
+            fans[i]=(gp_render_fan){run[i].vertices,run[i].count};
+        }
+    }else{
+        if(decoded->face.vertex_count<3 || decoded->face.vertex_count>8)return 0;
+        fans[0]=(gp_render_fan){decoded->face.vertices,decoded->face.vertex_count};
+    }
+    const uint32_t token=m->link.device_token,texture=m->texture.texture;
+    const int keyed=!!(m->texture.flags&1);
+    if(faces_oracle>0 && identity_oracle<=0)return 0;
+    const int bind=owner->current.current_device_texture_token!=token;
+    gp_engine_material_state checked;
+    if(identity_oracle>0){
+        gp_engine_texture ref;
+        gp_engine_texture_slot_link link;
+        indexed_identity(entry,address,decoded,&ref,&link);
+        checked=owner->state;
+        gp_engine_material_words w;
+        direct_material_words(decoded->texture_record_address,address,&w);
+        for(size_t i=0;i<count;i++){
+            gp_engine_textured_material_input input={entry,(uint32_t)fans[i].count,cache,owner->desired_state_word,
+                i?token:owner->current.current_device_texture_token,link.device_token,w.texture_flags5,w.face_flags6,
+                w.opacity_fog[0],w.opacity_fog[1],w.alpha_capability,checked.alpha_state_id,
+                w.blend[0],w.blend[1],w.blend[2],w.blend[3]};
+            gp_engine_textured_material_result result;
+            material_full(&input,&checked,&result);
+            if(result.bound_texture!=token || result.cache_word!=cache || result.event_count!=(size_t)(!i&&bind))
+                reject("Lamp fan events differ from full material");
+        }
+    }
+    if(bind){
+        if(!gp_engine_material_apply(&owner->state,1,token))reject("Invalid lamp texture binding");
+        owner->current.current_device_texture_token=token;
+    }
+    if(identity_oracle>0 && (!same_state(&checked,&owner->state) ||
+        checked.transition_count!=owner->state.transition_count))reject("Lamp fan state differs from full material");
+    if(!run)commit_draw(owner,direct_material_words);
+    const uint32_t level=(uint32_t)(int32_t)(int16_t)fade_word>>6;
+    float visibility=!fog || level>=255 ? 1.f : level/255.f;
+    const gp_render_material mat=gp_native_material_projected(texture,keyed);
+    if(!gp_native_material_draw_projected_fans(&mat,texture,keyed,fans,count,visibility,fog_colour))reject(gp_render_error());
+    if(run)commit_draw(owner,direct_material_words);
+    return 1;
+}
 static void textured_submit(uint32_t entry,uint32_t address,const gp_engine_textured_variant *decoded,uint16_t fade_word,
                             uint64_t perf_a,uint64_t perf_b,material_words_reader direct){
+    if(direct && !perf_a && lamp_fans(entry,address,decoded,NULL,1,fade_word))return;
     gp_engine_texture texture;gp_engine_texture_slot_link link;
     indexed_identity(entry,address,decoded,&texture,&link);
     uint64_t perf_c=perf_a?engine_perf_now():0;
@@ -710,7 +849,7 @@ static void textured_submit(uint32_t entry,uint32_t address,const gp_engine_text
     gp_engine_textured_material_result result;
     if(direct)material_memoised(&input,&owner->state,&result);
     else material_full(&input,&owner->state,&result);
-    owner->current.current_state_word=result.cache_word;owner->current.current_device_texture_token=result.bound_texture;gp_native_material_commit();
+    owner->current.current_state_word=result.cache_word;owner->current.current_device_texture_token=result.bound_texture;commit_draw(owner,direct);
     float visibility=1;
     if(!decoded->fullbright&&opacity_fog[5]){
         if(!fog_bound)reject("Fog colour unavailable");
@@ -721,8 +860,75 @@ static void textured_submit(uint32_t entry,uint32_t address,const gp_engine_text
 #ifdef GP_LIGHT_PROBE
     if(gp_native_light_probe_source)gp_native_light_probe_source(entry,address);
 #endif
-    if(!gp_native_material_draw_projected(texture.texture,!!(texture.flags&1),decoded->face.vertices,decoded->face.vertex_count,decoded->face.indices,decoded->face.index_count,visibility,fog_colour))reject(gp_render_error());
+    /* The resident renderer already accepts these 3..8 corner fans.
+     * Preserve per-face observer order and the effect tracing path. */
+    if(direct && decoded->face.vertex_count>=3 && decoded->face.vertex_count<=8 && gp_render_surface_lamps() &&
+       !gp_native_material_effect_trace()){
+        const int keyed=!!(texture.flags&1);
+        const gp_render_material mat=gp_native_material_projected(texture.texture,keyed);
+        const gp_render_fan fan={decoded->face.vertices,decoded->face.vertex_count};
+        if(!gp_native_material_draw_projected_fans(&mat,texture.texture,keyed,&fan,1,visibility,fog_colour))reject(gp_render_error());
+    }else if(!gp_native_material_draw_projected(texture.texture,!!(texture.flags&1),decoded->face.vertices,decoded->face.vertex_count,decoded->face.indices,decoded->face.index_count,visibility,fog_colour))reject(gp_render_error());
     if(perf_a)engine_perf_record(perf_a,perf_b,perf_c,perf_d,engine_perf_now());
+}
+/* The clipper has already written the UV identities needed for the
+ * side channel. Read the linked vertices once, then take the indexed
+ * submission path with the original linked material entry (not 499138).
+ * Only use a proven resident texture. A first use can call the guest and
+ * must stay in its original order. As in the direct indexed decoder, the
+ * texture record and bounded device slot lie inside the engine image. */
+static int linked_lamp_face(uint32_t address,uint32_t descriptor,unsigned alpha){
+    const uint8_t *g=gp_oem_runtime_guest();
+    gp_engine_view view;
+    if(!descriptor || descriptor>UINT32_MAX-8 || !direct_world_view(g,&view))return 0;
+    uint32_t index=engine_word(descriptor+4)&65535u;
+    uint32_t record=0x5429e0u+index*72u,slot=guest_word(g,record+0x44u);
+    if(!index || slot>(0x800000u-12u-0x5694d0u)/24u)return 0;
+    gp_engine_textured_variant face;
+    face.texture_record_address=record;face.texture_state_address=0x5694d0u+slot*24u;
+    face.legacy_texture_binding=guest_word(g,face.texture_state_address+8);
+    face.resource_handle=guest_word(g,record);
+    if(!gp_native_engine_identity_ready(&face))return 0;
+    face.opacity=(uint8_t)alpha;face.fullbright=0;
+    const uint32_t red=guest_word(g,0x53e01c),green=guest_word(g,0x53e00c),blue=guest_word(g,0x53e004);
+    if((red|green|blue)>255)return 0;
+    uint8_t tint[4]={(uint8_t)red,(uint8_t)green,(uint8_t)blue,(uint8_t)alpha};
+    uint32_t keys[GP_ENGINE_FACE_VERTICES];
+    /* 4C1F04..4C1F22 puts the allocator base and end in 526D58 and
+     * 526D60. Only the prefix below the current cursor belongs to live
+     * draws. Do not keep pointers across a callback or cursor restore. */
+    const uint32_t base=guest_word(g,0x526d58),top=guest_word(g,0x526d60);
+    const uint32_t cursor=guest_word(g,0x800644);
+    int direct=0;
+    if(base && base<cursor && cursor<=top && top==guest_word(g,0x800640) &&
+       address==guest_word(g,0x53e014)){
+        gp_engine_scratch arena={g+base,base,cursor};
+        gp_engine_view local=view;
+        local.context=&arena;
+        local.read=gp_engine_scratch_read;
+        direct=gp_engine_decode_lit_edges(&local,address,tint,keys,&face.face,NULL,0);
+    }
+    if(!direct){
+        if(!gp_engine_decode_lit_edges(&view,address,tint,keys,&face.face,NULL,0))return 0;
+    }else if(faces_oracle>0){
+        uint32_t ref_keys[GP_ENGINE_FACE_VERTICES];
+        gp_engine_face checked;
+        const gp_engine_view checked_view=current_world_view();
+        if(!same_view(&view,&checked_view)||
+           !gp_engine_decode_lit_edges(&checked_view,address,tint,ref_keys,&checked,NULL,0)||
+           checked.vertex_count!=face.face.vertex_count||checked.index_count!=face.face.index_count||
+           memcmp(checked.vertices,face.face.vertices,checked.vertex_count*sizeof *checked.vertices)||
+           memcmp(checked.indices,face.face.indices,checked.index_count*sizeof *checked.indices)||
+           memcmp(ref_keys,keys,checked.vertex_count*sizeof *keys))
+            reject("Clipped lamp fan differs from checked decoder");
+        static unsigned verified;
+        if(!(++verified%100000))fprintf(stderr,"[faces-oracle] %u clipped lamp fans checked\n",verified);
+    }
+    int corners=face_colours(guest_word(g,0x53e000),face.face.vertices,(unsigned)face.face.vertex_count,keys);
+    textured_submit(alpha==255?0x498430:0x498440,descriptor,&face,
+                    (uint16_t)(guest_word(g,0x53e06e)>>16),0,0,direct_material_words);
+    if(corners)face_colours(0,NULL,0,NULL);
+    return 1;
 }
 /* Resident runs (Rewrite 3, 12 December 2026; docs/GPU-RESIDENT-GEOMETRY.md#resident-runs).
  * Consecutive faces of one city cell with the same callback, texture object,
@@ -744,6 +950,7 @@ int gp_native_engine_textured_run(uint32_t entry,uint32_t address,const gp_engin
     if(!active)return 0;
     if(!count)return 1;
     if(count>GP_ENGINE_RUN_FACES)reject("Resident run longer than a city shape");
+    if(direct && lamp_fans(entry,address,shared,faces,count,0))return 1;
     if(!gp_native_engine_identity_ready(shared))reject("Resident run without a ready texture identity");
     gp_engine_texture texture;gp_engine_texture_slot_link link;
     indexed_identity(entry,address,shared,&texture,&link);
@@ -790,7 +997,7 @@ int gp_native_engine_textured_run(uint32_t entry,uint32_t address,const gp_engin
         fans[grouped++]=(gp_render_fan){faces[i].vertices,faces[i].count};
     }
     if(!gp_native_material_draw_projected_fans(&group_material,texture.texture,keyed,fans,grouped,group_visibility,fog_colour))reject(gp_render_error());
-    gp_native_material_commit();
+    commit_draw(owner,direct);
     return 1;
 }
 void gp_native_engine_require_primitive(uint32_t entry){

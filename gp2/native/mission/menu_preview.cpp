@@ -10,7 +10,7 @@ namespace woj::mission {
 namespace {
 struct PreviewReader {
     std::ifstream stream;
-    explicit PreviewReader(const std::filesystem::path& path):stream(path,std::ios::binary) {if(!stream)throw std::runtime_error("Missing menu preview cache: "+path.string());}
+    explicit PreviewReader(const std::filesystem::path& path):stream(path,std::ios::binary) {if(!stream)throw std::runtime_error("Missing menu preview cache: "+path.u8string());}
     void bytes(void* p,std::size_t size){if(!stream.read(static_cast<char*>(p),size))throw std::runtime_error("Truncated menu preview cache");}
     template<class T>T scalar(){T value{};bytes(&value,sizeof value);return value;}
     unsigned count(unsigned limit){const auto n=scalar<std::uint32_t>();if(n>limit)throw std::runtime_error("Invalid menu preview count");return n;}

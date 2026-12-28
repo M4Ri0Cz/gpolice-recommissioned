@@ -1,5 +1,8 @@
 # Preserved font reconstruction finals
 
+<a id="presentation-20261226"></a>
+**26 December 2026.** The menu lettering is supplied as [GPoliceMenuFonts.bin.gz](GPoliceMenuFonts.bin.gz). [Build and verify](../../BUILDING.md#menu-artwork-and-crt) before launching. The earlier reconstruction notes describe how the artwork was made.
+
 These are the final reviewed lettering assets from 2026-11-04. Read the [font guide](../../docs/FONT-RECONSTRUCTIONS.md) before editing or applying them. The complete archives contain editable SVG paths, high-resolution PNGs, source extracts, TrueType and WOFF fonts, build tools, validation and review notes. The smaller archives provide only installable TTFs and their readme files.
 
 | Style | Complete editable pack | Fonts only | Preview |

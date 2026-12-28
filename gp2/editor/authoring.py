@@ -16,6 +16,16 @@ LAYERS = ("Terrain", "Actors", "Waypoints", "Scenery", "Lamps", "Gates", "Links"
 class Authoring:
     """Front ends supply refresh, persistence feedback, tools and selection display."""
 
+    def choose_player(self, role):
+        from players import NAMES
+        try:
+            self.diagnostic.choose(role, self.p, self.opened,
+                                   bool(getattr(self,"process",None) or getattr(self,"child",None)
+                                        or (hasattr(self,"script") and self.script.document().isModified())))
+            self.notice(("Next F5 only · " + NAMES[role]) if role else "Test player · Automatic")
+        except (OSError, ValueError) as exc:
+            self.error(exc)
+
     def region(self):
         regs = self.regions
         return regs[self.region_id] if regs else None

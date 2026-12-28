@@ -32,6 +32,7 @@ int gp_native_transform_enabled(void);
 int gp_native_transform_4875b8(void);
 int gp_native_faces_enabled(void);
 int gp_native_faces_489434(void);
+void gp_surface_lamps_face(void);
 void gp_native_transform_stats(uint64_t *handled, uint64_t *fallbacks, uint64_t *handovers);
 void gp_native_engine_game_pass_observer(void (*callback)(void));
 
@@ -338,7 +339,12 @@ int gp_model_oracle_enter(uint32_t entry, void (*body)(void)) {
      * src/native_faces.c) is not compared by this oracle: it calls the drawing
      * callbacks. tests/native_faces_harness.c compares it on random input, and
      * GP_FACES_ORACLE=1 checks each face it hands to the bridge. */
-    if (entry == 0x489434u) return !o.busy && gp_native_faces_enabled() && gp_native_faces_489434();
+    if (entry == 0x489434u) {
+        /* The map light's corner colours for the face, for whichever routine
+         * draws it (surface shading, src/render/surface_lamps.c). */
+        if (!o.busy) gp_surface_lamps_face();
+        return !o.busy && gp_native_faces_enabled() && gp_native_faces_489434();
+    }
     if (!sv.configured) survey_configure();
     if (sv.enabled && entry == 0x4875b8u && !o.busy && hle_machine_held()) survey_shape_call(g_eax);
     if (!o.configured) configure();

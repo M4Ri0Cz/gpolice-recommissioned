@@ -178,6 +178,11 @@ class AssetBrowser(QDialog):
         self.refresh()
 
     def present(self):
+        if self.dock is not None and self.dock.isHidden():
+            return self.toggle_dock()
+        self._raise_window()
+
+    def _raise_window(self):
         window = self.dock or self
         window.show()
         window.raise_()
@@ -211,7 +216,7 @@ class AssetBrowser(QDialog):
             self.pin.setText("Dock")
         self.panel.show()
         self.split.setSizes([240, 320] if self.dock else [510, 350])
-        self.present()
+        self._raise_window()
 
     def hideEvent(self, event):
         self.pending_hit = None
@@ -434,6 +439,8 @@ class AssetBrowser(QDialog):
         elif self.mode == "Replace":
             if host.locked["Scenery"] or self.target not in host.p["props"] or host.selected != self.target:
                 raise ValueError("Select the original prop and unlock Scenery before replacing its model.")
+            if host.p["props"][self.target].get("paint"):
+                raise ValueError("Restore original mapping on this object before replacing its model")
             if not host.change(lambda p: p["props"][self.target].update(asset=r.key)):
                 return
         elif self.mode == "Block":

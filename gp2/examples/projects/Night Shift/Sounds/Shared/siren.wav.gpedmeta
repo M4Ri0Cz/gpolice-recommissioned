@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "type": "Sounds",
+  "settings": {
+    "intent": "source only",
+    "preserve": true
+  },
+  "credits": "GPed Night Shift · original procedural test source · CC0-1.0",
+  "dependencies": [],
+  "sha256": "d98446758a53463c356be601bda72b8f02ef28f06da383adbc4e5bfd07c48b55",
+  "id": "f68a875b4009410aae6f78e04074c2df"
+}

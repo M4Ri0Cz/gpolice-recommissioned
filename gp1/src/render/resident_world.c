@@ -28,6 +28,7 @@
  * faded faces, objects with vehicle-shadow receivers, the light table, distinct
  * shapes, and the objects and faces stage A1 could take. Off unless set. */
 #include "win32hle.h"
+#include "surface_lamps.h"
 #include "recomp_types.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -45,15 +46,16 @@ void gp_native_polygon_face_observer(void (*observer)(uint32_t entry, uint32_t a
 uint64_t gp_native_shadow_surfaces_retained_total(void);
 /* Stage A1 draw oracle (resident_world_draw.c). */
 int gp_resident_oracle_configure(void);
-void gp_resident_oracle_begin(uint32_t object);
+void gp_resident_oracle_begin(uint32_t object, int piece);
 void gp_resident_oracle_end(void);
 void gp_resident_oracle_note(uint32_t entry);
 void gp_resident_oracle_pass_end(void);
 /* Stage A1 resident path (resident_world_draw.c). */
 int gp_resident_world_configure(void);
-int gp_resident_world_take(uint32_t object);
+int gp_resident_world_take(uint32_t object, int piece);
 void gp_resident_take_pass_end(void);
-static int taken;   /* the current 476DD6 object was drawn without the lifted loop */
+static int taken;
+static unsigned ordinary_depth; /* a declined parent can call the loop for a child */
 /* Bench route section of the current frame, "-" without a route (bench_input.c). */
 const char *gp_bench_section(void);
 
@@ -178,9 +180,13 @@ static uint64_t shape_hash(uint32_t list, uint32_t entries, uint32_t faces_table
 
 int gp_resident_world_faces(uint32_t site, uint32_t object) {
     if (!sv.configured) configure();
-    if (site == 0x00476DD6u) {
-        if (gp_resident_world_take(object)) { taken = 1; return 1; }
-        gp_resident_oracle_begin(object);
+    /* All four ordinary sites call 489158 with eax as the object.
+     * In addition to 476DD6 take only top-level, table-verified static
+     * building pieces. Recursion and every clipped site stay lifted. */
+    const int piece = site != 0x00476DD6u;
+    if (!ordinary_depth++ && (!piece || gp_surface_lamps_piece_ready())) {
+        if (gp_resident_world_take(object, piece)) { taken = 1; return 1; }
+        gp_resident_oracle_begin(object, piece);
     }
     if (!sv.enabled) return 0;
     if (sv.scope) { sv.child_depth++; return 0; }  /* a child object's own face loop */
@@ -259,7 +265,7 @@ int gp_resident_world_faces(uint32_t site, uint32_t object) {
 }
 
 void gp_resident_world_faces_done(uint32_t site) {
-    if (site == 0x00476DD6u) {
+    if (!--ordinary_depth) {
         if (taken) { taken = 0; return; }
         gp_resident_oracle_end();
     }

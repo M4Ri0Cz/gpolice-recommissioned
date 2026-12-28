@@ -2,17 +2,19 @@
 
 import json
 from pathlib import Path
+import os
 import sys
 import tempfile
 import time
 
-from PySide6.QtCore import Qt, QProcess, QProcessEnvironment, QTimer, QRect
+from PySide6.QtCore import Qt, QEvent, QProcess, QProcessEnvironment, QTimer, QRect
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget, QMessageBox
 
 from media import ROOT
 from project import save, validate
 from play_debug import PlayDebug
+import players
 
 
 class GameSurface(QWidget):
@@ -21,6 +23,8 @@ class GameSurface(QWidget):
         self.host = host
         self.connection = self.window_id = self.bridge = self.frame = None
         self.held = set()
+        self.mouse = self.xinput = None
+        self.hidden_cursor = False
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setMinimumSize(48, 44)
@@ -47,16 +51,13 @@ class GameSurface(QWidget):
     def attach(self, pid):
         if not self.connection or not pid:
             return
-        from Xlib import X, XK, error
+        from Xlib import X, error
 
         if self.window_id:
             if self.bridge:
                 self.capture()
             else:
-                while self.connection.pending_events():
-                    if self.connection.next_event().type == X.KeyPress:
-                        self.host.stop()
-                        break
+                self.xinput.poll()
             return
         # Only adopt a mapped client with the PID of the session worker after exec.
         root = self.connection.screen().root
@@ -87,26 +88,71 @@ class GameSurface(QWidget):
                             container = self.connection.create_resource_object(
                                 "window", int(self.winId())
                             )
+                            # XReparentWindow briefly unmaps a mapped SDL client.
+                            # X may then clear its focus and Qt may already have
+                            # seen the editor deactivate in favour of that client.
+                            owned_focus = self.connection.get_input_focus().focus == win
                             win.change_save_set(X.SetModeInsert)
                             win.reparent(container, 0, 0)
                             win.map()
                             self.fit_client()
-                            key = self.connection.keysym_to_keycode(XK.string_to_keysym("Escape"))
-                            for locks in (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask):
-                                win.grab_key(
-                                    key, X.ControlMask | locks, False, X.GrabModeAsync, X.GrabModeAsync
-                                )
+                            from play_capture import X11PlayerInput
+                            parent = self.connection.create_resource_object("window", int(self.host.winId()))
+                            self.xinput = X11PlayerInput(self.connection, win, parent, self.notice, self.host.stop)
                         self.connection.sync()
                         self.setFocus()
-                        if self.bridge or self.host.isActiveWindow():
+                        give_focus = bool(self.bridge)
+                        if not self.bridge:
+                            current = self.connection.get_input_focus().focus
+                            owner = getattr(current, "id", current)
+                            vacant = owner in (X.NONE, X.PointerRoot, root.id)
+                            give_focus = (owner == int(self.host.winId()) or
+                                          (vacant and (owned_focus or self.host.isActiveWindow())))
+                        if give_focus:
                             win.set_input_focus(X.RevertToParent, X.CurrentTime)
                         self.connection.flush()
-                        self.host.notice(self.host.test.prefix + "Native playtest in 3D · Ctrl+Esc returns to editing")
+                        if self.bridge:
+                            from play_capture import EmbeddedMouse
+                            from wayland_pointer import qt_handles
+                            self.mouse = EmbeddedMouse(self.bridge, lambda: qt_handles(self), self.show_mouse)
+                            if self.hasFocus() and self.host.isActiveWindow():
+                                self.mouse.start()
+                            else:
+                                self.mouse.release()
                         return
                     if depth < 1:
                         pending.append((win, depth + 1))
                 except error.XError:
                     continue
+
+    def notice(self, text):
+        self.host.notice(self.host.test.prefix + text)
+
+    def show_mouse(self, locked, text):
+        if self.hidden_cursor != locked:
+            self.hidden_cursor = locked
+            if locked:
+                QApplication.setOverrideCursor(Qt.BlankCursor)
+                QApplication.instance().installEventFilter(self)
+            else:
+                QApplication.instance().removeEventFilter(self)
+                QApplication.restoreOverrideCursor()
+        self.notice(text)
+
+    def eventFilter(self, obj, event):
+        # Wayland locks the top-level surface wherever the mouse was at
+        # launch. Route buttons to Play even if it was over the toolbar.
+        if self.hidden_cursor and isinstance(obj, QWidget) and obj.window() == self.window():
+            kind = event.type()
+            if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease):
+                self.button(event, kind != QEvent.MouseButtonRelease)
+                return True
+            if kind == QEvent.Wheel:
+                self.wheelEvent(event)
+                return True
+            if kind == QEvent.MouseMove:
+                return True
+        return super().eventFilter(obj, event)
 
     def fit_client(self):
         if self.window_id and not self.bridge:
@@ -117,6 +163,7 @@ class GameSurface(QWidget):
             self.connection.flush()
 
     def resizeEvent(self, event):
+        self.reset_pointer()
         self.fit_client()
 
     def capture(self):
@@ -148,7 +195,23 @@ class GameSurface(QWidget):
             if self.frame:
                 painter.drawImage(self.target(), self.frame)
 
+    def event(self, event):
+        if event.type() == QEvent.ShortcutOverride and self.mouse and (
+                (event.key() == Qt.Key_F8 and not event.modifiers()) or
+                (event.key() == Qt.Key_F5 and event.modifiers() == Qt.ShiftModifier)):
+            event.accept()
+            return True
+        return super().event(event)
+
     def key(self, event, down):
+        if self.mouse and event.key() == Qt.Key_F5 and event.modifiers() == Qt.ShiftModifier:
+            if down and not event.isAutoRepeat():
+                self.host.stop()
+            return
+        if self.mouse and event.key() == Qt.Key_F8 and not event.modifiers():
+            if down and not event.isAutoRepeat():
+                self.mouse.release()
+            return
         if self.bridge and self.window_id:
             from Xlib import X
             from Xlib.ext import xtest
@@ -165,7 +228,18 @@ class GameSurface(QWidget):
     def keyReleaseEvent(self, event):
         self.key(event, False)
 
+    def reset_pointer(self):
+        if self.bridge:
+            self.bridge.last_pointer = None
+
+    def leaveEvent(self, event):
+        self.reset_pointer()
+        super().leaveEvent(event)
+
     def focusOutEvent(self, event):
+        self.reset_pointer()
+        if self.mouse:
+            self.mouse.release()
         if self.held and self.connection:
             from Xlib import X
             from Xlib.ext import xtest
@@ -176,36 +250,31 @@ class GameSurface(QWidget):
         self.held.clear()
 
     def mouseMoveEvent(self, event):
-        if not self.frame:
+        if not self.frame or not self.mouse or self.mouse.released or self.mouse.captured:
             return
-        from Xlib import X
-        from Xlib.ext import xtest
-
         target = self.target()
-
-        def axis(pos, start, length, limit):
-            return max(0, min(limit - 1, int((pos - start) * limit / max(length, 1))))
-
-        xtest.fake_input(
-            self.connection,
-            X.MotionNotify,
-            x=axis(event.position().x(), target.x(), target.width(), self.frame.width()),
-            y=axis(event.position().y(), target.y(), target.height(), self.frame.height()),
-        )
-        self.connection.flush()
+        point = event.position().toPoint()
+        if not target.contains(point):
+            self.reset_pointer()
+            return
+        pixel = ((point.x() - target.x()) * self.frame.width() // target.width(),
+                 (point.y() - target.y()) * self.frame.height() // target.height())
+        self.bridge.move_pointer(self.window_id, point.toTuple(), pixel)
 
     def button(self, event, down, code=None):
-        if not self.frame:
+        if not self.frame or not self.mouse:
             return
-        from Xlib import X
-        from Xlib.ext import xtest
-
-        self.mouseMoveEvent(event)
-        if not code:
+        if self.mouse.released:
+            if (down and code is None and event.button() == Qt.LeftButton
+                    and self.target().contains(event.position().toPoint())):
+                self.setFocus()
+                self.mouse.start()
+            return
+        if not self.mouse.captured:
+            self.mouseMoveEvent(event)
+        if code is None:
             code = {Qt.LeftButton: 1, Qt.MiddleButton: 2, Qt.RightButton: 3}.get(event.button())
-        if code:
-            xtest.fake_input(self.connection, X.ButtonPress if down else X.ButtonRelease, code)
-            self.connection.flush()
+        self.mouse.button(code, down)
 
     def mousePressEvent(self, event):
         self.button(event, True)
@@ -218,6 +287,9 @@ class GameSurface(QWidget):
             self.button(event, down, 4 if event.angleDelta().y() > 0 else 5)
 
     def detach(self):
+        if self.mouse:
+            self.mouse.release()
+        self.mouse = self.xinput = None
         self.window_id = self.frame = None
         self.held.clear()
         if self.connection:
@@ -232,6 +304,7 @@ class GameSurface(QWidget):
 class Player:
     def init_player(self):
         self.process = self.session = self.debug = None
+        self.external = False
         self.play_cache = None
         self.surface = GameSurface(self)
         self.game_stack.addWidget(self.surface)
@@ -244,6 +317,7 @@ class Player:
         if self.process:
             self.stop()
             return
+        pin = self.diagnostic.take()
         if draft is not None:
             if self.script.document().isModified():
                 return self.notice("Apply or revert the script draft before a temporary start")
@@ -265,14 +339,21 @@ class Player:
         self.update_debug()
         try:
             validate(playing)
+            self.projects.check()
             self.test.advance(1)
             self.results.require_current_libraries()
             from custom_maps import require_games
 
-            require_games(editor=True)
+            require_games(editor=True, project=playing)
+            record = players.session(playing, self.opened, draft is not None, pin)
+            self.test.player = players.select(playing, self.opened, temporary=draft is not None)
+            self.test.player_id = record["build"][:12]
+            self.test.pinned = pin is not None
+            self.test.opened = self.opened
             self.session = tempfile.TemporaryDirectory(prefix="gped-play-")
             self.run_dir = folder = Path(self.session.name).resolve()
             save(folder / "snapshot.gped", playing, private=True)
+            (folder/"player.json").write_text(json.dumps(record))
             (folder / "graphics.json").write_text(json.dumps(self.graphics), encoding="utf-8")
             env = QProcessEnvironment.systemEnvironment()
             # Let the graphics driver reuse its compiled programs between F5
@@ -285,7 +366,7 @@ class Player:
             env.insert("GPED_PLAYTEST_STATE", str(folder / "mission-state.json"))
             self.before_play = self.layout_spec()
             self.perspective.unfocus()
-            self.external = self.graphics["Editor.Window"] != "embedded"
+            self.external = os.name == "nt" or self.graphics["Editor.Window"] != "embedded"
             if not self.external:
                 try:
                     self.surface.prepare(env)
@@ -305,7 +386,16 @@ class Player:
             self.run_started = time.monotonic()
             self.set_playing(True)
             self.notice(self.test.prefix+"Building a private playtest…")
-            proc.start(sys.executable, [str(ROOT / "GPed"), "--session", str(folder / "snapshot.gped")])
+            if os.name == "nt":
+                from media import CUSTOM_BINARY
+                worker = CUSTOM_BINARY.with_name("gped-owned-worker.exe")
+                with worker.open("rb") as image:
+                    players.check_machine(image, players.architecture())
+                proc.setWorkingDirectory(str(folder))
+                proc.start(str(worker), [sys.executable, str(ROOT / "GPed"),
+                                         str(folder / "snapshot.gped")])
+            else:
+                proc.start(sys.executable, [str(ROOT / "GPed"), "--session", str(folder / "snapshot.gped")])
             self.poller.start(50 if self.surface.bridge else 150)
         except Exception as exc:
             self.test.end("failed")
@@ -326,7 +416,7 @@ class Player:
         if not pid:
             return
         self.debug.sample(pid, self.run_dir)
-        if not self.external:
+        if not self.external and (self.debug.observed or not sys.platform.startswith("linux")):
             try:
                 self.surface.attach(pid)
                 if (
@@ -335,12 +425,12 @@ class Player:
                     and not self.timeout_noted
                 ):
                     self.timeout_noted = True
-                    self.notice("Waiting for the native player window. F5 stops the build or playtest.")
+                    self.notice("Waiting for the native player window. Shift+F5 stops the build or playtest.")
             except Exception as exc:
                 self.stop()
                 self.error(f"Could not embed the player · {exc}")
                 return
-        # attach() can stop the session on Ctrl+Esc. Record a newly attached
+        # attach() can stop the session on Shift+F5. Record a newly attached
         # window in this poll, never a later session or a queued launch.
         if self.process and self.process.processId() == pid:
             self.results.observe(self.test)
@@ -349,8 +439,17 @@ class Player:
     def stop(self):
         proc = self.process
         if proc:
+            if self.surface.mouse:
+                self.surface.mouse.release()
             self.stopping = True
-            proc.terminate()
+            if os.name == "nt":
+                # Ask the owner to terminate its job before hard-kill fallback.
+                try:
+                    (self.run_dir / "stop").touch()
+                except OSError:
+                    proc.kill()
+            else:
+                proc.terminate()
             if not proc.waitForFinished(1800) and self.process is proc:
                 proc.kill()
                 if not proc.waitForFinished(2000) and self.process is proc:
@@ -408,8 +507,18 @@ class Player:
             self.process = None
         self.stopping = False
         if self.session:
-            self.session.cleanup()
-            self.session = None
+            session, self.session = self.session, None
+            deadline=time.monotonic()+2
+            while True:
+                try:
+                    session.cleanup()
+                    break
+                except OSError as exc:
+                    if os.name!="nt" or getattr(exc,"winerror",None) not in (5,32) or time.monotonic()>=deadline:
+                        self.notice(f"Private playtest files retained at {session.name}: {exc}")
+                        break
+                    # Job termination can finish before the last Windows file handle closes.
+                    time.sleep(.025)
         self.set_playing(False)
         if hasattr(self, "before_play"):
             self.apply_spec(self.before_play)

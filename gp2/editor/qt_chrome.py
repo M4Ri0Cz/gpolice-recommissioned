@@ -85,6 +85,28 @@ class PanelDock(QDockWidget):
         self.move_bar = FloatingTitle(self, host.title_glyphs)
         self.topLevelChanged.connect(self.sync_title)
 
+    def pop_out(self):
+        """Give a newly detached panel a useful size independent of its dock slot."""
+        self.setFloating(True)
+        self.sync_title()
+        bounds = self.parentWidget().screen().availableGeometry().adjusted(12, 20, -12, -20)
+        name = self.objectName().removeprefix("panel-")
+        wide = name in ("Problems", "Debugger", "Mission script")
+        preferred = QSize(820, 440) if wide else QSize(440, 660)
+        self.resize(preferred.expandedTo(self.minimumSizeHint()).boundedTo(bounds.size()))
+        left = name in ("Scene", "Layers")
+        x = bounds.left() if left else bounds.right() + 1 - self.width()
+        y = bounds.bottom() + 1 - self.height() if wide else bounds.top()
+        self.move(max(x, bounds.left()), max(y, bounds.top()))
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        # Closing ends an explicit docking choice. Temporarily hiding panels
+        # with F6 or switching tabs must leave the active arrangement alone.
+        if event.isAccepted() and not self.isFloating() and self.objectName().startswith("panel-"):
+            self.hide()
+            self.pop_out()
+
     def sync_title(self):
         floating = self.isFloating()
         self.setAllowedAreas(Qt.NoDockWidgetArea if floating else self.attached_areas)
@@ -229,7 +251,8 @@ class CommandFace(QToolButton):
                 bg, border = QColor(action.background), QColor(action.border)
             if active:
                 bg, fg = QColor(t.checked), QColor(t.active_text)
-                border = accent = QColor(t.active_accent)
+                accent = QColor(t.active_accent)
+                border = QColor(t.checked_border) if t is UNREALED else accent
             if hover:
                 if play or active:
                     bg = bg.darker(110) if t is LIGHT else bg.lighter(117)
@@ -328,6 +351,40 @@ class CameraReadout(QLabel):
         super().resizeEvent(event)
         self.describe(self.detail)
 
+class PlayHints(QLabel):
+    """Use one line when possible and reserve room for two short labels."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("playHints")
+        self.setAlignment(Qt.AlignCenter)
+        self.setTextFormat(Qt.PlainText)
+        self.hide()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def fit(self):
+        from play_hints import PLAY_HINTS
+
+        self.setToolTip(PLAY_HINTS)
+        self.setAccessibleName(PLAY_HINTS)
+        metrics = self.fontMetrics()
+        compact = "F8 Release\nShift+F5 Stop"
+        self.setMinimumWidth(max(metrics.horizontalAdvance(line) for line in compact.splitlines()) + 2)
+        width = self.contentsRect().width()
+        for text in (PLAY_HINTS, "F8 Release  ·  Shift+F5 Stop",
+                     "F8 Release mouse\nShift+F5 Stop Play", compact):
+            if all(metrics.horizontalAdvance(line) <= width for line in text.splitlines()):
+                break
+        if self.text() != text:
+            self.setText(text)
+
+
 class ExpandButton(CommandFace):
     restore = False
 
@@ -395,6 +452,7 @@ def workspace_style(theme):
         QPushButton#paneTitle {padding:4px 6px; border:none; font-weight:600; background:transparent; color:$pane_text;}
         QPushButton#paneTitle:hover {background:$pane_hover;}
         QWidget#viewport[active="true"] QPushButton#paneTitle {color:$pane_label;}
+        QLabel#playHints {font-weight:600; color:$pane_label; background:transparent;}
         QLabel#cameraReadout {padding-left:2px; color:$readout; background:transparent;}
     """
     if theme is not RECOMMISSIONED:

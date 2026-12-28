@@ -1,5 +1,6 @@
 /* Native input journals. Original action dispatch, events and mission restart
  * reconstruct state; native files never serialize process pointers/host handles. */
+#include "demo_film.h"
 #include "attract_log.h"
 #include "win32hle.h"
 #include "demo_tools.h"
@@ -67,7 +68,10 @@ static uint32_t read32(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8
 static void write32(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint64_t read64(const uint8_t *p){return read32(p)|(uint64_t)read32(p+4)<<32;}
 static void write64(uint8_t *p,uint64_t v){write32(p,(uint32_t)v);write32(p+4,(uint32_t)(v>>32));}
-static void status(const char *s){snprintf(message,sizeof message,"%s",s);fprintf(stderr,"[demo] %s\n",message);}
+static void status(const char *s){
+    if(gp_film_target() && strncmp(s,"Loading recording",17) && strcmp(s,"Playback ready") && strcmp(s,"End of recording"))
+        gp_film_fail(s);
+    snprintf(message,sizeof message,"%s",s);fprintf(stderr,"[demo] %s\n",message);}
 /* A status the player also sees in flight. Only starting and stopping a recording use it. */
 static int sign_on;static uint32_t sign_time;
 static void sign(const char *s){status(s);sign_on=1;sign_time=hle_ticks_ms();}
@@ -576,6 +580,7 @@ int gp_demo_tools_play_start(unsigned index){
     memcpy(header,h,HEADER);clip_first=v==1?0:read64(h+40);clip_time=v==1?0:read64(h+48);
     uint8_t last[RECORD];if(!read_record(count-1,last)||(v==2&&read32(last+28)==2)){free_playback();status("Invalid last demo record");return 0;}
     end_time=read64(last+32);if(end_time<clip_time||(v==2&&end_time!=read64(h+56))){free_playback();status("Invalid demo duration");return 0;}
+    gp_film_start(f,end_time-clip_time);
     snapshot();mode=2;restarting=1;restart_paused=0;elapsed=cursor=0;target_time=clip_time;seeking=1;divergences=0;at_end=play_failed=0;
     MEM32(0x531a0c)=1;MEM32(0x509e60)=0;MEM32(0x532494)=MEM32(0x532468)=0;MEM32(0x531940)=10;
     gp_camera_tools_playback(1);gp_demo_bar_reset();status("Loading recording");return 1;
@@ -634,12 +639,16 @@ int gp_demo_tools_frame(void){
     if(play_failed){gp_demo_tools_set_paused(1);return 1;}
     unsigned now=hle_ticks_ms(),delta=now-last_host;last_host=now;
     if(!virtual_clock){virtual_clock=1;raw_clock=0;delta=0;}
-    if(!seeking&&!gp_demo_tools_paused()&&!at_end){
+    /* Reconstruct the marked start through the ordinary loading path first.
+     * Mission handover needs the intervening draws before input begins. */
+    const GPFilmRow *film=seeking?NULL:gp_film_target();
+    if(film)target_time=clip_time+film->ms;
+    else if(!seeking&&!gp_demo_tools_paused()&&!at_end){
         uint64_t remaining=end_time>target_time?end_time-target_time:0;target_time+=delta>remaining?remaining:delta;
     }
     if(!seeking&&gp_demo_tools_paused())return 1;
     unsigned budget=1024,start=hle_ticks_ms();
-    while(cursor<count&&budget--){
+    while(cursor<count&&(film||budget--)){
         if(!next_ready){if(!read_record(cursor,next_record)){seeking=0;status("Recording stopped at an invalid record");gp_demo_tools_set_paused(1);return 1;}next_ready=1;}
         uint64_t t=read64(next_record+32);
         if((!cursor&&t!=read32(next_record))||(cursor&&(t<elapsed||t-elapsed>0x80000000u))||t>end_time){seeking=0;status("Recording timestamps are invalid");gp_demo_tools_set_paused(1);return 1;}
@@ -743,7 +752,13 @@ int gp_demo_tools_frame(void){
         if(read32(next_record+24)!=state_hash()&&divergences++<3)fprintf(stderr,"[demo] Replay state differs at step %" PRIu64 ", time %u, pre-random %08x/%08x expected %08x/%08x, post-random %08x/%08x\n",cursor,raw_clock,pre_random[0],pre_random[1],read32(next_record+16),read32(next_record+20),MEM32(0x50b030),MEM32(0x50b034));
         elapsed=t;cursor++;next_ready=0;
         if(MEM32(0x531940))break;
-        if(hle_ticks_ms()-start>=8)break;
+        if(!film&&hle_ticks_ms()-start>=8)break;
+    }
+    if(film){
+        uint32_t player=MEM32(0x531314),root=player?MEM32(player+0x2c):0;
+        if(!root || elapsed<clip_time)gp_film_fail("no aircraft at requested time");
+        gp_film_ready(elapsed-clip_time,divergences,hle_ptr(root+0x68));
+        gp_camera_tools_film_lens(gp_film_lens());
     }
     if(seeking&&((next_ready&&read64(next_record+32)>target_time)||cursor==count)){
         seeking=0;status(divergences?"Playback ready - simulation differences detected":"Playback ready");last_host=hle_ticks_ms();
@@ -759,6 +774,7 @@ void gp_demo_tools_replay_step(void){gp_attract_log_record();}
 void gp_demo_tools_after_step(void){gp_attract_log_step();}
 void gp_demo_tools_play_end(void){
     if(mode!=2)return;
+    if(gp_film_requested())gp_camera_tools_film_lens(0);
     mode=0;virtual_clock=0;MEM32(0x509e68)=0;free_playback();gp_controls_strafe_menu();gp_demo_bar_reset();gp_camera_tools_playback(0);
     if(isolation)for(unsigned i=1;i<8;i++)MEM32(saved_addresses[i])=saved_values[i];
 }

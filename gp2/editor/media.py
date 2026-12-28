@@ -37,6 +37,16 @@ PC_ROOT=Path(os.environ.get("GPED_GP1_ROOT") or prefs.get("gp1_root") or DEFAULT
 PC_DATA=Path(os.environ.get("GPED_GP1_DATA") or prefs.get("gp1_data") or default_pc_data(PC_ROOT)).resolve()
 CUE=Path(os.environ.get("WOJ_CUE") or prefs.get("gp2_cue") or DEFAULT_CUE).resolve()
 GP2_BINARY=Path(os.environ.get("WOJ_NATIVE_BINARY") or prefs.get("gp2_binary") or executable(ROOT,"woj-native-mission")).resolve()
+CUSTOM_BINARY=Path(os.environ.get("GPED_PLAYER") or prefs.get("custom_binary") or executable(ROOT,"gped-player")).absolute()
+def pc_snapshot():
+    if os.name == "nt" and (value := os.environ.get("GPED_GP1_SNAPSHOT")):
+        path = Path(value)
+        if not path.is_absolute():
+            raise ValueError("GPED_GP1_SNAPSHOT must be absolute")
+        return path
+    return PC_ROOT / "local/original-v2.gpn"
+
+
 CELL = 131072
 
 

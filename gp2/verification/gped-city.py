@@ -178,7 +178,7 @@ assert load(file)==w.p and w.check()
 reject(lambda:classic(w.p),"combined terrain linker")
 for _ in range(3):w.undo(False)
 assert w.p==source
-run("Road")
+run("Within one block (8 × 8)")
 ui.pick("0/41")
 w.show_views("Single","plan")
 plan=w.map
@@ -276,8 +276,8 @@ reject(lambda:validate(broken),"checksum")
 reject(lambda:classic(p),"Unlink")
 old_player=Path(os.environ["GPED_OLDER_PLAYER"])
 out["old_player_sha256"]=sha256(old_player.read_bytes()).hexdigest()
-with patch("build.GP2_BINARY",old_player):
-    reject(lambda:build.compile_project(p,a.home/"refused"),"v3 terrain")
+with patch("media.CUSTOM_BINARY",old_player):
+    reject(lambda:build.compile_project(p,a.home/"refused"),"GPed Custom Player")
 assert not (a.home/"refused").exists()
 print("Classic copy, pin integrity, older player refusal passed")
 assert not any(v.drawing_error for k,v in w.views.items() if k!="3d")

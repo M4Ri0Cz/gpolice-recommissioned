@@ -55,6 +55,7 @@ class Session {
     void transfer_player();
     void update_radar(const SceneView&);
     void scene_audio(steering::Vector eye,steering::Vector right);
+    void restore_effects(unsigned clock);
 public:
     Scenario scenario;
     Flight flight;

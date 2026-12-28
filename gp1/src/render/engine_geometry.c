@@ -7,6 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+int gp_engine_scratch_read(void *context,uint32_t address,void *out,size_t size){
+    const gp_engine_scratch *a=context;
+    if(!a || !a->bytes || !out || address<a->first || address>=a->end || size>a->end-address)return 0;
+    memcpy(out,a->bytes+(address-a->first),size);
+    return 1;
+}
+
 static int error(char *out,size_t size,const char *message){if(out && size)snprintf(out,size,"%s",message);return 0;}
 static int bytes(const gp_engine_view *view,uint32_t base,size_t offset,void *out,size_t size){
     if(offset>UINT32_MAX-base || size>UINT32_MAX-(base+(uint32_t)offset))return 0;
@@ -19,10 +26,22 @@ static int word(const gp_engine_view *view,uint32_t base,size_t offset,uint32_t 
 static int edge(const gp_engine_view *view,uint32_t address,uint32_t *next,uint32_t *a,uint32_t *b,int textured){
     return address && word(view,address,0,next) && word(view,address,4,a) && word(view,address,8,b) && *a && *b && (textured || *a!=*b);
 }
-static int decode_face(const gp_engine_view *view,uint32_t face_address,const uint8_t *tint,int preserve_projected_xy,gp_engine_face *out,char *message,size_t message_size){
+/* Keep range and lifetime checks on linked edge data. The clipper
+ * produces contiguous next/A/B/UV records. A sparse reader can decline
+ * a combined span, in which case the individual reads still apply. */
+static int lit_edge(const gp_engine_view *view,uint32_t address,uint32_t *next,uint32_t *a,uint32_t *b,uint32_t uv[2]){
+    uint32_t e[5];
+    if(!address || !bytes(view,address,0,e,sizeof e))return 0;
+    *next=e[0];*a=e[1];*b=e[2];uv[0]=e[3];uv[1]=e[4];
+    return *a && *b;
+}
+static int decode_face(const gp_engine_view *view,uint32_t face_address,const uint8_t *tint,int preserve_projected_xy,uint32_t *uv_keys,gp_engine_face *out,char *message,size_t message_size){
     if(!view || !view->read || !out || view->width<=0 || view->height<=0 || !isfinite(view->near_depth) || !isfinite(view->far_depth) || view->near_depth<=0 || view->far_depth<=view->near_depth)return error(message,message_size,"Invalid native engine view");
     gp_engine_face face;uint32_t first,next,a,b;uint8_t colour_index,palette[3]={0};
-    if(!word(view,face_address,0,&first) || !edge(view,first,&next,&a,&b,tint!=NULL) || !next)return error(message,message_size,"Missing projected face or edge");
+    uint32_t pair[2];
+    if(!word(view,face_address,0,&first))return error(message,message_size,"Missing projected face or edge");
+    int combined=uv_keys && lit_edge(view,first,&next,&a,&b,pair);
+    if((!combined && !edge(view,first,&next,&a,&b,tint!=NULL)) || !next)return error(message,message_size,"Missing projected face or edge");
     if(!tint && (!bytes(view,face_address,4,&colour_index,1) || !bytes(view,view->palette,(size_t)colour_index*3,palette,3) || palette[0]>63 || palette[1]>63 || palette[2]>63))return error(message,message_size,"Missing original RGB6 face palette");
     face.palette_index=tint?0:colour_index;
     uint32_t next_next,next_a,next_b;if(!edge(view,next,&next_next,&next_a,&next_b,tint!=NULL))return error(message,message_size,"Missing next projected edge");
@@ -34,14 +53,20 @@ static int decode_face(const gp_engine_view *view,uint32_t face_address,const ui
     uint32_t current,end;int shared_a=a==next_a || a==next_b;
     if(shared_a){current=b;end=a;}else if(tint || b==next_a || b==next_b){current=a;end=b;}else return error(message,message_size,"Disconnected projected polygon");
     uint32_t uv=0,uv_end=0;
-    if(tint && (!word(view,first,shared_a?16:12,&uv) || !word(view,first,shared_a?12:16,&uv_end) || !uv || !uv_end))return error(message,message_size,"Missing projected face UV edge records");
+    if(combined) {
+        uv=pair[shared_a];uv_end=pair[!shared_a];
+        if(!uv||!uv_end)return error(message,message_size,"Missing projected face UV edge records");
+    }else if(tint && (!word(view,first,shared_a?16:12,&uv) || !word(view,first,shared_a?12:16,&uv_end) || !uv || !uv_end))return error(message,message_size,"Missing projected face UV edge records");
     uint32_t start=current,edge_address=first,seen[GP_ENGINE_FACE_VERTICES];size_t count=0;
     for(;;){
         if(count==GP_ENGINE_FACE_VERTICES)return error(message,message_size,"Projected polygon exceeds native bounded capacity");
         for(size_t i=0;i<count;i++)if(seen[i]==edge_address)return error(message,message_size,"Cyclic projected edge list");
         seen[count]=edge_address;
         uint8_t xy[4];uint32_t qdepth;
-        if(!bytes(view,current,0,xy,4) || !word(view,current,0x1a,&qdepth))return error(message,message_size,"Missing projected vertex");
+        uint8_t vertex[30];
+        if(uv_keys && bytes(view,current,0,vertex,sizeof vertex)){
+            memcpy(xy,vertex,4);memcpy(&qdepth,vertex+26,4);
+        }else if(!bytes(view,current,0,xy,4) || !word(view,current,0x1a,&qdepth))return error(message,message_size,"Missing projected vertex");
         int16_t sx=(int16_t)((unsigned)xy[0]|(unsigned)xy[1]<<8),sy=(int16_t)((unsigned)xy[2]|(unsigned)xy[3]<<8);
         int64_t x=(int64_t)sx+view->origin_x,y=(int64_t)view->origin_y-sy;
         double z=(double)((int64_t)(int16_t)(qdepth>>16)+view->depth_bias);
@@ -57,7 +82,10 @@ static int decode_face(const gp_engine_view *view,uint32_t face_address,const ui
         if(v->depth>1)v->depth=1;
         v->reciprocal_w=1.0f/(float)z;
         if(tint){
-            uint32_t u,w;if(!word(view,uv,0,&u) || !word(view,uv,4,&w))return error(message,message_size,"Missing projected UV values");
+            if(uv_keys)uv_keys[count]=uv;
+            uint32_t u,w,coords[2];
+            if(uv_keys && bytes(view,uv,0,coords,sizeof coords)){u=coords[0];w=coords[1];}
+            else if(!word(view,uv,0,&u) || !word(view,uv,4,&w))return error(message,message_size,"Missing projected UV values");
             /* OEM 4FD51C/4FD534 = 1/65535; upload scale is image_width /
              * (255 * atlas_width). Dedicated native textures remove only
              * atlas placement, leaving the original UV domain unchanged. */
@@ -68,10 +96,14 @@ static int decode_face(const gp_engine_view *view,uint32_t face_address,const ui
         count++;
         if(!next){if(!tint && end!=start)return error(message,message_size,"Projected polygon does not close");break;}
         edge_address=next;current=end;uv=uv_end;
-        if(!edge(view,edge_address,&next,&a,&b,tint!=NULL))return error(message,message_size,"Missing projected edge");
+        combined=uv_keys && lit_edge(view,edge_address,&next,&a,&b,pair);
+        if(!combined && !edge(view,edge_address,&next,&a,&b,tint!=NULL))return error(message,message_size,"Missing projected edge");
         int follows_a=a==current;
         if(follows_a)end=b;else if(tint || b==current)end=a;else return error(message,message_size,"Disconnected projected polygon");
-        if(tint && (!word(view,edge_address,follows_a?16:12,&uv_end) || !uv_end))return error(message,message_size,"Missing projected continuation UV record");
+        if(combined){
+            uv_end=pair[follows_a];
+            if(!uv_end)return error(message,message_size,"Missing projected continuation UV record");
+        }else if(tint && (!word(view,edge_address,follows_a?16:12,&uv_end) || !uv_end))return error(message,message_size,"Missing projected continuation UV record");
     }
     if(count<3)return error(message,message_size,"Projected polygon has fewer than three vertices");
     face.vertex_count=count;face.index_count=(count-2)*3;
@@ -86,13 +118,17 @@ static int decode_face(const gp_engine_view *view,uint32_t face_address,const ui
     if(message && message_size)message[0]=0;
     return 1;
 }
-int gp_engine_decode_flat_face(const gp_engine_view *view,uint32_t address,gp_engine_face *out,char *message,size_t size){return decode_face(view,address,NULL,0,out,message,size);}
-int gp_engine_decode_flat_face_for_gpu(const gp_engine_view *view,uint32_t address,gp_engine_face *out,char *message,size_t size){return decode_face(view,address,NULL,1,out,message,size);}
+int gp_engine_decode_flat_face(const gp_engine_view *view,uint32_t address,gp_engine_face *out,char *message,size_t size){return decode_face(view,address,NULL,0,NULL,out,message,size);}
+int gp_engine_decode_flat_face_for_gpu(const gp_engine_view *view,uint32_t address,gp_engine_face *out,char *message,size_t size){return decode_face(view,address,NULL,1,NULL,out,message,size);}
 int gp_engine_decode_textured_face(const gp_engine_view *view,uint32_t address,const uint8_t tint[4],gp_engine_face *out,char *message,size_t size){
     if(!tint)return error(message,size,"Missing native texture tint");
-    return decode_face(view,address,tint,0,out,message,size);
+    return decode_face(view,address,tint,0,NULL,out,message,size);
 }
 int gp_engine_decode_textured_face_for_gpu(const gp_engine_view *view,uint32_t address,const uint8_t tint[4],gp_engine_face *out,char *message,size_t size){
     if(!tint)return error(message,size,"Missing native texture tint");
-    return decode_face(view,address,tint,1,out,message,size);
+    return decode_face(view,address,tint,1,NULL,out,message,size);
+}
+int gp_engine_decode_lit_edges(const gp_engine_view *view,uint32_t address,const uint8_t tint[4],uint32_t *uv_keys,gp_engine_face *out,char *message,size_t size){
+    if(!tint)return error(message,size,"Missing native texture tint");
+    return decode_face(view,address,tint,1,uv_keys,out,message,size);
 }

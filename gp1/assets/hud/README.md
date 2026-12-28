@@ -1,5 +1,8 @@
 # Reviewed HUD runtime art
 
+<a id="presentation-20261226"></a>
+**26 December 2026.** The runtime HUD is supplied as [GPoliceHUD.bin.gz](GPoliceHUD.bin.gz). [Build and verify](../../BUILDING.md#menu-artwork-and-crt) before launching. The earlier reconstruction notes describe how the artwork was made.
+
 `GPoliceHUD.bin` contains the 49 approved phosphor HUD textures, including the smoothed aradar02. `GPoliceHUD.json` records source/review hashes, owner handles and output dimensions. These are derived runtime files; editable masters remain under [the review package (text)](../../docs/design-reviews/hud-phosphor-review-v1/Browse.txt).
 
 The cockpit and four target symbols are excluded. Original game archives are unchanged. See [installation, ownership, validation and recovery](../../docs/HUD-PHOSPHOR.md).

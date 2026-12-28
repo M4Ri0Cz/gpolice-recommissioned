@@ -1,4 +1,5 @@
 #include "main_menu.hpp"
+#include "../../../shared/subtitle_s1.h"
 #include "../../../shared/window_msaa.h"
 #include "debug_tools.hpp"
 #include <algorithm>
@@ -60,12 +61,13 @@ void MainMenu::open(const std::string& page) {
         graphics_top_=0;drag_=-1;preview_until_=0;
     }
     if(page=="newgame" && page_!="newgame"){selection_original_story_=profile_.selected_story;selection_original_difficulty_=profile_.difficulty;}if(page_=="password" && page!="password")SDL_StopTextInput();if(page=="screen"){screen_original_x_=settings_.screen_x;screen_original_y_=settings_.screen_y;}active_=true;page_=page;selected_=0;ticks_=idle_=0;notice_.clear();
+    s2_preview(page_=="subtitles");
     if(page_=="briefing" && !mission_kind_.empty()) {craft_preview_.reset(briefing_models_.at({mission_kind_,mission_number_}).model);briefing_line_=scroll_target_=0;}
     if(page_=="debrief0" || page_=="debrief1")scroll_target_=0;
     if(page_=="loadout")weapon_yaw_=0;
     const auto at=page_.find('@');if(at!=std::string::npos){attract_next_=std::clamp(std::stoi(page_.substr(at+1)),0,3);page_.resize(at);}
     if(page_.rfind("database:",0)==0) {std::istringstream parts(page_.substr(9));char colon;parts>>category_>>colon>>db_selected_;category_=std::clamp(category_,0,7);db_selected_=std::clamp(db_selected_,0,database_count()-1);db_items_=true;selected_=db_selected_;page_="database";}}
-void MainMenu::show_error(std::string message) {notice_parent_=page_;notice_row_=selected_;notice_=std::move(message);page_="notice";selected_=0;}
+void MainMenu::show_error(std::string message) {s2_preview(false);notice_parent_=page_;notice_row_=selected_;notice_=std::move(message);page_="notice";selected_=0;}
 int MainMenu::database_count() const {return category_==0?10:category_==1?8:category_==2?15:18;}
 std::string MainMenu::database_label(int i) const {
     if(category_==0) {auto found=movies_.find(i);return found==movies_.end()?"Movie "+std::to_string(i):found->second;}
@@ -80,7 +82,7 @@ int MainMenu::count() const {
     if(page_=="newgame")return 2;
     if(page_=="options")return int(std::size(options));
     if(page_=="sound")return 5;
-    if(page_=="game")return 3;
+    if(page_=="game" || page_=="subtitles")return 4;
     if(page_=="load" || page_=="save")return 4;
     if(page_=="password")return 27;
     if(page_=="database")return db_items_?database_count():8;
@@ -103,6 +105,7 @@ void MainMenu::back() {
     if(page_=="database" && db_items_) {if(category_==1)music_=-4;db_items_=false;selected_=category_;return;}
     if(page_=="database")music_=-1;
     if(page_=="artwork") {open("database");db_items_=true;selected_=db_selected_;return;}
+    if(page_=="subtitles") {open("game");selected_=3;return;}
     if(page_=="sound" || page_=="game" || page_=="screen" || page_=="password") {open("options");return;}
     if(page_=="notice") {const auto parent=notice_parent_;const auto row=notice_row_;open(parent);selected_=row;return;}
     if(page_=="overwrite") {open("save");selected_=overwrite_slot_-1;return;}
@@ -127,7 +130,16 @@ void MainMenu::adjust(int delta) {
     } else if(page_=="game") {
         if(selected_==0)change("Game","CommsText",settings_.comms_text?"false":"true");
         else if(selected_==1)change("Graphics","GammaCorrection",display::gamma_to_string(std::clamp(settings_.gamma+delta,0,8)));
-        else change("Gameplay","CivilianShipCollisions",settings_.civilian_ship_collisions?"false":"true");
+        else if(selected_==2)change("Gameplay","CivilianShipCollisions",settings_.civilian_ship_collisions?"false":"true");
+        else if(delta>0)open("subtitles");
+    } else if(page_=="subtitles") {
+        if(selected_==0)change("Subtitles","Enabled",settings_.subtitles?"false":"true");
+        else if(selected_==1)change("Subtitles","Size",display::subtitle_sizes[(settings_.subtitle_size+delta+3)%3]);
+        else if(selected_==2) {
+            const auto& levels=display::subtitle_backgrounds;
+            const auto index=std::find(std::begin(levels),std::end(levels),settings_.subtitle_background)-std::begin(levels);
+            change("Subtitles","Background",std::to_string(levels[(index+delta+4)%4]));
+        } else change("Subtitles","Speakers",settings_.subtitle_speakers?"false":"true");
     } else if(page_=="database") {
         if(!db_items_ && delta>0) {db_items_=true;selected_=db_selected_;}
         else if(db_items_) {
@@ -178,7 +190,7 @@ void MainMenu::activate(int row) {
         const char* pages[]={"sound","controls","game","screen","graphics","password"};
         open(pages[selected_]);
         if(page_=="password") {password_.clear();SDL_StartTextInput();}
-    } else if(page_=="sound" || page_=="game")adjust(1);
+    } else if(page_=="sound" || page_=="game" || page_=="subtitles")adjust(1);
     else if(page_=="password") {
         if(selected_<26) {if(password_.size()<8)password_+=char('A'+selected_);}
         else {
@@ -357,7 +369,7 @@ bool MainMenu::field(const controls::FieldInput& in,const controls::Controls::Na
                     if(host_.sound)host_.sound("select");
                     change("Audio","SoundMode",modes[hit-1100]);
                 }
-                else if(hit>=1000 && (page_=="sound" || page_=="game")) {selected_=(hit-1000)/2;adjust((hit-1000)%2?1:-1);}
+                else if(hit>=1000 && (page_=="sound" || page_=="game" || page_=="subtitles")) {selected_=(hit-1000)/2;adjust((hit-1000)%2?1:-1);}
                 else if(page_=="briefing" && hit==10)page_down();
                 else if(page_=="loadout" && hit>=100)selected_=std::clamp(hit-100,0,int(equipped_.size())-1);
                 else if(page_=="newgame" && hit>=100) {if(profile_.selected_story<=profile_.story_limit[hit-100])profile_.difficulty=hit-100;selected_=1;}
@@ -382,7 +394,7 @@ bool MainMenu::field(const controls::FieldInput& in,const controls::Controls::Na
 Panel::Frontend MainMenu::view(const controls::Controls& input) const {
     Panel::Frontend p;p.root=page_=="root";p.assets=assets_;p.back_key=input.label(controls::Back);p.select_key=input.label(controls::Confirm);
     p.settings_page=page_=="options" || page_=="graphics" || page_=="keep-display" || page_=="controls" ||
-                    page_=="game" || page_=="sound" || page_=="screen" || page_=="password";
+                    page_=="game" || page_=="subtitles" || page_=="sound" || page_=="screen" || page_=="password";
     auto text=[&](std::string s,float x,float y,bool large=false,unsigned colour=white){p.text.push_back({std::move(s),x,y,large,colour});};
     auto hit=[&](int id,float x,float y,float w,float h){p.hits.push_back({id,x,y,w,h});};
     auto heading=[&](const std::string& title){text(title,-1,48,true);};
@@ -521,6 +533,27 @@ Panel::Frontend MainMenu::view(const controls::Controls& input) const {
         arrows(0,350,405,98);arrows(1,250,345,153);
         row(2,"Civilian Vehicle Collisions",190,186);
         text(settings_.civilian_ship_collisions?"On":"Off",402,186,false,red);arrows(2,380,441,186);
+        row(3,"Subtitles",190,205);text(">",441,205,false,selected_==3?gold:white);
+    } else if(page_=="subtitles") {
+        // Leave the lower panel clear for the final-resolution sample and the original prompts.
+        text("SUBTITLES",-1,17,true,gold);
+        text(s2_available()?"English sample":"No subtitle pack   -   Preview only",-1,47,false,0xb8dce8);
+        const char* names[]={"Show subtitles","Text size","Background opacity","Speaker names"};
+        const char* sizes[]={"Small","Medium","Large"};
+        const std::string values[]={settings_.subtitles?"On":"Off",sizes[settings_.subtitle_size],
+                                    std::to_string(settings_.subtitle_background)+"%",settings_.subtitle_speakers?"On":"Off"};
+        for(int i=0;i<count();++i) {
+            const float y=74+24.f*i;
+            const bool active=i==selected_;
+            if(active) {
+                p.fills.push_back({89,y-4,334,21,0x253e50,.76f});
+                p.fills.push_back({89,y-4,3,21,gold,1});
+            }
+            text(names[i],104,y,false,active?gold:white);
+            text(values[i],308,y,false,active?gold:0xb8dce8);
+            hit(i,89,y-4,334,21);
+            arrows(i,276,397,y);
+        }
     } else if(page_=="screen") {
         heading("SCREEN ADJUST");text("Use directional buttons to",-1,110);text("Centre Screen",-1,130);
         text("<",100,128);text(">",400,128);text("^",250,94);text("v",250,164);

@@ -117,6 +117,30 @@ PALETTE_STOPS.update({
     'glow_pink': [(0, (0, 0, 0)), (0.06, (8, 0, 16)), (0.19, (24, 0, 32)), (0.31, (40, 0, 48)), (0.44, (95, 18, 93)), (0.56, (143, 55, 115)),
                   (0.69, (173, 92, 143)), (0.81, (193, 127, 161)), (0.94, (229, 175, 192)), (1, (240, 192, 208))],
 })
+
+
+def engine_stops(rim, rim2, mid2, mid, core):
+    """A craft engine glow's palette (December 2026): its glow texture read from the centre outwards, as the
+    mean colour of the rings at 0-10, 10-30, 30-50, 50-70 and 70-100 % of the half-width. Heat 1 and .95
+    take the centre ring, .80 and .60 the next two, .40 and .15 the outer two; heat 0 is black."""
+    return [(0, (0, 0, 0)), (0.15, rim2), (0.4, rim), (0.6, mid2), (0.8, mid), (0.95, core), (1, core)]
+
+
+# Appended 21 December 2026 for the craft engine jets (engine_jet below). The G-Police glows whose texture has no
+# palette yet: GpGlowwbp (ngl14), GpGlowwp (ngl16), GpGlowwyo2 (ngl15) and GpGpGlowib (iblue0). Then the
+# sequel's halo families by SHP number, measured from their textures (verdict 3, 21 December 2026; SHP 5007-5011
+# read about the centre of the glow as drawn, the half-disc texture beside its mirror). 5007 and 5011 share one
+# texture picture; 4991, 4993 and 4981 equal engine_wbp, engine_wp and glow to the unit and reuse them.
+PALETTE_STOPS.update({
+    'engine_wbp': engine_stops((50, 25, 100), (13, 0, 23), (93, 96, 188), (138, 168, 240), (231, 232, 252)),
+    'engine_wp': engine_stops((59, 16, 87), (15, 0, 28), (126, 86, 161), (203, 188, 222), (239, 236, 245)),
+    'engine_wyo': engine_stops((109, 30, 12), (21, 0, 0), (217, 116, 59), (252, 220, 137), (252, 252, 220)),
+    'engine_ib': engine_stops((0, 0, 63), (0, 0, 17), (0, 0, 120), (0, 0, 176), (0, 0, 219)),
+    'engine_5010': engine_stops((6, 24, 5), (0, 6, 0), (37, 72, 23), (152, 194, 87), (252, 252, 238)),
+    'engine_5009': engine_stops((10, 7, 17), (1, 0, 5), (44, 30, 60), (149, 104, 176), (252, 241, 252)),
+    'engine_5008': engine_stops((8, 8, 17), (1, 0, 5), (31, 39, 60), (102, 140, 176), (246, 252, 252)),
+    'engine_5011': engine_stops((26, 8, 5), (6, 0, 0), (78, 40, 23), (202, 153, 87), (252, 252, 238)),
+})
 PALETTES = list(PALETTE_STOPS)
 
 
@@ -707,7 +731,9 @@ def flash():
     ], 'Rocket impact flash: white core, cyan halo, long thin rays in every direction and a star flare.')
 
 
-# --------------------------------------------------------------- fireballs --
+# --------------------------------------------------------------- fire cloud --
+# G-Police draws no fire from a mesh since 25 December 2026: its explosions are cards (scripts/card_pictures.py). The sequel
+# takes this cloud's fringe and tongues for the splash of its BBQ-BOMB.
 def fibonacci(count, rng, jitter):
     i = np.arange(count) + 0.5
     polar, around = np.arccos(1 - 2 * i / count), np.pi * (1 + 5 ** 0.5) * i
@@ -717,7 +743,7 @@ def fibonacci(count, rng, jitter):
 
 
 def fire_cluster(name, spec, note, extras=True):
-    """A fireball as the original paints it: many small billows. Each billow is
+    """A fire as the original paints it: many small billows. Each billow is
     a soft sphere, bright in its middle and dark at its edge, so where they
     overlap the picture has hot cells with darker creases between, a
     white-yellow middle where many lie behind one another and an orange rim.
@@ -775,9 +801,8 @@ def fire_cluster(name, spec, note, extras=True):
 
 def fire_extras(spec, half, frames):
     """The parts of an explosion that go beyond the original frames (13
-    December 2026): a blast of light and a star flare as it starts, then either
-    small secondary bursts thrown out of the ball (spec['pops']) or tongues of
-    flame that lick out of it (spec['tongues']). In the fire palette; none of
+    December 2026): a blast of light and a star flare as it starts, then tongues
+    of flame that lick out of it (spec['tongues']). In the fire palette; none of
     them is seen by the fit."""
     rng = np.random.default_rng(spec['seed'] + 77)
     reference = half * max(spec['spread'])          # the ball at its largest
@@ -792,29 +817,6 @@ def fire_extras(spec, half, frames):
               radial=True, extra=True),
         Layer('star', st, np.repeat(sv[None], frames, 0), star_heat[:, None] * sh[None], 'flat', 'fire', 0.85, billboard=True, extra=True),
     ]
-    if spec.get('pops'):
-        ball, ball_tris = icosphere(1)
-        count = spec['pops']
-        dirs = fibonacci(count, rng, 0.35)
-        start, far = rng.uniform(0.08, 0.3, count), rng.uniform(1.75, 2.5, count)
-        size, life = rng.uniform(0.2, 0.32, count), rng.uniform(0.34, 0.5, count)
-        pos, heat = [], []
-        for p in progress:
-            frame_pos, frame_heat = [], []
-            for k in range(count):
-                age = (p - start[k]) / life[k]
-                if age < 0 or age > 1.15:
-                    frame_pos.append(ball * 1.0 + dirs[k] * reference * 0.8)
-                    frame_heat.append(np.zeros(len(ball)))
-                    continue
-                out = 0.8 + (far[k] - 0.8) * (1 - (1 - min(age, 1.0)) ** 2.2)
-                r = reference * size[k] * (0.55 + 0.6 * min(age, 1.0))
-                frame_pos.append(ball * r + dirs[k] * reference * out)
-                frame_heat.append(np.full(len(ball), float(np.clip(1.05 - 0.95 * age ** 1.4, 0, 1))))
-            pos.append(np.concatenate(frame_pos))
-            heat.append(np.concatenate(frame_heat))
-        tris = np.concatenate([ball_tris + k * len(ball) for k in range(count)])
-        layers.append(Layer('pops', tris, np.array(pos), np.array(heat), 'normal', 'fire', 0.7, 0.62, radial=True, extra=True))
     if spec.get('tongues'):
         count = spec['tongues']
         dirs = fibonacci(count, rng, 0.3)
@@ -840,25 +842,12 @@ def fire_extras(spec, half, frames):
     return layers
 
 
-# Original GpKlm*: 28 sprite frames: a small white-yellow burst, a ball of
-# yellow billows with orange creases, then orange, red and dark red as the
-# billows cool unevenly.
-FIREBALL = dict(seed=5585, outer=20, inner=5, size=(0.36, 0.52), stretch=(1.0, 1.0), core_until=0.5, pops=7,
-                spread=[0.316, 0.441, 0.504, 0.535, 0.556, 0.567, 0.535, 0.535, 0.535, 0.535],
-                heat=[0.993, 0.993, 0.993, 0.77, 0.577, 0.621, 0.577, 0.137, 0.0, 0.0],
-                centre=[0.516, 0.366, 0.009, 0.009, 0.309, 0.328, 0.009, 1.116, 1.116, 1.116])
 # Original GpFbmbx*: 25 sprite frames: a ragged orange burst with pointed
 # tongues, which the engine also grows nearly fourfold.
 FIRECLOUD = dict(seed=6034, outer=11, inner=3, size=(0.4, 0.6), stretch=(1.4, 2.4), core_until=0.35, tongues=8,
                  spread=[0.431, 0.441, 0.473, 0.494, 0.494, 0.494, 0.494, 0.494, 0.494, 0.494],
                  heat=[0.993, 0.993, 0.859, 0.577, 0.473, 0.316, 0.206, 0.082, 0.0, 0.0],
                  centre=[0.009, 0.009, 0.009, 0.497, 0.459, 0.778, 1.097, 1.191, 1.191, 1.191])
-
-
-def fireball(spec=FIREBALL, extras=True):
-    return fire_cluster('fireball', spec,
-                        'Rocket and vehicle explosions (GpKlm, GpExp2): a blast of light, a ball of billows that cools from '
-                        'white-yellow to dark red, and secondary bursts thrown out of it.', extras)
 
 
 def firecloud(spec=FIRECLOUD, extras=True):
@@ -1070,12 +1059,92 @@ def mote():
     ], 'Firestreak trail glow and thrown bits (GpGlowwp, GpGlowwyo, GpPart2): a round glow, or a four-pointed star, and a halo for a trail glow. The game draws the layers that suit.')
 
 
+# ------------------------------------------------------------- engine jet --
+# A craft's engine glow (21 December 2026; the design is the kit note ENGINES.md, sections C and F): the
+# camera-facing GpGlow* sprite of a craft's engine node becomes a short jet along the node's own -Z. In units
+# of SPRITE (the sprite's half-width at scale 256), 8 frames looping. The game stretches layers 1 and 2 along Z
+# by the jet's length factor and leaves layers 0 and 3 round; it maps the 'glow' palette to the craft family's.
+# Every layer is baked at gain 1: the game sets each layer's light (ENGINE_ORB and the rest in weapon_fx.c).
+# The detail versions are the game's near, middle and far jets; it picks one per node by its size on the
+# screen and leaves out the layers a version does not draw (middle: the nozzle; far: the core and the nozzle),
+# so those layers are stored at the size of the version before.
+ENGINE_PLUME_AT = (0.0, 0.08, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92)
+ENGINE_PLUME_WIDTH = (0.30, 0.34, 0.27, 0.21, 0.16, 0.115, 0.07, 0.035)
+# Ring heats until 21 December 2026 (verdict 1): (0.92, 0.97, 0.94, 0.88, 0.78, 0.66, 0.52, 0.38, 0.24, 0.06); the plume
+# sat in the palette's white core, so it now runs through the family's mid colours and the core layer is the only white.
+ENGINE_ORB_RIM = 0.35   # the orb's rim fade (21 December 2026, verdict 2)
+ENGINE_PLUME_HEAT = (0.78, 0.84, 0.80, 0.72, 0.62, 0.52, 0.40, 0.28, 0.16, 0.04)
+# The rings each version keeps (indices into ENGINE_PLUME_AT), its orb, plume and core tessellation.
+# 21 December 2026 (verdict 1): the near plume has 16 sides (was 12) and the far plume no added heat (was + 0.08 on
+# its first three rings).
+# The near core: 12 sides (8 until 21 December 2026, verdict 2); the middle keeps 6.
+ENGINE_VERSIONS = [dict(orb=(16, ORB_COARSE), rings=tuple(range(8)), plume_sides=16, core_sides=12),
+                   dict(orb=(12, ORB_COARSE), rings=(0, 2, 3, 4, 5, 7), plume_sides=8, core_sides=6),
+                   dict(orb=(8, (0.22, 0.52, 1.0)), rings=(0, 2, 4, 6), plume_sides=6, core_sides=6, far_heat=0.0)]
+
+
+def exact_orb(segments, rings):
+    """orb() at exactly these segments and rings, whatever the detail being built."""
+    global DETAIL
+    kept, DETAIL = DETAIL, 0
+    try:
+        return orb(segments, rings)
+    finally:
+        DETAIL = kept
+
+
+def engine_jet():
+    frames = 8
+    spec = ENGINE_VERSIONS[DETAIL]
+    sphere, orb_tris = exact_orb(*spec['orb'])
+    noise = Waves(7160, 2, 1.6)
+    glow, plume, plume_heat = [], [], []
+    rings = spec['rings']
+    heat_of = [ENGINE_PLUME_HEAT[0]] + [ENGINE_PLUME_HEAT[1 + r] for r in rings] + [ENGINE_PLUME_HEAT[-1]]
+    if spec.get('far_heat'):
+        heat_of = [h + (spec['far_heat'] if 1 <= i <= 3 else 0.0) for i, h in enumerate(heat_of)]
+    for f in range(frames):
+        ph = f / frames
+        glow.append(sphere * (0.75 * SPRITE * (1 + 0.04 * noise(sphere, ph)))[:, None] + np.array([0.0, 0.0, -0.25 * SPRITE]))
+        reach = 1.0 * SPRITE * (1 + 0.06 * np.sin(TAU * ph))
+        profile = [(0.12 * SPRITE, 0)] + [(-reach * ENGINE_PLUME_AT[r], ENGINE_PLUME_WIDTH[r] * SPRITE * (1 + 0.18 * np.sin(TAU * (3 * ENGINE_PLUME_AT[r] - ph))))
+                                         for r in rings] + [(-reach, 0)]
+        v, plume_tris, ring = lathe(profile, spec['plume_sides'], twist=0.25)
+        plume.append(v)
+        plume_heat.append(np.array(heat_of)[ring])
+    core_v, core_tris, core_ring = lathe([(0.06 * SPRITE, 0), (0.0, 0.10 * SPRITE), (-0.15 * SPRITE, 0.12 * SPRITE), (-0.30 * SPRITE, 0.08 * SPRITE),
+                                          (-0.45 * SPRITE, 0)], spec['core_sides'])
+    core_heat = np.array([1.0, 1.0, 0.95, 0.85, 0.70])[core_ring]
+    # The orb's rim fade (21 December 2026, verdict 2): heat = s * smoothstep(0, ENGINE_ORB_RIM, s) of the radial
+    # shade s. The game turns the orb's +Z to the viewer, so a vertex's shade is s = 1 - its distance from that
+    # axis on the unit sphere; the smoothstep factor is baked into the heat and the game multiplies by s.
+    s_orb = np.clip(1.0 - np.hypot(sphere[:, 0], sphere[:, 1]), 0.0, 1.0)
+    x_rim = np.clip(s_orb / ENGINE_ORB_RIM, 0.0, 1.0)
+    orb_heat = x_rim * x_rim * (3 - 2 * x_rim)
+    small, small_tris = exact_orb(12, ORB_COARSE)   # the near version's only: the same at every detail
+    nozzle = np.array([small * 0.22 * SPRITE * (1 + 0.10 * np.sin(TAU * f / frames)) + np.array([0.0, 0.0, -0.05 * SPRITE]) for f in range(frames)])
+    return Asset('engine_jet', frames, True, [
+        Layer('orb', orb_tris, np.array(glow), np.repeat(orb_heat[None], frames, 0), 'orb', 'glow', 1.0, 1.0, radial=True, bloom=0.25,
+              centre=(0.0, 0.0, -0.25 * SPRITE)),
+        # Its own smooth vertex normals (21 December 2026, verdict 1; was 'axis'): the game divides their Z by the
+        # stretch and renormalises, the exact normal of the stretched lathe, so no facet shows.
+        Layer('plume', plume_tris, np.array(plume), np.array(plume_heat), 'normal', 'glow', 1.0, 1.0, radial=True),
+        # Baked smooth normals, exact under the stretch as the plume's (21 December 2026, verdict 2; was 'axis').
+        Layer('core', core_tris, np.repeat(core_v[None], frames, 0), np.repeat(core_heat[None], frames, 0), 'normal', 'glow', 1.0, 1.0,
+              radial=True, extra=True, glare=True),
+        Layer('nozzle', small_tris, nozzle, np.full((frames, len(small)), 0.97), 'orb', 'glow', 1.0, 1.0, radial=True, extra=True, glare=True,
+              centre=(0.0, 0.0, -0.05 * SPRITE)),
+    ], 'Craft engine jet: a round nozzle glow, a tapering plume of travelling knots along the node\'s -Z and a hot core at its root, '
+       'in the craft\'s own glow colours. Loops on the game clock.')
+
+
 def build(detail=0):
     """Every asset at one detail, in the order the game's kinds use them (src/render/weapon_fx.c)."""
     global DETAIL
     DETAIL = detail
     try:
-        return [tracer(), muzzle(), spike(), impact_haze(), launch_puff(), missile_flame(), trail_glow(), flash(), fireball(), firecloud(), shock(), bolt(), mote()]
+        return [tracer(), muzzle(), spike(), impact_haze(), launch_puff(), missile_flame(), trail_glow(), flash(), firecloud(), shock(), bolt(), mote(),
+                engine_jet()]
     finally:
         DETAIL = 0
 

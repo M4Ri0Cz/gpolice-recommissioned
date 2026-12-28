@@ -1,5 +1,7 @@
 # Native camera tools
 
+**26 December 2026.** The replay camera also supports fixed capture rows. See [offline replay capture](DEMO-TOOLS.md) for the inputs, checks and recovery. The interactive camera bindings are unchanged.
+
 **Controls update, 8 November 2026.** The native game now uses [Mouse and keyboard and Gamepad setup](CONTROL-SETUP.md). Debug shortcuts start unassigned. Key names and menu instructions below describe the earlier bindings used for the recorded feature checks.
 
 The native source ports the user's C042/C043 free camera and HUD visibility,

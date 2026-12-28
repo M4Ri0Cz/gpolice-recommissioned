@@ -154,6 +154,14 @@ int gp_config_read_stream(GPConfig *config,FILE *file,const char *path,char *err
         else if(!strcmp(next.values[find("Graphics","Preset")],"original"))strcpy(effects,"original");
         if(!strcmp(effects,"medium")&&gp_config_legacy_renderer(&next))strcpy(effects,"low");
     }
+    /* High (22 December 2026) is newer than the High and Extreme presets,
+     * which set medium until then. A file that still names one of them holds
+     * the preset's own medium, because any change of Effects afterwards writes
+     * Preset = custom. It reads as high, so the player's preset keeps its
+     * name (docs/GRAPHICS-MENU.md). */
+    if(!result&&!strcmp(next.values[find("Graphics","Effects")],"medium")&&!gp_config_legacy_renderer(&next)&&
+       (!strcmp(next.values[find("Graphics","Preset")],"high")||!strcmp(next.values[find("Graphics","Preset")],"extreme")))
+        strcpy(next.values[find("Graphics","Effects")],"high");
     /* Explicit Setting wins. Old Enabled=false meant the original projection. */
     if(!result&&!seen[find("Shadows","Setting")]&&seen[find("Shadows","Enabled")])
         strcpy(next.values[find("Shadows","Setting")],gp_config_int(&next,"Shadows","Enabled")?"5":"1");
@@ -229,9 +237,13 @@ void gp_config_resolve(GPConfig *c) {
     S("Graphics","TextureFilterMode",mips?"crisp-anisotropic":!strcmp(filter,"bilinear-original")?"bilinear":filter);
     S("Graphics","MipmappedFiltering",mips?"true":"false");
     S("Graphics","Anisotropy",!strcmp(filter,"anisotropic4")?"4":!strcmp(filter,"anisotropic2")?"2":"1");
-    S("Camera","DrawDistanceMode",gp_config_int(c,"Camera","UnlockedDrawDistance")?"unlimited":!strcmp(V("Camera","ViewDepth"),"further")?"atmosphere":"original");
+    /* Furthest starts with the full projection. The frame hook narrows the
+     * city range for the current dome without moving the sky horizon. */
+    const int furthest=!gp_config_int(c,"Camera","UnlockedDrawDistance")&&!strcmp(V("Camera","ViewDepth"),"furthest");
+    S("Camera","DrawDistanceMode",furthest||gp_config_int(c,"Camera","UnlockedDrawDistance")?"unlimited":
+        !strcmp(V("Camera","ViewDepth"),"further")?"atmosphere":"original");
     S("Camera","DrawDistanceScalePercent",V("Camera","FurtherScalePercent"));
-    S("Camera","DrawDistanceUnits",V("Camera","UnlockedDistanceUnits"));
+    S("Camera","DrawDistanceUnits",furthest?"8388608":V("Camera","UnlockedDistanceUnits"));
     /* The saved styles stay as written; the runtime fields take what this
      * system can show (docs/GRAPHICS-MENU.md#hd-presentation). */
     const int menus=gp_config_menus_shown(c);

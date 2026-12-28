@@ -1,4 +1,5 @@
 #include "hud_geometry.h"
+#include "../host_path_io.h"
 /* Approved HUD pack. GPU replacement never changes OEM resource bytes/metadata. */
 typedef struct {
     uint64_t hash;
@@ -37,7 +38,7 @@ static int hud_handle_allowed(uint32_t handle){
 int gp_hud_art_configure(const char *path){
     hud_art_free();
     const char *off=getenv("GP_HUD_PHOSPHOR");if(off&&!strcmp(off,"0"))return 0;
-    FILE *f=path?fopen(path,"rb"):NULL;if(!f)return 0;
+    FILE *f=path?gp_host_fopen(path,"rb"):NULL;if(!f)return 0;
     if(fseek(f,0,SEEK_END)){fclose(f);return 0;}
     long length=ftell(f);rewind(f);
     if(length<12||length>256*1024*1024){fclose(f);return 0;}

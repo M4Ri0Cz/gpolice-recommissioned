@@ -31,6 +31,9 @@ int gp_engine_texture_find_handle(const gp_engine_textures *cache,uint32_t handl
     assert(cache==(const gp_engine_textures *)(uintptr_t)1&&handle==0x1234);++lookups;
     *out=(gp_engine_texture){77,64,32,texture_flags,1};return 1;
 }
+/* Only reached with the map light on, which native_session_stubs.c keeps off. */
+int gp_engine_scratch_read(void *context,uint32_t address,void *out,size_t size){(void)context;(void)address;(void)out;(void)size;abort();}
+int gp_engine_decode_lit_edges(const gp_engine_view*v,uint32_t a,const uint8_t c[4],uint32_t*k,gp_engine_face*f,char*e,size_t z){(void)v;(void)a;(void)c;(void)k;(void)f;(void)e;(void)z;abort();}
 int gp_engine_texture_register(gp_engine_textures*c,uint32_t h,int n,char*e,size_t z){(void)c;(void)h;(void)n;(void)e;(void)z;abort();}
 int gp_engine_texture_stage(gp_engine_textures*c,uint32_t h,int n,int*x,char*e,size_t z){(void)c;(void)h;(void)n;(void)x;(void)e;(void)z;abort();}
 int gp_engine_texture_metadata(const gp_engine_textures*c,uint32_t h,gp_engine_texture*out){assert(c==(void *)(uintptr_t)1&&h==0x1234);*out=(gp_engine_texture){77,64,32,texture_flags,1};return 1;}

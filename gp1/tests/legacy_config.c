@@ -12,7 +12,8 @@ int main(int argc,char **argv){
     assert(!gp_config_int(&c,"CRT","Enabled"));
     const char *allowed[][3]={{"Graphics","AntiAliasing","msaa2"},{"Shadows","Setting","2"},
         {"HUD","Style","hd"},{"Frontend","Style","hd-4x3"},
-        {"Graphics","TextureFilteringMode","bilinear-original"},{"Camera","UnlockedDrawDistance","true"}};
+        {"Graphics","TextureFilteringMode","bilinear-original"},{"Camera","UnlockedDrawDistance","true"},
+        {"Camera","UnlockedRange","haze"},{"Camera","ViewDepth","furthest"}};
     for(unsigned i=0;i<sizeof allowed/sizeof *allowed;i++){
         GPConfig good=c;assert(!gp_config_set(&good,allowed[i][0],allowed[i][1],allowed[i][2],error,sizeof error));
         assert(!gp_config_validate_opengl(&good,error,sizeof error));

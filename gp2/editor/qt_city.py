@@ -126,6 +126,8 @@ class Workshop:
                         for w in (layout.itemAt(i).widget() for i in range(layout.count())))
             layout.setDirection(QBoxLayout.TopToBottom if width>self.width()-76 else QBoxLayout.LeftToRight)
 
+        if hasattr(self,"fit_timer"):self.fit_layout()
+
     def open_seams(self):
         self.tabs.setCurrentIndex(3)
         self.read_seam()
@@ -180,6 +182,9 @@ class Workshop:
 
     def recolour_warnings(self):
         # Keep the existing reviewed rows and any probes intact.
+        if hasattr(self,"fit_state"):
+            tone=self.h.theme.warning if self.fit_state.text().startswith(("×","△")) else self.h.theme.category
+            self.fit_state.setStyleSheet("color:"+tone)
         for i in range(self.section.topLevelItemCount()):
             item = self.section.topLevelItem(i)
             if item.data(3, Qt.ForegroundRole) is not None:
@@ -428,6 +433,14 @@ class Workshop:
                 painter.fillRect(rect.translated((b+offset).toPoint()),QColor("#142435"))
                 painter.drawText(b+offset,text)
         origin = frame(self.h.p,self.key)
+        if self.street.active and view.view_key!="plan":
+            key,side,target = self.street.active
+            x,y,z,_ = frame(self.h.p,target)
+            if self.street.pose:
+                y = self.street.pose[2]*2048
+            ready = self.street.accept.isEnabled()
+            line(origin[:3],(x,y,z),"#68d8ff" if ready else "#ffbb60",
+                 SIDES[side]+" → "+target+(" ✓" if ready else ""),not ready)
         for key in self.outlines:
             dest = frame(self.h.p,key)
             for side in range(4):

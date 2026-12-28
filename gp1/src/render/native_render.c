@@ -1,3 +1,4 @@
+#include "../../../shared/gl_proc.h"
 #include "haze_shader.h"
 #include "hud_shader.h"
 /* Direct OpenGL engine renderer. No DirectDraw/D3D calls, execute-buffer
@@ -55,7 +56,7 @@ GL32_FUNCTIONS(DECLARE)
 #undef DECLARE
 
 typedef struct { uint64_t generation; GLuint framebuffer,colour,depth; int width,height,samples,colour_texture,depth_texture; } target;
-typedef struct { GLuint emission_mask,lit_mask; float emission_gain,ui_emission_gain; GLuint object; uint16_t generation; float legacy_us,legacy_vs; int width,height,mipmaps,diffuse_smoke,fx_tag,fixed_sampling,atlas; unsigned hud_w,hud_h,hud_pad; int hud_atlas,hud_seen; gp_hud_glyph *hud_glyphs; unsigned hud_glyph_count; } image;
+typedef struct { GLuint emission_mask,lit_mask; float emission_gain,ui_emission_gain; GLuint object; uint16_t generation; float legacy_us,legacy_vs; int width,height,mipmaps,diffuse_smoke,fx_tag,fixed_sampling,atlas; unsigned hud_w,hud_h,hud_pad; int hud_atlas,hud_seen; gp_hud_glyph *hud_glyphs; unsigned hud_glyph_count; int surface_class; } image;
 /* 2047 OEM TEX registrations plus 100 frontend images, four master images,
  * one movie image and a reserved zero handle fit below this native bound. */
 enum { GP_RENDER_TEXTURE_CAPACITY = 2304 };
@@ -122,7 +123,7 @@ static void shutter_begin(void);
 static void shutter_legacy_frame(void);
 static void shutter_texture(GLuint texture,GLint format,int w,int h);
 static void bloom_draw_state(const gp_render_material *,uint32_t,const stream_command *);
-static GLint haze_mode_uniform;
+static GLint haze_mode_uniform,haze_reveal_uniform=-1;
 static GLuint shader(GLenum,const char *);
 static int legacy_haze_set(void);
 static int legacy_haze_end(int x,int y,int width,int height);
@@ -131,6 +132,25 @@ static void haze_reset(void);
 static void haze_close(void);
 static void haze_draw_state(const gp_render_material *);
 static GLint emission_uniform,emission_mask_uniform,ui_emission_uniform;
+/* Surface shading, stage 0 (surface_pass.inc, docs/SURFACE-SHADING.md). */
+static void surface_options(void);
+static void surface_open(const char *vertex,const char *fragment);
+static void surface_draw_state(const gp_render_material *,uint32_t);
+static int surface_smoke_program(const gp_render_material *,uint32_t);
+static void surface_clear_colour(gp_render_phase);
+static void surface_composite(uint32_t composite,const uint32_t source[4]);
+static void surface_frame_begin(gp_render_phase);
+static void surface_close(void);
+static int surface_world_draw(const gp_render_material *);
+static void surface_smooth_count(GLenum,const gp_render_vertex *,const uint32_t *,size_t);
+static const gp_render_material *surface_smooth(const gp_render_material *,gp_render_material *,GLenum,const gp_render_vertex *,const uint32_t *,size_t);
+static int surface_smooth_on(void);
+static void surface_world_end(void);
+static void surface_corner_log(const char *);
+static void timer_open(int version);
+static void timer_close(void);
+static void timer_world_begin(gp_render_phase);
+static int timer_world_end(void);
 static int flush_draws(void){return flush_batch()&&flush_stream();}
 
 /* Optional CPU wall-time samples. GL calls may wait for the GPU, so these
@@ -207,7 +227,8 @@ static int same_material(const gp_render_material *a,const gp_render_material *b
         a->flat_shading==b->flat_shading && a->affine_texture==b->affine_texture &&
         a->ui_emission_gain==b->ui_emission_gain && a->surface_decal==b->surface_decal && a->hud_width==b->hud_width && a->hud_height==b->hud_height &&
         a->hud_axis_x==b->hud_axis_x && a->hud_axis_y==b->hud_axis_y &&
-        a->emission_gain==b->emission_gain && a->world_haze==b->world_haze;
+        a->emission_gain==b->emission_gain && a->world_haze==b->world_haze && a->dome_lattice==b->dome_lattice &&
+        a->lamp_surface==b->lamp_surface && a->glare_engine==b->glare_engine;
 }
 static void perf_packet(GLenum primitive,uint32_t texture,const gp_render_material *material,
                         float visibility,const uint8_t fog[3]){
@@ -400,6 +421,19 @@ static int valid_options(const gp_render_options *options){
     return 1;
 }
 #include "legacy_render.inc"
+static void (*output_draw)(int,int);
+static int (*output_refresh)(void);
+void gp_render_output_hook(void (*draw)(int,int),int (*refresh)(void)){
+    output_draw=draw;output_refresh=refresh;
+}
+static void output_swap(SDL_Window *window){
+    if(output_draw){
+        int width=0,height=0;
+        SDL_GL_GetDrawableSize(window,&width,&height);
+        if(width>0&&height>0)output_draw(width,height);
+    }
+    SDL_GL_SwapWindow(window);
+}
 #include "render_queue.inc"
 int gp_render_configure(const gp_render_options *options){
     if(r.context)return fail("Configure native rendering before opening its window");
@@ -430,6 +464,20 @@ static void link_program(GLuint program){
     gl_BindFragDataLocation(program,1,"output_emission");gl_BindFragDataLocation(program,1,"emission");
     gl_LinkProgram(program);
 }
+/* The scene program's uniforms, looked up again when the surface program
+ * replaces it (surface_pass.inc). */
+static void scene_uniforms(void){
+    haze_mode_uniform=gl_GetUniformLocation(r.program,"haze_mode");haze_reveal_uniform=gl_GetUniformLocation(r.program,"haze_reveal");
+    r.size_uniform=gl_GetUniformLocation(r.program,"logical_size");r.cutout_uniform=gl_GetUniformLocation(r.program,"cutout");r.fog_uniform=gl_GetUniformLocation(r.program,"fog");
+    emission_uniform=gl_GetUniformLocation(r.program,"emission_gain");
+    ui_emission_uniform=gl_GetUniformLocation(r.program,"ui_emission");
+    emission_mask_uniform=gl_GetUniformLocation(r.program,"emission_mask");
+    gl_UseProgram(r.program);gl_Uniform1i(emission_mask_uniform,1);
+    r.hud_uniform=gl_GetUniformLocation(r.program,"hud_extent");
+    r.hud_aa_uniform=gl_GetUniformLocation(r.program,"hud_aa");
+    r.hud_gain_uniform=gl_GetUniformLocation(r.program,"hud_gain");
+    r.flat_uniform=gl_GetUniformLocation(r.program,"flat_shading");r.affine_uniform=gl_GetUniformLocation(r.program,"affine_texture");
+}
 static GLuint shader(GLenum type,const char *source){
     GLuint result=gl_CreateShader(type);gl_ShaderSource(result,1,&source,NULL);gl_CompileShader(result);
     GLint ok;gl_GetShaderiv(result,GL_COMPILE_STATUS,&ok);
@@ -441,7 +489,7 @@ int gp_render_open(void *sdl_window){
     r.window=sdl_window;r.context=SDL_GL_CreateContext(r.window);r.thread=SDL_ThreadID();
     if(!r.context)return fail("Requested OpenGL context could not be created: %s; select OpenGLVersion=auto or a supported version",SDL_GetError());
     const GLubyte *(APIENTRY *version_string)(GLenum)=NULL;
-    *(void **)(&version_string)=SDL_GL_GetProcAddress("glGetString");
+    *(void **)(&version_string)=gp_gl_get_proc("glGetString");
     const char *actual=version_string?(const char*)version_string(GL_VERSION):"unknown";
     version_report(actual?actual:"unknown",version_string?(const char *)version_string(GL_VENDOR):NULL,
                    version_string?(const char *)version_string(GL_RENDERER):NULL);
@@ -466,10 +514,11 @@ int gp_render_open(void *sdl_window){
         else{parts_calibrate();fprintf(stderr,"[render] Frame parts: %s; one clock read costs %.0f ns\n",parts.mode==2?"finish (waits for the GPU before each present)":"cpu",
             parts.read_ticks*1e9/(double)SDL_GetPerformanceFrequency());}
     }
-#define LOAD(result,name,args) do { *(void **)(&gl_##name)=SDL_GL_GetProcAddress("gl" #name); if(!gl_##name&&!legacy_mode){fail("Required GL function missing: gl" #name);goto error;} } while(0);
+#define LOAD(result,name,args) do { *(void **)(&gl_##name)=gp_gl_get_proc("gl" #name); if(!gl_##name&&!legacy_mode){fail("Required GL function missing: gl" #name);goto error;} } while(0);
     GL_FUNCTIONS(LOAD)
     if(!legacy_mode && full_gl32){GL32_FUNCTIONS(LOAD)}
 #undef LOAD
+    surface_options();
     if(legacy_mode){if(legacy_open()){gpu_frames_open(actual_major*10+actual_minor);queue_start();return 1;}goto error;}
     snprintf(r.info.vendor,sizeof r.info.vendor,"%s",gl_GetString(GL_VENDOR));
     snprintf(r.info.renderer,sizeof r.info.renderer,"%s",gl_GetString(GL_RENDERER));
@@ -489,18 +538,11 @@ int gp_render_open(void *sdl_window){
     r.program=gl_CreateProgram();gl_AttachShader(r.program,vs);gl_AttachShader(r.program,fs);link_program(r.program);
     gl_DeleteShader(vs);gl_DeleteShader(fs);GLint ok;gl_GetProgramiv(r.program,GL_LINK_STATUS,&ok);
     if(!ok){char log[1024];gl_GetProgramInfoLog(r.program,sizeof log,NULL,log);fail("Shader link: %s",log);goto error;}
-    haze_mode_uniform=gl_GetUniformLocation(r.program,"haze_mode");
-    r.size_uniform=gl_GetUniformLocation(r.program,"logical_size");r.cutout_uniform=gl_GetUniformLocation(r.program,"cutout");r.fog_uniform=gl_GetUniformLocation(r.program,"fog");
-    emission_uniform=gl_GetUniformLocation(r.program,"emission_gain");
-    ui_emission_uniform=gl_GetUniformLocation(r.program,"ui_emission");
-    emission_mask_uniform=gl_GetUniformLocation(r.program,"emission_mask");
-    gl_UseProgram(r.program);gl_Uniform1i(emission_mask_uniform,1);
-    r.hud_uniform=gl_GetUniformLocation(r.program,"hud_extent");
-    r.hud_aa_uniform=gl_GetUniformLocation(r.program,"hud_aa");
-    r.hud_gain_uniform=gl_GetUniformLocation(r.program,"hud_gain");
-    r.flat_uniform=gl_GetUniformLocation(r.program,"flat_shading");r.affine_uniform=gl_GetUniformLocation(r.program,"affine_texture");
+    scene_uniforms();
     if(full_gl32)gl_ProvokingVertex(GL_FIRST_VERTEX_CONVENTION);
     gl_UseProgram(r.program);gl_Uniform1i(gl_GetUniformLocation(r.program,"image"),0);
+    surface_open(vertex,fragment);
+    timer_open(actual_major*10+actual_minor);
     gl_GenVertexArrays(1,&r.vao);gl_BindVertexArray(r.vao);gl_GenBuffers(1,&r.packet_buffer);
     gl_BindBuffer(GL_ARRAY_BUFFER,r.packet_buffer);gl_BindBuffer(GL_ELEMENT_ARRAY_BUFFER,r.packet_buffer);
     gl_EnableVertexAttribArray(0);gl_VertexAttribPointer(0,4,GL_FLOAT,GL_FALSE,sizeof(gp_render_vertex),(void*)offsetof(gp_render_vertex,x));
@@ -531,7 +573,7 @@ void gp_render_close(void){
     startup_pending=startup_movie=0;
     if(!r.context)return;
     if(SDL_ThreadID()!=r.thread){fail("Native renderer must close on its owning thread");return;}
-    queue_stop();gpu_frames_close();
+    queue_stop();gpu_frames_close();timer_close();
     if(r.frame_open)flush_draws();
     free(world_effects.bytes);memset(&world_effects,0,sizeof world_effects);
     if(r.event_watch){SDL_DelEventWatch(refresh_event,NULL);r.event_watch=0;}
@@ -547,7 +589,8 @@ void gp_render_close(void){
     }
     haze_close();
     if(gl_DeleteFramebuffers){drop_target(&r.resolved);drop_target(&r.multisample);}
-    if(gl_DeleteTextures){for(unsigned i=1;i<GP_RENDER_TEXTURE_CAPACITY;i++)if(r.textures[i].object){gl_DeleteTextures(1,&r.textures[i].object);if(r.textures[i].emission_mask)gl_DeleteTextures(1,&r.textures[i].emission_mask);r.textures[i].emission_mask=0;if(r.textures[i].lit_mask)gl_DeleteTextures(1,&r.textures[i].lit_mask);r.textures[i].lit_mask=0;r.textures[i].emission_gain=0;free(r.textures[i].hud_glyphs);r.textures[i].hud_glyphs=NULL;r.textures[i].hud_glyph_count=0;r.textures[i].object=0;}if(r.white)gl_DeleteTextures(1,&r.white);}
+    if(gl_DeleteTextures){for(unsigned i=1;i<GP_RENDER_TEXTURE_CAPACITY;i++)if(r.textures[i].object){gl_DeleteTextures(1,&r.textures[i].object);if(r.textures[i].emission_mask)gl_DeleteTextures(1,&r.textures[i].emission_mask);r.textures[i].emission_mask=0;if(r.textures[i].lit_mask)gl_DeleteTextures(1,&r.textures[i].lit_mask);r.textures[i].lit_mask=0;r.textures[i].emission_gain=0;r.textures[i].surface_class=0;free(r.textures[i].hud_glyphs);r.textures[i].hud_glyphs=NULL;r.textures[i].hud_glyph_count=0;r.textures[i].object=0;}if(r.white)gl_DeleteTextures(1,&r.white);}
+    surface_close();
     if(r.program && gl_DeleteProgram)gl_DeleteProgram(r.program);
     if(legacy_hud_program && gl_DeleteProgram)gl_DeleteProgram(legacy_hud_program);
     legacy_hud_program=legacy_bound_program=0;legacy_hud_cached=0;
@@ -611,6 +654,7 @@ int gp_render_begin(gp_render_phase phase,int logical_width,int logical_height,c
     return ok;
 }
 static int render_begin(gp_render_phase phase,int logical_width,int logical_height,const float clear_rgb[3]){
+    surface_frame_begin(phase);
     if(legacy_mode){haze_reset();shutter_legacy_frame();return legacy_begin(phase,logical_width,logical_height,clear_rgb);}
     haze_reset();
     uint64_t perf_start=perf.enabled?SDL_GetPerformanceCounter():0;
@@ -628,7 +672,7 @@ static int render_begin(gp_render_phase phase,int logical_width,int logical_heig
     r.info.samples=samples;r.info.logical_width=logical_width;r.info.logical_height=logical_height;
     gp_render_fit_view(width,height,phase,&r.info.x,&r.info.y,&r.info.width,&r.info.height);
     gl_BindFramebuffer(GL_FRAMEBUFFER,samples?r.multisample.framebuffer:r.resolved.framebuffer);
-    memcpy(r.clear_rgb,clear_rgb,sizeof r.clear_rgb);
+    memcpy(r.clear_rgb,clear_rgb,sizeof r.clear_rgb);surface_clear_colour(phase);
     gl_Viewport(0,0,width,height);
     gl_Viewport(r.info.x,height-r.info.y-r.info.height,r.info.width,r.info.height);
     gl_ActiveTexture(GL_TEXTURE0);gl_Disable(GL_SCISSOR_TEST);gl_Disable(GL_CULL_FACE);
@@ -642,6 +686,7 @@ static int render_begin(gp_render_phase phase,int logical_width,int logical_heig
         if(!gp_frontend_cache_begin(r.frontend,&key,sizeof key,frontend_clear,frontend_draw,NULL))return 0;
     }else if(!frontend_invalidate()||!frontend_clear(NULL))return 0;
     if(!bloom_begin())return 0;
+    timer_world_begin(phase);
     int ok=check_gl("begin frame");
     if(ok && perf.enabled && phase==GP_RENDER_GAME){
         perf.frame_start=perf_start;
@@ -658,6 +703,7 @@ int gp_render_end(void){
     if(!r.frame_open)return fail("End without a native frame");
     if(!gp_render_world_effects_end())return 0;
     if(!flush_draws())return 0;
+    if(!legacy_mode&&!timer_world_end())return 0; /* a frame without a world end (GP_SURFACE_TIMERS) */
     if(legacy_mode){
         if(legacy_scene_bound){gl_UseProgram(0);legacy_scene_bound=0;}
         r.frame_open=0;r.ready=1;r.info.submitted_frames++;return check_gl("legacy end");}
@@ -733,7 +779,7 @@ void gp_render_present(void){
     int refresh=SDL_AtomicSet(&r.refresh,0);
     if(r.frame_phase==GP_RENDER_FRONTEND&&r.frontend_reused&&
        r.info.presented_frames&&r.info.last_present_phase==GP_RENDER_FRONTEND&&
-       !animated&&!crt_output_changed()&&!refresh&&now>=previous&&now-previous<1000){
+       !animated&&!crt_output_changed()&&!refresh&&!(output_refresh&&output_refresh())&&now>=previous&&now-previous<1000){
         r.ready=0;r.info.frontend_skipped_presentations++;
         SDL_Delay(4);return;
     }
@@ -767,6 +813,7 @@ static int reject_texture(uint32_t handle){
 }
 static int apply_draw_state(const gp_render_material *material,uint32_t texture,
                             float visibility,const uint8_t fog_rgb[3],const stream_command *previous){
+    if(surface_smoke_program(material,texture))previous=NULL;
     const gp_render_material *last=previous?&previous->material:NULL;
     bloom_draw_state(material,texture,previous);
     haze_draw_state(material);
@@ -808,6 +855,7 @@ static int apply_draw_state(const gp_render_material *material,uint32_t texture,
         if(!object)return reject_texture(texture);
         gl_BindTexture(GL_TEXTURE_2D,object);
     }
+    surface_draw_state(material,texture);
     return 1;
 }
 /* GL 3.0 uses the last vertex for flat colour. Cyclic order preserves
@@ -849,6 +897,7 @@ static int upload_geometry(const gp_render_vertex *vertices,size_t vertex_count,
 #include "haze_pass.inc"
 #include "legacy_haze.inc"
 #include "smoke_pass.inc"
+#include "surface_pass.inc"
 static int flush_stream_now(void);
 static int flush_stream(void){uint64_t t=draw_enter();int ok=flush_stream_now();draw_leave(t);return ok;}
 static int flush_stream_now(void){
@@ -963,9 +1012,52 @@ void gp_render_observe_suppressed(gp_render_suppressed_observer observer){suppre
 static gp_render_tagged_hook tagged_hook;
 void gp_render_tagged_draws(gp_render_tagged_hook hook){tagged_hook=hook;}
 #include "ground_textures.inc"
+#include "fx_art.inc"
+/* Preserve both kinds of shading in the same draw. Only the private
+ * batch copy is tagged. Original vertices and CPU observers keep positive W. */
+static void mark_flat_faces(size_t start,size_t nv,size_t first,size_t ni){
+    for(size_t i=start;i<start+nv;i++)batch.vertices[i].reciprocal_w=-batch.vertices[i].reciprocal_w;
+    if(!full_gl32)first_colour_last(batch.indices+first,ni,batch.primitive);
+}
+static int previous_corner_override;
+static int merge_corner_split(GLenum primitive,uint32_t tex,const gp_render_material *m,
+                               float visibility,const uint8_t fog[3],size_t nv,size_t ni){
+    if(!surface.lamps||!batch.index_count||batch.primitive!=primitive||batch.texture!=tex||
+       batch.material.flat_shading==m->flat_shading||(!previous_corner_override&&!surface.corners)||
+       nv>GP_BATCH_VERTICES-batch.vertex_count||ni>GP_BATCH_INDICES-batch.index_count||
+       memcmp(&batch.visibility,&visibility,sizeof visibility)||memcmp(batch.fog,fog,3))return 0;
+    gp_render_material before=*m;
+    before.flat_shading=batch.material.flat_shading;
+    if(!same_material(&batch.material,&before))return 0;
+    if(!surface.active||!surface_mixed_program()||primitive!=GL_TRIANGLES){
+        surface.corner_splits++;
+        return 0;
+    }
+    if(batch.material.flat_shading){
+        mark_flat_faces(0,batch.vertex_count,0,batch.index_count);
+        batch.material.flat_shading=0;
+        previous_corner_override=1;
+    }
+    return 1;
+}
 static int draw_packet_substituted(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]);
+static int dome_lattice_scope;
+void gp_render_dome_scope(int enabled){dome_lattice_scope=!!enabled;}
+/* Mark the scope's additive world draws as lattice, for the reveal fade
+ * (haze_draw_state). Every route that takes engine faces must pass here: the
+ * scope's panels arrive as packets, or as fans while the map light is on. */
+static const gp_render_material *lattice_material(const gp_render_material *material,gp_render_material *lattice,uint32_t texture){
+    if(!dome_lattice_scope||!material||!material->world_haze||material->depth_write||
+       (material->blend!=GP_BLEND_ONE_ONE&&material->blend!=GP_BLEND_ALPHA_ONE))return material;
+    *lattice=*material;lattice->dome_lattice=1;
+    if(getenv("GP_HAZE_TRACE")){static unsigned traces;
+        if(traces++<4)fprintf(stderr,"[haze-lattice] texture=0x%x blend=%d depth_test=%d depth_write=%d world_haze=%d queued=%d\n",
+            texture,material->blend,material->depth_test,material->depth_write,material->world_haze,world_effects.active&&material->depth_test);}
+    return lattice;
+}
 static int draw_packet(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]){
-    return draw_packet_substituted(primitive,material,ground_substitute(texture),vertices,vertex_count,indices,index_count,visibility,fog_rgb);
+    gp_render_material lattice;
+    return draw_packet_substituted(primitive,lattice_material(material,&lattice,texture),ground_substitute(texture),vertices,vertex_count,indices,index_count,visibility,fog_rgb);
 }
 static int draw_packet_substituted(GLenum primitive,const gp_render_material *material,uint32_t texture,const gp_render_vertex *vertices,size_t vertex_count,const uint32_t *indices,size_t index_count,float visibility,const uint8_t fog_rgb[3]){
     if(haze.active&&haze.legacy&&!original_haze)return 1; /* Original horizon state changes still execute. */
@@ -984,6 +1076,8 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
     GLuint object=texture?texture_object(texture):r.white;if(!object)return reject_texture(texture);
     for(size_t i=0;i<vertex_count;i++){const gp_render_vertex *v=&vertices[i];if(!isfinite(v->x)||!isfinite(v->y)||!isfinite(v->depth)||v->depth<0||v->depth>1||!isfinite(v->reciprocal_w)||v->reciprocal_w<=0||!isfinite(v->u)||!isfinite(v->v))return fail("Invalid native vertex");}
     for(size_t i=0;i<index_count;i++)if(indices[i]>=vertex_count)return fail("Native index exceeds vertex array");
+    gp_render_material smooth_material; /* GP_SURFACE_SMOOTH (surface_pass.inc) */
+    material=surface_smooth(material,&smooth_material,primitive,vertices,indices,index_count);
     if(scoped_draw_suppression){
         scoped_suppressed_packets++;
         if(suppressed_observer)suppressed_observer(material,vertices,vertex_count,visibility,fog_rgb);
@@ -1088,7 +1182,7 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
     if(!haze_capture(primitive,material,vertices,vertex_count,indices,index_count))return 0;
     if(world_effects.active&&material->depth_test&&!material->depth_write&&
        material->blend!=GP_BLEND_OFF&&!material->surface_decal){
-        if(!world_effects_capture(primitive,material,texture,vertices,vertex_count,indices,index_count,visibility,fog_rgb))return 0;
+        if(!fx_art_queue(primitive,material,texture,vertices,vertex_count,indices,index_count,visibility,fog_rgb))return 0;
         r.info.submitted_packets++;
         if(primitive==GL_TRIANGLES)r.info.triangles+=index_count/3;
         perf_packet(primitive,texture,material,visibility,fog_rgb);
@@ -1101,18 +1195,21 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
             batch.texture==texture && same_material(&batch.material,material) &&
             !memcmp(&batch.visibility,&visibility,sizeof visibility) &&
             !memcmp(batch.fog,fog_rgb,3);
+        if(!compatible&&surface.lamps)compatible=merge_corner_split(primitive,texture,material,visibility,fog_rgb,vertex_count,index_count);
         if(batch.index_count && (!compatible ||
            vertex_count>GP_BATCH_VERTICES-batch.vertex_count ||
            index_count>GP_BATCH_INDICES-batch.index_count)){
             if(!flush_batch())return 0;
         }
         if(!batch.index_count){
-            batch.primitive=primitive;batch.texture=texture;batch.material=*material;
+            batch.primitive=primitive;batch.texture=texture;batch.material=*material;previous_corner_override=surface.corners&&material==&smooth_material;
             batch.visibility=visibility;memcpy(batch.fog,fog_rgb,3);
         }
         size_t base=batch.vertex_count;
         memcpy(batch.vertices+base,vertices,vertex_count*sizeof *vertices);
         for(size_t i=0;i<index_count;i++)batch.indices[batch.index_count+i]=indices[i]+(uint32_t)base;
+        if(material->flat_shading&&!batch.material.flat_shading)
+            mark_flat_faces(base,vertex_count,batch.index_count,index_count);
         batch.vertex_count+=vertex_count;batch.index_count+=index_count;
     }else{
         if(!flush_batch())return 0;
@@ -1136,6 +1233,15 @@ static int draw_packet_substituted(GLenum primitive,const gp_render_material *ma
 static const uint32_t fan_indices[18]={0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7};
 int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,const gp_render_fan *fans,size_t count,float visibility,const uint8_t fog_rgb[3]){
     if(!count)return 1;
+    gp_render_material lattice;material=lattice_material(material,&lattice,texture);
+    gp_render_material smooth_material; /* GP_SURFACE_SMOOTH (surface_pass.inc) */
+    if(surface_smooth_on()&&material&&material->flat_shading&&surface_world_draw(material)){
+        if(surface.smooth)for(size_t f=0;f<count;f++)if(fans[f].vertices&&fans[f].count>=3&&fans[f].count<=8)
+            surface_smooth_count(GL_TRIANGLES,fans[f].vertices,fan_indices,(fans[f].count-2)*3);
+        smooth_material=*material;smooth_material.flat_shading=0;
+        smooth_material.lamp_surface=surface.relief?surface.corners:0;material=&smooth_material;
+        if(surface.corners)surface.corner_draws++;
+    }
     const int shared=batch.enabled&&r.frame_open&&r.frame_phase==GP_RENDER_GAME&&!r.replaying&&material&&fog_rgb&&!hud_scope&&
         !(haze.active&&haze.legacy&&!original_haze)&&!scoped_draw_suppression&&!(hud_layout.group&&!hud_layout.replaying)&&
         scoped_draw_opacity>=1&&!(world_effects.active&&material->depth_test&&!material->depth_write&&
@@ -1161,14 +1267,15 @@ int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,cons
         for(size_t i=0;i<n;i++){const gp_render_vertex *v=&vertices[i];if(!isfinite(v->x)||!isfinite(v->y)||!isfinite(v->depth)||v->depth<0||v->depth>1||!isfinite(v->reciprocal_w)||v->reciprocal_w<=0||!isfinite(v->u)||!isfinite(v->v))return fail("Invalid native vertex");}
         if(!haze_capture(GL_TRIANGLES,material,vertices,n,fan_indices,ni))return 0;
         if(batch.index_count){
-            const int compatible=batch.texture==sub&&(same||(batch.primitive==GL_TRIANGLES&&same_material(&batch.material,material)&&
+            int compatible=batch.texture==sub&&(same||(batch.primitive==GL_TRIANGLES&&same_material(&batch.material,material)&&
                 !memcmp(&batch.visibility,&visibility,sizeof visibility)&&!memcmp(batch.fog,fog_rgb,3)));
+            if(!compatible&&surface.lamps)compatible=merge_corner_split(GL_TRIANGLES,sub,material,visibility,fog_rgb,n,ni);
             if(!compatible||n>GP_BATCH_VERTICES-batch.vertex_count||ni>GP_BATCH_INDICES-batch.index_count){
                 if(!flush_batch())return 0;
             }
         }
         if(!batch.index_count){
-            batch.primitive=GL_TRIANGLES;batch.texture=sub;batch.material=*material;
+            batch.primitive=GL_TRIANGLES;batch.texture=sub;batch.material=*material;previous_corner_override=surface.corners&&material==&smooth_material;
             batch.visibility=visibility;memcpy(batch.fog,fog_rgb,3);
         }
         same=1;
@@ -1176,6 +1283,8 @@ int gp_render_draw_fans(const gp_render_material *material,uint32_t texture,cons
         memcpy(batch.vertices+base,vertices,n*sizeof *vertices);
         uint32_t *out=batch.indices+batch.index_count;
         for(size_t i=0;i<ni;i++)out[i]=fan_indices[i]+base;
+        if(material->flat_shading&&!batch.material.flat_shading)
+            mark_flat_faces(base,n,batch.index_count,ni);
         batch.vertex_count+=n;batch.index_count+=ni;
         r.info.submitted_packets++;r.info.triangles+=ni/3;
         perf_packet(GL_TRIANGLES,sub,material,visibility,fog_rgb);
@@ -1242,7 +1351,7 @@ uint32_t gp_render_texture_rgba(int width,int height,const uint8_t *pixels,size_
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     if(r.has_anisotropy)gl_TexParameterf(GL_TEXTURE_2D,0x84fe,sampling==GP_SAMPLE_WORLD?(float)r.options.anisotropy:1.0f);
     if(!check_gl("texture upload")){gl_DeleteTextures(1,&object);return 0;}
-    image *image=&r.textures[slot];image->generation++;image->object=object;image->emission_mask=0;image->lit_mask=0;image->emission_gain=image->ui_emission_gain=0;image->width=width;image->height=height;
+    image *image=&r.textures[slot];image->generation++;image->object=object;image->emission_mask=0;image->lit_mask=0;image->emission_gain=image->ui_emission_gain=0;image->surface_class=0;image->width=width;image->height=height;
     if(legacy_mode){
         int pw=1,ph=1;while(pw<width)pw*=2;while(ph<height)ph*=2;
         image->legacy_us=(float)width/pw;image->legacy_vs=(float)height/ph;
@@ -1260,7 +1369,7 @@ int gp_render_texture_update_rgba(uint32_t handle,int width,int height,const uin
     if(!pixels||width!=image->width||height!=image->height||bytes!=(size_t)width*(size_t)height*4)return fail("Invalid native texture update dimensions/span");
     if(!frontend_invalidate())return 0;
     free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->fx_tag=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
-    if(image->emission_mask)gl_DeleteTextures(1,&image->emission_mask);image->emission_mask=0;image->emission_gain=image->ui_emission_gain=0;
+    if(image->emission_mask)gl_DeleteTextures(1,&image->emission_mask);image->emission_mask=0;image->emission_gain=image->ui_emission_gain=0;image->surface_class=0;
     if(image->lit_mask)gl_DeleteTextures(1,&image->lit_mask);image->lit_mask=0;
     gl_BindTexture(GL_TEXTURE_2D,object);gl_PixelStorei(GL_UNPACK_ALIGNMENT,1);
     gl_TexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
@@ -1309,7 +1418,7 @@ uint32_t gp_render_atlas_rgba(int size,int levels,const uint8_t fill[4]){
     gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);gl_TexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     if(r.has_anisotropy)gl_TexParameterf(GL_TEXTURE_2D,0x84fe,(float)r.options.anisotropy);
     if(!check_gl_now("marks atlas")){gl_DeleteTextures(1,&object);return 0;}
-    image *image=&r.textures[slot];image->generation++;image->object=object;image->emission_mask=0;image->lit_mask=0;image->emission_gain=image->ui_emission_gain=0;
+    image *image=&r.textures[slot];image->generation++;image->object=object;image->emission_mask=0;image->lit_mask=0;image->emission_gain=image->ui_emission_gain=0;image->surface_class=0;
     image->width=image->height=size;image->legacy_us=image->legacy_vs=1;
     ground_forget_texture(slot);
     image->mipmaps=1;image->fixed_sampling=0;image->atlas=1;free(image->hud_glyphs);image->hud_glyphs=NULL;image->hud_glyph_count=0;image->diffuse_smoke=0;image->fx_tag=0;image->hud_w=image->hud_h=image->hud_pad=0;image->hud_atlas=image->hud_seen=0;
@@ -1363,7 +1472,7 @@ int gp_render_texture_release(uint32_t handle){
     if(!flush_draws())return 0;
     GLuint object=texture_object(handle);if(!object)return fail("Unknown or stale native texture release");
     if(!frontend_invalidate())return 0;
-    image *im=&r.textures[handle&65535];if(im->emission_mask)gl_DeleteTextures(1,&im->emission_mask);im->emission_mask=0;im->emission_gain=im->ui_emission_gain=0;
+    image *im=&r.textures[handle&65535];if(im->emission_mask)gl_DeleteTextures(1,&im->emission_mask);im->emission_mask=0;im->emission_gain=im->ui_emission_gain=0;im->surface_class=0;
     if(im->lit_mask)gl_DeleteTextures(1,&im->lit_mask);im->lit_mask=0;
     ground_forget_texture(handle&65535);
     gl_DeleteTextures(1,&object);free(r.textures[handle&65535].hud_glyphs);r.textures[handle&65535].hud_glyphs=NULL;r.textures[handle&65535].hud_glyph_count=0;r.textures[handle&65535].object=0;return check_gl("texture release");

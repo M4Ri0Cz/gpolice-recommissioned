@@ -37,7 +37,7 @@ int resolve(const Index& index, int raw) {
 
 }
 
-Scenario::Scenario(const Bytes& data, const Bytes& objectives, const Profiles& profiles, const FlightWorld* world,bool skip_flyin,const AmbientTraffic* initial_traffic,int selected_difficulty,bool staged_entry,int required) : difficulty(selected_difficulty),world_(world) {
+Scenario::Scenario(const Bytes& data, const Bytes& objectives, const Profiles& profiles, const FlightWorld* world,bool skip_flyin,const AmbientTraffic* initial_traffic,int selected_difficulty,bool staged_entry,int required,bool editor) : difficulty(selected_difficulty),world_(world) {
     if(difficulty<0 || difficulty>2)throw std::runtime_error("Invalid PAL difficulty");
     // PAL seeds both streams with zero before constructing the scene. Urban
     // traffic schedules its first dormant wakes before the startup Appear actions.
@@ -151,6 +151,12 @@ Scenario::Scenario(const Bytes& data, const Bytes& objectives, const Profiles& p
             object.point=pointAt(data,off+12);
             actor.position=actor.spawn=object.point;
         }
+    }
+    // The editor needs authored poses, including dormant actors. Stop before
+    // installing triggers, creating traffic or executing any startup actions.
+    if(editor) {
+        for(int i=0;i<count;++i)actors[i].active=objects[i].kind>=0 && actors[i].model!=0;
+        return;
     }
     for (int i=0;i<count;++i) {
         auto& object=objects[i];

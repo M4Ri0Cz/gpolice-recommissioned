@@ -1,12 +1,29 @@
-# Building GP1 for Windows x64
+# Building G-Police, Weapons of Justice and GPed on Windows x64
 
-The current Windows source targets upstream `1002ef5` and requires both
-`gp1/` and `shared/`. C and C++17 use the pinned GNU/UCRT toolchain; GP2 is not a
-build input. See [accepted validation and limits](gp1/docs/WINDOWS-UPSTREAM1002.md).
+## Prepare an isolated source tree
 
+Keep a clean committed source checkout. Supply a separate local upstream Git
+repository that already contains Beta 3 commit
+f9d396e27ea86b8b411534c68730c1a9557199d8. The tool reads that local Git
+object database and verifies the mode, blob identity and size of each held
+local input. It leaves both checkouts untouched and performs no fetch.
+
+~~~powershell
+python -B tools/prepare-windows-source.py --upstream <local-upstream-repository> --output <new-build-source-folder>
+Set-Location <new-build-source-folder>
+~~~
+
+The output is a separate build source tree with a local input receipt.
+Keep that directory, generated assets, OEM data and executable outputs
+private. Use the normal local GP1 and GP2 media import below. Prepare a
+new build tree after changing the source checkout.
+
+## Windows GP1
 
 This is a source build, not a Windows installer. Use ASCII paths for the checkout,
-tools and profiles; ASCII spaces are supported. Allow several GB for private
+and tools; ASCII spaces are supported. The new runtime separately supports
+Unicode installed profiles/destinations; Unicode compiler/checkouts have not
+been validated. Allow several GB for private
 imported data, generation and builds. Run commands from the repository root in
 PowerShell. Environment changes below affect that shell and its children only.
 
@@ -55,12 +72,12 @@ or somebody else's cache to obtain an empty target; use a new checkout instead.
 
 ## Owned data and preparation
 
-Supply a TrueType font that you may use locally. The upstream contributor-font
-helper creates shared body and GP1 title faces with `--gp1-only`; it does not fetch or publish
-commercial art. These faces may differ from private playtest builds.
+The pinned checkout supplies the body, title and subtitle faces and the fire
+artwork. Use the supplied files for reproducible builds. The optional
+`--font` argument is for contributor checkouts missing the body or title face.
 
 ```powershell
-python gp1/scripts/bootstrap_windows.py --font <path-to-your-font.ttf>
+python gp1/scripts/bootstrap_windows.py
 ```
 
 Bootstrap creates `gp1/.venv`, installs pinned requirements plus Pillow 11.3.0,
@@ -87,8 +104,9 @@ Preparation verifies the OEM EXE and ten CD-audio tracks, regenerates defaults,
 fixtures, snapshot, translated C and graphics catalogues, then checks canonical
 reference-table digests. It invokes the original `lift.sh` sequence with Windows
 Python; Linux defaults remain unchanged. Generated outputs must not be committed
-or redistributed. Original inputs remain read-only. Optional presentation/audio
-packs are not a build prerequisite.
+or redistributed. Original inputs remain read-only. Optional remastered audio
+packs are not a build prerequisite. Preparation verifies or restores
+the two supplied compressed HD packs and verifies the local surface catalogue.
 
 Preparation reuses an existing snapshot only after comparing it with a fresh
 upstream extraction in private scratch space; its metadata must also agree.
@@ -104,6 +122,12 @@ cmake --preset windows-release -S gp1
 cmake --build build/windows-release --parallel 2
 & gp1/.venv/Scripts/python.exe gp1/scripts/play_windows.py --check
 ```
+
+To reuse an existing compatible vcpkg installation without changing it,
+configure with `-DVCPKG_MANIFEST_INSTALL=OFF` and set
+`-DVCPKG_INSTALLED_DIR` to that dependency directory. Otherwise let the
+preset install dependencies in the new build directory. Never point a
+manifest-install build at a dependency directory used by another checkout.
 
 For Debug substitute `windows-debug` / `build/windows-debug`, and pass
 `--build build/windows-debug` to the launch helper. Keep staged SDL/compiler DLLs
@@ -124,3 +148,46 @@ HQ-motion, official-font identity and legacy-font checks are explicitly disabled
 without their exact optional inputs or when contributor faces are used. Disabled
 is not passed. Private benchmark baselines/logs and historical reports are not
 build prerequisites. See [current validation](gp1/docs/WINDOWS.md).
+
+## Windows GP2 and GPed
+
+Use the same pinned Win64 UCRT toolchain. Build the GP2 vcpkg manifest with
+its pinned baseline and triplet in a local dependency directory. Keep SDL2,
+FreeType, zlib and compiler DLLs beside their players.
+
+~~~powershell
+python -B gp2/tools/check-windows-i3.py --prepare build/gp2-windows-release
+cmake --preset gp2-windows-release -S gp2 "-DVCPKG_INSTALLED_DIR=<local-dependency-dir>"
+cmake --build build/gp2-windows-release --parallel 2
+cmake --build build/gp2-windows-release --parallel 2 --target `
+  woj-save-check woj-campaign-profile-check woj-display-check woj-presentation-check `
+  woj-controls-check woj-frame-interpolation-check woj-frame-pacing-check `
+  gp2-s0-input-check gp2-s1-files gp2-s1-child gp2-s1-crash gp2-s1-gl `
+  gp2-s1-mapping-c gp2-s1-loading gp2-s1-gl-c gp2-i3-subtitles
+ctest --test-dir build/gp2-windows-release --output-on-failure --parallel 1
+~~~
+
+Use the equivalent Debug preset and preparation directory for a Debug
+build. Set WOJ_CUE to your original European PAL CUE and WOJ_NATIVE_BINARY
+to the resulting standalone woj-native-mission.exe. Use locally installed
+Python with Pillow and NumPy. Set WOJ_PYTHON and WOJ_FFMPEG to explicit
+process-local tools when needed. Put WOJ_MENU_CACHE, WOJ_MISSION_CACHE and
+WOJ_VIDEO_CACHE in private writable directories. Start with
+python -B gp2/play --native --menu. The importer prepares local caches
+from the matching BIN referenced by the CUE.
+
+Prepare the graph query in each editor build directory before configuring
+its preset. The E0 preset builds the optional Qt preview DLL, and E3
+builds the Windows Custom Player, Route Checker and owned worker. Use
+compatible x64 PySide6, Shiboken, Pycairo, NumPy and Pillow in a local
+Python environment. Consult the Windows [E3 guide](gp2/docs/GPED-WINDOWS-E3.md)
+for individual role paths. For GPed set GPED_GP1_ROOT, GPED_GP1_DATA,
+GPED_GP1_BINARY, WOJ_CUE, WOJ_NATIVE_BINARY, GPED_PLAYER and
+GPED_PREVIEW_DLL to the local game and tool locations. Use the E3 GP2
+campaign player for editor F5. Point XDG config/data/cache/state and TEMP
+to private writable locations, then launch python -B gp2/GPed.
+
+The Windows editor advertises stills=1 and preview=0. Basic Qt preview
+does not satisfy the upstream advanced-preview check. The Windows GP1
+offline film exporter and GPed embedded or live preview are outside this
+source update.

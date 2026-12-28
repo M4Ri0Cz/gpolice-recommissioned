@@ -104,7 +104,7 @@ public:
     using Bytes = std::vector<std::uint8_t>;
     using Profiles = std::map<int, Bytes>;
     Scenario(const Bytes& mission, const Bytes& objectives, const Profiles& profiles,
-             const FlightWorld* world=nullptr,bool skip_flyin=false,const AmbientTraffic* initial_traffic=nullptr,int difficulty=1,bool staged_entry=false,int required=-1);
+             const FlightWorld* world=nullptr,bool skip_flyin=false,const AmbientTraffic* initial_traffic=nullptr,int difficulty=1,bool staged_entry=false,int required=-1, bool editor=false);
     enum class Entry { none, prepared, tracking, chase, cockpit };
     Entry entry=Entry::none;
     int entry_letterbox_open=-1;

@@ -25,6 +25,11 @@ static SoundBank banks[BANKS];
 static int banks_ready, active, trace;
 static int use_remaster = 1;
 
+static const gp_audio_observer *observer;
+void gp_audio_remaster_observe(const gp_audio_observer *callbacks) {
+    observer = callbacks;
+}
+
 void gp_audio_remaster_select(int enabled) {
     use_remaster = enabled;
 }
@@ -130,6 +135,7 @@ void gp_audio_remaster_configure(const char *executable) {
 uint32_t gp_audio_remaster_rate(uint32_t requested) {
     /* A live mixer owns samples in its current rate. Switch pack and clock
      * together at the next OEM mixer initialization. */
+    if (observer) observer->reset();
     active = banks_ready && use_remaster;
     uint32_t rate = active && requested == 22050 ? 44100 : requested;
     if (trace) fprintf(stderr, "[audio-remaster] Mixer %s %u Hz\n", active ? "remastered" : "original", rate);
@@ -263,11 +269,13 @@ static void *prepare(uint32_t guest,uint32_t rate) {
 }
 
 void gp_audio_remaster_load(void) {
+    unsigned wave = observer ? observer->wave() : 0;
     uint32_t rate=MEM32(0x8007EC);
     if(!active || !MEM8(0x57E428) || (rate!=44100 && rate!=11025)) {
         void *wav = reduce_scanner && MEM8(0x57E428) ? quiet_original(g_eax) : NULL;
         if (wav) g_eax = hle_va(wav);
         sub_004A7E6C();
+        if (observer) observer->loaded(wave, g_eax);
         if (wav) hle_free(wav);
         return;
     }
@@ -281,6 +289,7 @@ void gp_audio_remaster_load(void) {
     }
     sub_004A7E6C();
     if(first && g_eax<128) MEM16(0x579868+20*g_eax)=(uint16_t)rate;
+    if (observer) observer->loaded(wave, g_eax);
     if(first) hle_free(first);
     if(second) hle_free(second);
 }

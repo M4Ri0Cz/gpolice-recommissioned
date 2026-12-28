@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "debug_tools.hpp"
 #include "orbital_hud.hpp"
 #include "scripted_asteroid_effects.hpp"
 #include "dome_route.hpp"
@@ -26,7 +27,7 @@ namespace woj::mission {
 namespace {
 Scenario::Bytes read(const std::filesystem::path& file) {
     std::ifstream in(file,std::ios::binary);
-    if (!in) throw std::runtime_error("Cannot read " + file.string());
+    if (!in) throw std::runtime_error("Cannot read " + file.u8string());
     return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
 }
 
@@ -51,7 +52,24 @@ Session::Session(const WorldData& world,const std::filesystem::path& dir,Mission
     collision_.ground_height=[this](double x,double z) {
         return collision_.space ? collision_.floor : world_.regions.at(collision_.region).ground_at(x,z);
     };
+    if(s1_enabled()) {
+        // Match the same campaign identity used by the direct player. Do
+        // not inherit the donor's subtitles in an edited/custom mission.
+        int story=0;
+        if(source_.custom_required<0 && !source_.cinematic) {
+            for(const auto& choice:woj::debug::mission_choices()) {
+                if(std::string_view(choice.kind)=="story" &&
+                   SDL_strncasecmp(source_.title.c_str(),choice.title,SDL_strlen(choice.title))==0) {
+                    story=choice.number;
+                    break;
+                }
+            }
+        }
+        audio_.subtitle_story(story);
+    }
     reset(briefing);
+    if(s1_enabled() && source_.custom_required<0 && !source_.cinematic)
+        for(const auto& m:scenario.radio)audio_.subtitle_message(m.index,m.bank,m.channel);
 }
 campaign::Performance Session::performance() const {
     campaign::Performance record;record.seconds(scenario.source_clock()/1000);
@@ -227,7 +245,7 @@ void Session::transfer_player() {
     // extra player model); missile profiles are shared.
     const auto mounts=assets_dir_/(a.model==initial_player_model_ ? "player-weapons.bin" :
                                    "player-weapons-"+std::to_string(a.model)+".bin");
-    if(!std::filesystem::exists(mounts))throw std::runtime_error("Missing handover weapon mounts "+mounts.string());
+    if(!std::filesystem::exists(mounts))throw std::runtime_error("Missing handover weapon mounts "+mounts.u8string());
     collision_.weapon_assets=WeaponAssets::load(mounts);
     flight.set_vehicle(a.model);
     if(source_.custom_required>=0) {
@@ -367,6 +385,35 @@ void Session::update_radar(const SceneView& view) {
     }
 }
 
+// The original's puff at a launch, the Raptor's cannon flame and the shell casings, on this field (restored_effects.hpp).
+void Session::restore_effects(unsigned clock) {
+    const auto vehicle=flight.inventory.vehicle;
+    bool shot=false;
+    for(const auto& launch:flight.launches) {
+        if(launch_puff_shown(vehicle,launch.effect,launch.type))launch_puff(panel.effects,panel.restored,launch.muzzle,clock);
+        if(launch.effect!=WeaponEffect::bullet)continue;
+        shot=true;
+        shell_casings(panel.effects,panel.restored,vehicle,launch.muzzle,launch.pose,flight_math::fixed(flight.velocity,256./1040),
+                      steering_tables_,clock,collision_.space);
+    }
+    // The cannon's flash, the engines' glow and their plumes (player_jets.hpp).
+    if(vehicle==PlayerVehicle::havoc || vehicle==PlayerVehicle::venom) {
+        const bool venom=vehicle==PlayerVehicle::venom;
+        PlayerJets::Engine e;
+        e.drive=flight.gyro_throttle();e.gear=flight.gyro_gear();e.boost=flight.gyro_boosted();e.middle=venom;
+        e.pitch=int(std::lround(flight.pitch*65536./6.283185307179586));e.rotor=flight.venom_attitude.rotor;e.rotor_known=venom;
+        panel.restored.jets.step(clock,e,shot,collision_.weapon_assets.muzzles[static_cast<unsigned>(Muzzle::cannon)]);
+    }
+    if(vehicle!=PlayerVehicle::raptor)return;
+    // The flame hangs on the drawn gun, not on the mount the shots start from (raptor_gun).
+    auto gun=flight.muzzle_now(Muzzle::cannon,collision_);
+    const auto& state=panel.restored;
+    if((shot || state.fired || (state.burnt && clock-state.last_fire<RAPTOR_SMOKE_CLOCKS)) && flight.raptor.started)
+        for(const auto& actor:scenario.actors)if(actor.id==scenario.player_id)
+            if(const auto nodes=world_.hierarchies.find(actor.hierarchy);nodes!=world_.hierarchies.end())
+                raptor_gun(nodes->second,flight.raptor,steering_tables_,flight.position,gun.muzzle,gun.pose);
+    raptor_flame(panel.effects,panel.restored,gun.muzzle,gun.pose,shot,clock);
+}
 void Session::scene_audio(steering::Vector eye,steering::Vector right) {
     const auto listener=scenario.cinematic ? steering::Vector{} : flight_math::fixed(flight.velocity,256./1040);
     auto update=[&](int id,int profile,EngineEmitter emitter,bool heavy,bool disabled,bool dying,
@@ -612,7 +659,8 @@ void Session::field(const PlayerInput& in) {
             wide_parent[parent.id]=collision_.wide_visible &&
                 collision_.wide_visible(parent.position,parent.model,parent.drawable_scale);
         }
-    if (!scenario.cinematic) flight.step(.02,input,collision_);
+    const bool flown=!scenario.cinematic;
+    if (flown) flight.step(.02,input,collision_);
     panel.camera_shake.advance([&]{return steering::next_random(panel.effect_random);},!scenario.cinematic);
     // Presentation-only shake for Hor+ side-area breakups, with its own sequence.
     panel.wide_shake.advance([&]{return steering::next_random(panel.wide_random);},!scenario.cinematic);
@@ -783,6 +831,7 @@ void Session::field(const PlayerInput& in) {
                          std::min(effect_clock,unsigned(std::max(0,launch.clock))));
         weapon_fx(panel.effects,first,WeaponFx::muzzle);
     }
+    if(flown)restore_effects(effect_clock);
     for(const auto& actor:scenario.actors) {
         if(!actor.active || (actor.destroyed && !actor.death_until)) {panel.craft_glow_scales.erase(actor.id);continue;}
         if(actor.id==scenario.player_id && !scenario.cinematic)continue;
@@ -868,6 +917,7 @@ void Session::field(const PlayerInput& in) {
         advance_attached_effect(effect,effect_clock,actor.position,parent_visible[actor.id] || wide_parent[actor.id],steering_tables_);
         return false;
     }),panel.effects.end());
+    std::vector<std::pair<Vec3,Vec3>> scorched;   // where a BBQ-BOMB's flames leave a mark: place, normal
     for(const auto& emission:flight.emissions) {
         // Hor+ side-area trails go to the presentation-only list.
         auto& effects=emission.wide?panel.wide_effects:panel.effects;
@@ -880,6 +930,24 @@ void Session::field(const PlayerInput& in) {
             emission.position,emission.previous,raw_velocity,emission.age_clock,emission.raw_speed,
             effect_clock+emission.clock_offset,steering_tables_);
         if(emission.weapon==FlightWeapon::missile)weapon_fx(effects,first,WeaponFx::trail);
+        // The EPP's blue glows; the BBQ-BOMB's puffs in flight and, on a
+        // surface, its flames with the plane they burn on.
+        if(emission.weapon==FlightWeapon::epp)weapon_fx(effects,first,emission.type==0?WeaponFx::epp:WeaponFx::bbq);
+        if(emission.weapon==FlightWeapon::epp && emission.flame_pair && effects.size()>first) {
+            const auto& n=emission.surface_normal;const auto& at=emission.surface_at;
+            Vec3 foot=emission.position;
+            const double off=(foot.x-at.x)*n.x+(foot.y-at.y)*n.y+(foot.z-at.z)*n.z;
+            foot={foot.x-n.x*off,foot.y-n.y*off,foot.z-n.z*off};
+            for(auto k=first;k<effects.size();++k) {
+                auto& e=effects[k];
+                e.contact=foot;e.contact_normal=n;
+                // Low and medium: the renderer finds the street or wall behind the foot (blast_at).
+                e.surface_blast=true;e.surface_from=foot;e.surface_normal=n;e.surface_key=effects[first].fx_serial;
+                e.fx_shot=emission.fx_number;e.fx_flame=(emission.flame_pair-1)*2+std::uint32_t(k-first);
+            }
+            // A missile-size scorch under every twelfth flame (six pairs), five at most a bomb, in a city.
+            if(emission.flame_pair%6==1 && emission.flame_pair<=25 && world_.sky.stars.empty())scorched.push_back({foot,n});
+        }
         for(auto n=first;n<effects.size();++n)effects[n].advance(effect_clock);
     }
     auto epp=[&](const FlightImpact& impact) {
@@ -890,8 +958,29 @@ void Session::field(const PlayerInput& in) {
                 epp_orbit_effects(panel.effects,actor.id,actor.position,radius->second,effect_clock,random,impact.type==1);
             }
         }
+        const auto first=panel.effects.size();
         epp_contact_effects(panel.effects,impact,effect_clock,panel.effect_random,!world_.sky.stars.empty());
+        // Effects = low and medium: the haze, the pulse and what the hit throws; the spokes (SHP 5092) stay untagged.
+        for(auto k=first;k<panel.effects.size();++k)if(panel.effects[k].model!=5092) {
+            panel.effects[k].weapon_fx=WeaponFx::epp;panel.effects[k].fx_serial=++panel.fx_serial;
+        }
+        if(impact.weapon!=FlightWeapon::epp || impact.expired || impact.pulse || impact.type>1)return;
+        const auto& n=impact.normal;const bool surface=impact.actor_id<0;
+        if(impact.type==1 && !surface)return;   // it goes through a craft and burns on
+        EnergyContact c;c.at=impact.position;c.normal=n;c.clock=effect_clock;c.serial=++panel.energy_serial;
+        c.kind=impact.type==1?EnergyContact::splash:surface?EnergyContact::wall:EnergyContact::craft;
+        if(!(n.x || n.y || n.z)) {
+            const auto& v=impact.velocity;const double speed=std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z);
+            if(speed>0)c.normal={-v.x/speed,-v.y/speed,-v.z/speed};
+        }
+        if(c.kind==EnergyContact::wall && epp_burn_new(panel.energy_contacts,c.at,effect_clock)) {
+            c.burn=true;c.burn_until=effect_clock+EPP_BURN_CLOCKS;
+        }
+        panel.energy_contacts.push_back(c);
     };
+    panel.energy_contacts.erase(std::remove_if(panel.energy_contacts.begin(),panel.energy_contacts.end(),[&](const EnergyContact& c){
+        return effect_clock-c.clock>2000 && c.burn_until<=effect_clock;}),panel.energy_contacts.end());
+    const auto energy_first=panel.energy_serial;
     for(const auto& impact:flight.impacts)epp(impact);
     for(const auto& impact:scenario.impacts())epp(impact);
     // Bullet holes and burn marks (surface_marks.hpp, docs/MARKS-DESIGN.md):
@@ -911,6 +1000,15 @@ void Session::field(const PlayerInput& in) {
         panel.marks.push_back(hit);
         if(panel.marks.size()>256)panel.marks.erase(panel.marks.begin(),panel.marks.end()-256);
     };
+    // Under an EPP's burn the smallest mark, one for each burn; under a
+    // BBQ-BOMB's flames a missile's scorch (docs/WEAPON-EFFECTS.md#epp).
+    if(world_.sky.stars.empty())for(const auto& c:panel.energy_contacts)if(c.serial>energy_first && c.burn) {
+        FlightImpact m{};m.position=c.at;m.normal=c.normal;leave_mark(m,marks::BULLET);
+    }
+    for(const auto& s:scorched) {
+        FlightImpact m{};m.position=s.first;m.normal=s.second;
+        leave_mark(m,marks::MISSILE,{},explosion_size(4957,256)*cooling::MISSILE_SCORCH);
+    }
     // Effects = low and medium: an effect of a world contact drawn on the
     // surface behind `from` (docs/MARKS-DESIGN.md#spike-on-surface).
     auto on_surface=[&](const FlightImpact& impact,MeshEffect& e,const Vec3& from,std::uint32_t key) {
@@ -931,12 +1029,23 @@ void Session::field(const PlayerInput& in) {
         auto random=[&] {panel.effect_random=panel.effect_random*12345u+1u;return panel.effect_random&32767;};
         const auto first=panel.effects.size();
         cannon_impact_effects(panel.effects,impact,effect_clock,player_shot,basis,raw_velocity,target_player,random,collision_.space);
+        // The player's Corsair Plasma draws one shape of its own (the plasma
+        // branch of cannon_secondary_effects): it keeps the place it struck.
+        const bool plasma=player_shot && impact.type==11;
+        weapon_fx(panel.effects,first,plasma?WeaponFx::plasma:WeaponFx::cannon);
+        if(plasma)for(auto k=first;k<panel.effects.size();++k) {
+            auto& e=panel.effects[k];
+            e.contact=impact.position;e.contact_normal=n;
+            const auto& v=impact.velocity;
+            const double speed=std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z);
+            if(speed>0 && (impact.actor_id>=0 || !(n.x || n.y || n.z)))e.contact_normal={-v.x/speed,-v.y/speed,-v.z/speed};
+            if(impact.actor_id>=0)e.contact_drift={float(drift.x/1000.),float(drift.y/1000.),float(drift.z/1000.)};
+        }
         // The original scatters the spike, whose hot spot is the light the
         // mark cools from, by up to 1,000 units along a surface tangent and
         // along the normal (rows 0 and 2 of the contact basis). At Low and
         // Medium the spike's remastered form keeps the move across the surface
         // and stands on the surface behind it, and the mark lies there too.
-        weapon_fx(panel.effects,first,WeaponFx::cannon);
         if(panel.effects.size()>first && panel.effects[first].model==5021 && impact.actor_id<0) {
             auto& spike=panel.effects[first];
             const Vec3 d{spike.origin.x-impact.position.x,spike.origin.y-impact.position.y,spike.origin.z-impact.position.z};
@@ -985,6 +1094,18 @@ void Session::field(const PlayerInput& in) {
         const auto first=panel.effects.size();
         explosive_contact_effects(panel.effects,impact,effect_clock,basis,random,&steering_tables_,collision_.space);
         weapon_fx(panel.effects,first,WeaponFx::explosive);
+        // Presentation only: the pings and the cold dome are the SONIC's. The BBQ-ROCKET fires the same missiles from a
+        // Raptor: the ring is both's, and its small hits have a puff of their own (hit_parts.hpp).
+        auto missile_hit=[&](std::vector<MeshEffect>& list,std::size_t from) {
+            if(impact.weapon==FlightWeapon::missile)for(auto k=from;k<list.size();++k)list[k].missile=std::uint8_t(impact.type);
+            // Missile 9's is a Starburst's on a wall or street, whoever fired it.
+            if(impact.weapon!=FlightWeapon::missile || !(impact.from_corsair || (impact.type==9 && impact.actor_id<0)))return;
+            for(auto k=from;k<list.size();++k) {
+                list[k].hit_type=std::uint8_t(impact.type);
+                if(impact.from_corsair && impact.actor_id<0)list[k].contact_normal=impact.normal;
+            }
+        };
+        missile_hit(panel.effects,first);
         // Presentation only: which of the first game's bomb blasts it carries at Low.
         const std::uint8_t bomb_blast=impact.weapon!=FlightWeapon::bomb?0:impact.type==11 || impact.type==12?1:impact.type==2?2:0;
         // A scorch only where the first game's blast is drawn: bomb 2's contact
@@ -1004,6 +1125,7 @@ void Session::field(const PlayerInput& in) {
             side_first=panel.wide_effects.size();
             explosive_contact_effects(panel.wide_effects,side,effect_clock,basis,side_random,&steering_tables_,collision_.space);
             weapon_fx(panel.wide_effects,side_first,WeaponFx::explosive);
+            missile_hit(panel.wide_effects,side_first);
         }
         // A missile's or seeker's blast on a wall or street leaves a scorch,
         // whose reach is cooling::MISSILE_SCORCH of the explosion its fire
@@ -1026,7 +1148,8 @@ void Session::field(const PlayerInput& in) {
                 std::uint32_t key=0;
                 for(auto k=from;k<list.size();++k) {
                     auto& e=list[k];
-                    if(!(explosion_size(e.model,e.start_scale)>0))continue;
+                    // Its fire layers, and a spherical wave that the surface cuts (wave_shells.hpp).
+                    if(!(explosion_size(e.model,e.start_scale)>0) && !(e.wave_shell && e.model==3506))continue;
                     if(!key)key=e.fx_serial;
                     e.surface_blast=true;e.surface_from=impact.position;e.surface_normal=impact.normal;e.surface_key=key;
                     e.surface_path[0]=float(impact.velocity.x);e.surface_path[1]=float(impact.velocity.y);e.surface_path[2]=float(impact.velocity.z);
@@ -1114,6 +1237,14 @@ void Session::field(const PlayerInput& in) {
             // launch/expiry path; its orbital selector has equivalent authored
             // geometry and wraps the same launch core with space-specific physics.
             const bool aircraft_breakup=orion || actor.actor_class==1 || actor.actor_class==3;
+            // Presentation only: the destruction's two ray sheets and its first glow, which the remastered
+            // effects draw as its crown (docs/WEAPON-EFFECTS.md#crown).
+            auto crown=[&](std::vector<MeshEffect>& list,std::size_t from) {
+                for(auto k=from;k<list.size();++k) {
+                    list[k].crown=list[k].model==5092?1:list[k].model==4978?2:0;
+                    list[k].crown_group=effect_clock*64u+std::uint32_t(actor.id)+1u;
+                }
+            };
             if(aircraft_breakup) {
                 const int role=aircraft_role(actor,scenario.player_id);
                 play_at({1224,role==15?245:255,role==15?256:216},actor.position);
@@ -1129,8 +1260,10 @@ void Session::field(const PlayerInput& in) {
                         const auto pose=cannon_contact_basis(steering_tables_,{-basis[6],-basis[7],-basis[8]});
                         auto random=[&] {panel.wide_random=panel.wide_random*12345u+1u;return panel.wide_random&32767;};
                         radial_smoke_effects(panel.wide_effects,actor.position,pose,effect_clock,0,steering_tables_,collision_.space,random);
+                        const auto sheets=panel.wide_effects.size();
                         destruction_sheets(panel.wide_effects,actor.position,{},effect_clock);
                         orion_secondary_effects(panel.wide_effects,actor.position,pose,actor.steering.motion.velocity,effect_clock,random);
+                        crown(panel.wide_effects,sheets);
                         launch_fragment_hierarchy(panel.wide_fragments,world_,steering_tables_,actor.model,actor.shape_tree,
                             actor.hierarchy,origin,actor.steering.orientation,actor.steering.motion.velocity,
                             effect_clock,panel.wide_random,aircraft_fragment_profile(role,collision_.space));
@@ -1145,8 +1278,10 @@ void Session::field(const PlayerInput& in) {
                 const auto pose=cannon_contact_basis(steering_tables_,{-basis[6],-basis[7],-basis[8]});
                 auto random=[&] {panel.effect_random=panel.effect_random*12345u+1u;return panel.effect_random&32767;};
                 radial_smoke_effects(panel.effects,actor.position,pose,effect_clock,0,steering_tables_,collision_.space,random);
+                const auto sheets=panel.effects.size();
                 destruction_sheets(panel.effects,actor.position,{},effect_clock);
                 orion_secondary_effects(panel.effects,actor.position,pose,actor.steering.motion.velocity,effect_clock,random);
+                crown(panel.effects,sheets);
                 const auto origin=flight_math::fixed(actor.position);
                 launch_fragment_hierarchy(panel.fragments,world_,steering_tables_,actor.model,actor.shape_tree,
                     actor.hierarchy,origin,actor.steering.orientation,actor.steering.motion.velocity,
@@ -1186,7 +1321,8 @@ void Session::field(const PlayerInput& in) {
                                        listener_position,right);
         audio_.cannon_loop(primary_sound.resource,level.left/16320.,level.right/16320.,primary_sound.pitch/256.);
     }
-    audio_.field(source_.cinematic ? source_.cinematic_mood : scenario.mood);
+    audio_.field(source_.cinematic ? source_.cinematic_mood : scenario.mood,
+                 source_.cinematic && source_.custom_required<0 && scenario.result==MissionResult::flying);
 }
 void Session::report(std::ostream& os) const {
     os<<std::setprecision(12)<<"field "<<fields<<" screen "<<int(panel.screen)<<" pos "<<flight.position.x

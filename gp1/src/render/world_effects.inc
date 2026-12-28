@@ -1,6 +1,7 @@
 /* Original world submission interleaves opaque meshes and blended effects.
  * Keep the latter until all receivers and stencil shadows are complete. This
  * arena owns the transient vertices/indices, while texture handles stay live. */
+static int fx_art_settle(void); /* fx_art.inc: the fire cards still waiting go into the queue */
 static size_t world_effects_packet_size(const frontend_command *c){
     return sizeof *c+(size_t)c->vertices*sizeof(gp_render_vertex)+(size_t)c->indices*sizeof(uint32_t);
 }
@@ -42,16 +43,27 @@ int gp_render_world_effects_begin(void){
 }
 int gp_render_world_effects_end(void){
     world_effects.active=0;
+    if(!fx_art_settle())return 0;
     if(!world_effects.size)return 1;
     if(!owner()||!r.frame_open||!flush_draws())return 0;
-    for(size_t offset=0;offset<world_effects.size;){
+    /* The smoke's screen rectangle, for its copy of the depth (surface_pass.inc). */
+    surface_smoke_queue_begin();
+    for(size_t offset=0;soft_smoke.queued&&offset<world_effects.size;){
+        frontend_command c;const uint8_t *bytes=world_effects.bytes+offset;
+        memcpy(&c,bytes,sizeof c);
+        surface_smoke_queue_add(&c.material,c.texture,(const void *)(bytes+sizeof c),c.vertices);
+        offset+=world_effects_packet_size(&c);
+    }
+    int ok=1;
+    for(size_t offset=0;ok&&offset<world_effects.size;){
         frontend_command c;const uint8_t *bytes=world_effects.bytes+offset;
         memcpy(&c,bytes,sizeof c);
         const gp_render_vertex *vertices=(const void *)(bytes+sizeof c);
         const uint32_t *indices=(const void *)(bytes+sizeof c+(size_t)c.vertices*sizeof *vertices);
-        if(!submit_gpu(c.primitive,&c.material,c.texture,vertices,c.vertices,indices,c.indices,c.visibility,c.fog))return 0;
+        ok=submit_gpu(c.primitive,&c.material,c.texture,vertices,c.vertices,indices,c.indices,c.visibility,c.fog);
         offset+=world_effects_packet_size(&c);
     }
-    world_effects.size=0;
-    return flush_draws();
+    if(ok){world_effects.size=0;ok=flush_draws();}
+    surface_smoke_queue_end();
+    return ok;
 }

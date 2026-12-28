@@ -1,3 +1,4 @@
+#include "../host_path_io.h"
 /* High-resolution text replaces only exact original decoded atlas identities.
  * Logical dimensions stay in engine_texture; only native GPU pixels grow. */
 typedef struct {uint64_t hash;unsigned w,h,hw,hh,bytes;const uint8_t *pixels;} gp_menu_font;
@@ -7,7 +8,7 @@ static uint8_t *menu_font_data;
 static void menu_fonts_free(void){free(menu_font_data);menu_font_data=NULL;menu_font_count=0;}
 int gp_menu_fonts_configure(const char *path){
     menu_fonts_free();
-    FILE *f=path?fopen(path,"rb"):NULL;if(!f)return 0;
+    FILE *f=path?gp_host_fopen(path,"rb"):NULL;if(!f)return 0;
     if(fseek(f,0,SEEK_END)){fclose(f);return 0;}
     long length=ftell(f);rewind(f);
     if(length<12||length>64*1024*1024){fclose(f);return 0;}

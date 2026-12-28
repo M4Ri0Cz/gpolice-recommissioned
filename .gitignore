@@ -1,4 +1,5 @@
 .local/
+/local/
 .tools/
 __pycache__/
 *.pyc
@@ -11,6 +12,10 @@ __pycache__/
 *.EXE
 *.BIN
 *.bin
+# Redistributable caption coverage table, derived from the licensed face.
+!/shared/SubtitleFace.bin
+# The drawn pictures of the fire (shared/fire_art.py).
+!/shared/FireArt.bin
 # Tracked although *.bin matches them (18 December 2026): shared/SettingsFont.bin,
 # gp1/src/SettingsTitles.bin and the G-Police packs in gp1/assets (see
 # gp1/.gitignore). They were added with "git add -f" on purpose; the pattern

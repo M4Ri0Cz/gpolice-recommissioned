@@ -35,11 +35,11 @@ enum class AntiAliasing { off, smaa, msaa2, msaa4 };
 // trilinear | anisotropic2 | anisotropic4. World and cockpit textures only;
 // the HUD keeps nearest sampling.
 enum class TextureFiltering { nearest, bilinear_original, bilinear_sharp, trilinear, anisotropic2, anisotropic4 };
-// [Camera] ViewDepth: original | further (docs/VIEW-DEPTH.md). Original is the
+// [Camera] ViewDepth: original | further | furthest (docs/VIEW-DEPTH.md). Original is the
 // PAL fade by forward camera depth, 100000..110000 units. Further is the first
 // game's Further extension, in the same proportion, measured from the player.
-// UnlockedDrawDistance replaces either with UnlockedDistanceUnits.
-enum class ViewDepth { original, further };
+// Furthest scales to the dome. UnlockedDrawDistance replaces any depth with UnlockedDistanceUnits.
+enum class ViewDepth { original, further, furthest };
 // [Graphics] TrafficDensity: low | medium | high (docs/TRAFFIC-DENSITY.md).
 // High is the PAL's civilian car limits; Medium and Low use the first game's
 // proportions (its 60 and 20 of 120 per family).
@@ -48,14 +48,16 @@ enum class TrafficDensity { low, medium, high };
 // game's key and values. Original is the PAL dome gradient; off removes it;
 // atmospheric is the first game's world haze in each dome's authored colour.
 enum class Haze { off, original, atmospheric };
-// [Graphics] Effects: original | low | medium (docs/WEAPON-EFFECTS.md), the
+// [Graphics] Effects: original | low | medium | high (docs/WEAPON-EFFECTS.md), the
 // first game's key and values. Original draws the PAL's weapon shapes; low
 // draws the first game's remastered weapon effects (animated 3D shapes,
 // sparks and embers) in their place, and the bullet holes and burn marks
 // they leave on the city (docs/MARKS-DESIGN.md); medium adds the first game's glare and
 // the light effects cast on the world, which need OpenGL 3.0 post-processing
-// (greyed out without it, where medium runs as low). Applies at the next mission.
-enum class Effects { original, low, medium };
+// (greyed out without it, where medium runs as low). High adds
+// the map light's texel steps and soft smoke edges (docs/SURFACE-SHADING.md#level).
+// Applies at the next mission.
+enum class Effects { original, low, medium, high };
 // [Graphics] HazeStrength: atmospheric haze colour as a percentage of each
 // dome's stored PAL colour. 213 (default, user decision 27 November 2026)
 // matches the first game's stored red, 64 against the sequel's 30; 100 is the
@@ -92,6 +94,9 @@ int vrr_frame_rate(int refresh_hz);
 inline constexpr int frame_queue_driver=0, max_frame_queue=3;
 inline constexpr int config_version=1;
 
+inline constexpr const char* subtitle_sizes[]={"small","medium","large"};
+inline constexpr int subtitle_backgrounds[]={0,50,75,100};
+
 struct Settings {
     bool remastered_sound=true;
     int music_volume=5,sfx_volume=6,speech_volume=5,sound_mode=1;
@@ -99,6 +104,8 @@ struct Settings {
     BlurMode blur_mode=BlurMode::remastered;
     int blur_intensity=default_blur_intensity;
     bool comms_text=true;
+    bool subtitles=false, subtitle_speakers=true;
+    int subtitle_size=1, subtitle_background=75;
     bool civilian_ship_collisions=true;
     int screen_x=0,screen_y=0;
     int opengl_version=0; // [Native] OpenGLVersion: 0=auto, otherwise major*10+minor; restart required
@@ -287,7 +294,7 @@ std::string to_string(ViewDepth);
 std::string to_string(TrafficDensity);
 std::string to_string(Haze);
 std::string to_string(Effects);
-// "further", "original", or "unlocked 8388608 (further when locked)".
+// "furthest", "further", "original", or "unlocked 8388608 (further when locked)".
 std::string view_depth_to_string(const Settings&);
 std::string describe(const Settings&);
 

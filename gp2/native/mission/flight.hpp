@@ -125,6 +125,27 @@ struct FlightProjectile {
     // original values whenever no widened view is active.
     Vec3 wide_trail_previous{};
     int exhaust_display_updates=0;
+    // Presentation only (Effects = low and medium): an EPP's own number, as
+    // its launch clock is not kept. Then the BBQ-BOMB's (EPP type 1):
+    // where it last touched a surface, that surface's normal and the shot's age
+    // then in original clocks (-1: not yet), its age at its last damage pulse,
+    // and how many pairs of flames it has left. Never read by the simulation.
+    Vec3 surface_at{},surface_normal{};
+    int surface_clock=-1,pulse_clock=-1,flame_pairs=0;
+    std::uint32_t fx_number=0;
+    // Presentation only: the number of a player's launch that shows the original's puff (restored_effects.hpp), 0 for any other.
+    std::uint32_t launch_number=0;
+    // Presentation only: fired by a Corsair. Its SONIC and the Raptor's BBQ-ROCKET launch the same missiles 15 and 12.
+    bool from_corsair=false;
+};
+
+// What the player fired on this field, where the original's muzzle callbacks stand, with the craft's own axes
+// (rows right, up, nose). Presentation only (restored_effects.hpp).
+struct FlightLaunch {
+    WeaponEffect effect=WeaponEffect::bullet;
+    int type=0;
+    Vec3 muzzle{};
+    WeaponBasis pose{};
 };
 
 struct FlightImpact {
@@ -138,6 +159,7 @@ struct FlightImpact {
     WeaponBasis launch_pose{}; // current original projectile frame at contact/expiry
     bool presentation_visible=true; // preceding drawable visibility; collision/damage are independent
     bool wide_visible=false; // rejected by the original view but inside the Hor+ side area
+    bool from_corsair=false; // presentation only: FlightProjectile::from_corsair
 };
 
 struct FlightBlast {
@@ -157,6 +179,11 @@ struct FlightEmission {
     Vec3 previous{};
     int age_clock=0,raw_speed=0;
     bool wide=false; // Hor+ side-area trail; drawn from presentation-only state
+    // The surface a BBQ-BOMB burns on (FlightProjectile::surface_at), the
+    // number of this pair of flames on it, from 1, and the bomb's own (fx_number). Presentation only.
+    Vec3 surface_at{},surface_normal{};
+    int flame_pair=0;
+    std::uint32_t fx_number=0;
 };
 
 struct FlightHit {
@@ -204,6 +231,7 @@ struct Flight {
     std::vector<FlightHit> hits;
     std::vector<FlightImpact> impacts;
     std::vector<FlightEmission> emissions;
+    std::vector<FlightLaunch> launches;   // of the most recent step, like armament.requests
     std::vector<int> contacts;
     struct CivilianContact {
         int id,offset;
@@ -213,10 +241,14 @@ struct Flight {
 
     void spawn(Vec3 position, std::uint16_t original_yaw);
     void dock(Vec3 position,int heading_quarter);
+    // Where a muzzle of the craft is now, with the craft's axes.
+    FlightLaunch muzzle_now(Muzzle,const FlightWorld&) const;
     void step(double seconds, const FlightInput& input, const FlightWorld& world);
     Vec3 forward() const;
     int gyro_throttle() const {return inventory.vehicle==PlayerVehicle::havoc?throttle_:venom.throttle;}
     int gyro_gear() const {return inventory.vehicle==PlayerVehicle::havoc?(throttle_>100?1:throttle_<-100?2:3):venom.grade;}
+    // Presentation only (player_jets.hpp): the modes a double tap starts.
+    bool gyro_boosted() const {return inventory.vehicle==PlayerVehicle::havoc?boosted_:venom.mode==2 || venom.mode==3 || venom.mode==5 || venom.mode==6;}
     EngineSetting engine_setting(int view,bool starting) const;
     const std::vector<TargetProjection>& target_projections() const {return target_projection_;}
     const TargetProjection* pending_projection() const {
@@ -236,6 +268,7 @@ private:
     void fire_request(const WeaponRequest&,const FlightWorld&);
     double remainder_ = 0;
     unsigned projectile_fields_=0;
+    std::uint32_t launch_count_=0; // presentation only: FlightProjectile::launch_number
     int side_command_ = 0, throttle_ = 0, pitch_units_ = 0, pitch_rate_ = 0;
     int turn_bank_ = 0, yaw_hold_ = 0, pitch_hold_ = 0;
     int previous_thrust_ = 0, since_forward_ = 1000, since_reverse_ = 1000;

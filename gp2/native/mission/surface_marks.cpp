@@ -55,9 +55,10 @@ struct Candidate {unsigned v;int texture;const WorldTexture* image;double p0[3],
 struct Counts {unsigned considered=0,translucent=0,untextured=0,steep=0,behind=0,gone=0;};
 // The faces near `centre` that may take a mark: textured, opaque, turned
 // towards the contact within 70 degrees, and not in a placement the scenario
-// removed.
+// removed. glow: for light that lies on a surface, translucent ones (a neon
+// sign's panel) are taken too.
 void candidates_near(const Surface& s,const double n[3],const double centre[3],double radius,
-                     std::vector<CityVertexRange>& ranges,std::vector<Candidate>& candidates,Counts& counts) {
+                     std::vector<CityVertexRange>& ranges,std::vector<Candidate>& candidates,Counts& counts,bool glow=false) {
     const auto& mesh=*s.mesh;
     if(s.visibility)s.visibility->near({centre[0],centre[1],centre[2]},radius,ranges);
     else ranges.push_back({0,unsigned(mesh.vertices.size())});
@@ -75,7 +76,7 @@ void candidates_near(const Surface& s,const double n[3],const double centre[3],d
             ++counts.considered;
             const auto texture=s.textures->find(batch->texture);
             if(texture==s.textures->end() || !texture->second.width || !texture->second.height){++counts.untextured;continue;}
-            if(flags && (mesh.face_flags[v/3]&0x100)){++counts.translucent;continue;}
+            if(!glow && flags && (mesh.face_flags[v/3]&0x100)){++counts.translucent;continue;}
             Candidate c{v,batch->texture,&texture->second,{},{},{},{},-1};
             const auto& w0=mesh.vertices[v];const auto& w1=mesh.vertices[v+1];const auto& w2=mesh.vertices[v+2];
             c.p0[0]=w0.x;c.p0[1]=w0.y;c.p0[2]=w0.z;
@@ -118,7 +119,7 @@ void direction(const double n[3],const float* path,double into[3],double& along)
 }
 // How far along `into` from the contact the nearest candidate lies, from 48
 // units back to `along` in; above 1e299 for none.
-double meet(const std::vector<Candidate>& candidates,const double contact[3],const double into[3],double along) {
+double meet(const std::vector<Candidate>& candidates,const double contact[3],const double into[3],double along,const Candidate** met=nullptr) {
     double best=1e300;
     for(const auto& c:candidates) {
         const double facing=dot(into,c.ng);
@@ -130,7 +131,7 @@ double meet(const std::vector<Candidate>& candidates,const double contact[3],con
         const double g11=dot(c.E1,c.E1),g12=dot(c.E1,c.E2),g22=dot(c.E2,c.E2),det=g11*g22-g12*g12;
         if(std::fabs(det)<1e-9)continue;
         const double x=dot(c.E1,at),y=dot(c.E2,at),a=(g22*x-g12*y)/det,b=(g11*y-g12*x)/det;
-        if(a>=-1e-6 && b>=-1e-6 && a+b<=1+1e-6)best=t;
+        if(a>=-1e-6 && b>=-1e-6 && a+b<=1+1e-6){best=t;if(met)*met=&c;}
     }
     return best;
 }
@@ -171,7 +172,7 @@ void fill(Group& g,const Pattern& p,const double hit[3],const double e1[3],const
         }
 }
 
-bool find_surface(const Surface& s,const double contact[3],const float normal[3],const float* path,double out[3]) {
+bool find_surface(const Surface& s,const double contact[3],const float normal[3],const float* path,double out[3],float* face) {
     if(!s.mesh || s.mesh->vertices.size()<3 || !s.textures)return false;
     double e1[3],e2[3];
     if(!axes(normal,e1,e2))return false;
@@ -183,10 +184,12 @@ bool find_surface(const Surface& s,const double contact[3],const float normal[3]
     Counts counts;
     // A sphere round the line from 48 units back to `along` in.
     const double centre[3]={contact[0]+into[0]*along/2,contact[1]+into[1]*along/2,contact[2]+into[2]*along/2};
-    candidates_near(s,n,centre,along/2+64,ranges,candidates,counts);
-    const double t=meet(candidates,contact,into,along);
+    candidates_near(s,n,centre,along/2+64,ranges,candidates,counts,face!=nullptr);
+    const Candidate* met=nullptr;
+    const double t=meet(candidates,contact,into,along,&met);
     if(t>1e299)return false;
     for(int k=0;k<3;++k)out[k]=contact[k]+into[k]*t;
+    if(face)for(int k=0;k<3;++k)face[k]=float(dot(met->ng,n)<0?-met->ng[k]:met->ng[k]);
     return true;
 }
 

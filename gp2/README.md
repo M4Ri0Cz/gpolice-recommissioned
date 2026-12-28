@@ -1,5 +1,38 @@
 # G-Police: Weapons of Justice
 
+For Windows GP2 and GPed see the [Windows build guide](../BUILDING.md#windows-gp2-and-gped).
+
+The [Windows S3 import and startup guide](docs/WINDOWS-S3.md) covers owned PAL media and local native menu startup.
+
+The [Windows S2 native build guide](docs/WINDOWS-S2.md) covers the local
+x64 player, diagnostics and qualification boundaries.
+
+The local [Windows I3 guide](docs/WINDOWS-I3-F9D396E.md) describes the
+f9d396e campaign graph and its current validation limits.
+
+<a id="presentation-20261226"></a>
+**26 December 2026 · HD artwork included.** [Build the native player](#build-the-native-player), [prepare your libraries](#prepare-your-game-libraries) and start `./play --menu`. The shipped settings select **Graphics Setup → HUD → HD** and **Menus → Recommissioned**. Existing choices stay in effect. The source now carries all five menu backgrounds, five loading portraits, blue emblem, dispatch-room artwork and motion, seven typefaces and application icons. Remastered sound remains a separate option as in [Beta 2](tools/beta2/INSTALL.md). The 18 December description of absent artwork below applies to the earlier checkout. [Check file versions and recover a missing file](../shared/PRESENTATION.md).
+
+## 26 December 2026 · Graphics and subtitles
+
+In **Graphics Setup**, choose **Furthest** to fade the skyline at a distance scaled to each dome. **Further** is still the default. Disable **Unlocked Draw Distance** to use the selected view depth. In the INI these are `[Camera] ViewDepth = furthest` and `UnlockedDrawDistance = false`.
+
+**Effects** now offers Original, Low, Medium and High. Original keeps the original presentation. Low adds remastered weapon and engine effects and lights streets and walls from nearby lamps. Medium, the default, also casts light from weapon effects. High softens smoke against surfaces and holds lamp light to individual texels. Medium and High require OpenGL 3.0. Unsupported choices are greyed out and use Low. Try Medium first if dense smoke is slow at high resolutions.
+
+The [English track](.local/subtitles/gp2.en.gps) is included. Turn it on in **Options → Game Setup → Subtitles → Show subtitles**. The `[Subtitles]` defaults are `Enabled = false`, `Size = medium`, `Background = 75` and `Speakers = true`. Sizes are small, medium and large. Background opacity accepts 0, 50, 75 and 100 percent. See the [pack format](../shared/SUBTITLE-PACK.md).
+
+Run `./play --native` from `gp2`. Settings live in `~/.config/gpolice-woj/GPoliceWOJ.ini` unless you choose `WOJ_CONFIG` or pass `--config /absolute/path/to/file.ini`, which takes precedence.
+
+**GPed.** Rebuild with `./build.sh --native`, then run `./GPed --check-install`. Start `./GPed --ui qt` to use the [City library](docs/GPED.md#city-library-grid), [street fitting](docs/GPED.md#street-fit), [project folders](docs/GPED.md#p1) and [still textures](docs/GPED.md#stills). The [native preview](docs/GPED.md#live-6b) shares the Custom Player renderer. F5 selects the appropriate player for the map.
+
+**Private Windows preparation — S0/S1.** Separate x64 presets configure the
+native graph without GPed/reference. Windows platform contracts now cover paths,
+atomic persistence, owned helpers, diagnostics and GL lookup. Full native player
+compilation/linking and gameplay are not accepted; no kit is provided.
+[Build graph](docs/WINDOWS.md) · [Platform contracts and limits](docs/WINDOWS-PLATFORM.md).
+The Linux workflow below retains its original defaults; new Linux execution
+has not been validated.
+
 **HD presentation that never appears half loaded · 18 December 2026.** HD instruments and lettering, the remastered menu pictures and the dispatch-console monitor stay the defaults (**Options → Graphics Setup → HUD → HD** and **Menus → Recommissioned**, and every preset but Original). Each needs files: the HD HUD needs `fonts.bin`, which `./play` prepares; HD 4:3 menus need it and the five menu pictures in `.local/ui/menu-scenes-v1`; Recommissioned needs those, `WOJMonitor.bin` beside the player and OpenGL 3.0. When one is missing or damaged, or OpenGL 3.0 is missing, the choice that needs it is greyed out with a line saying why, the game shows the next lower style and logs one `[presentation]` line. A missing monitor pack no longer stops the game. Your saved choice stays in `GPoliceWOJ.ini` and returns with the file. In a build from this repository the monitor pack, whose master picture is private artwork, is absent, so **Menus** shows HD 4:3 when the menu pictures are present and the original menus when they are not. [What each choice needs](docs/DEVELOPMENT.md#hd-presentation-default-20261218)
 
 **Missile scorches · 17 December 2026.** With **Options → Graphics Setup → Effects** at Low or Medium, a missile or seeker that hits a wall or street leaves a scorch: smaller and plainer than a bomb's, a dark heart with rays, about as wide as its fireball first is. The blast's glow hangs just above the scorch and cools into it. It stays two minutes, and up to eight are kept at once, apart from the bombs' six, so a salvo never wipes out a bomb's scorch. Missiles that hit craft leave none, nor does one that hits before it has armed. There is no separate setting, and Original draws none. Checked with unit checks and still pictures; no flight has yet put a missile on a wall. The rules are in [`shared/`](../shared/README.md), and the first game follows them too.
@@ -30,11 +63,10 @@ The native Linux player imports its maps, mission data and audio from your Engli
 
 ## Build the native player
 
-Run these commands from `gp2/` on a Linux development machine. The Debian/Ubuntu package names below cover the x86-64 build. The font step uses a locally installed TrueType face to create the settings atlases and fill missing contributor font files. You can supply the project's prepared faces before running it. The private monitor illustration is optional.
+Run these commands from `gp2/` on a Linux development machine with the adjacent `shared` and `gp1` folders. The package names cover Debian and Ubuntu on x86-64. The build embeds the settings typeface and makes `WOJMonitor.bin` beside the player from the included console image.
 
 ```sh
-sudo apt-get install build-essential cmake libsdl2-dev libgl-dev libfreetype-dev zlib1g-dev python3-pil python3-numpy ffmpeg fonts-dejavu-core
-python3 ../tools/prepare-contributor-fonts.py /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+sudo apt-get install build-essential cmake libsdl2-dev libgl-dev libfreetype-dev zlib1g-dev python3-pil python3-numpy ffmpeg
 ./build.sh --native
 ```
 
@@ -50,13 +82,23 @@ python3 tools/bundle-first-game-cockpit.py ../gp1/local/oem-disc ../gp1/assets/c
 python3 tools/author-corsair-cockpit.py --cue "$WOJ_CUE"
 python3 tools/author-raptor-cockpit.py --cue "$WOJ_CUE"
 python3 tools/author-rhino-cockpit.py --cue "$WOJ_CUE"
+python3 tools/import-menu-cursor.py ../gp1/local/oem-disc
+python3 tools/import-hud-police-mark.py ../gp1/local/oem-disc
+sha256sum -c presentation.sha256
 ```
 
-The audio importer expects the complete prepared pack under `assets/audio/`. If you already have the development pack, place it there. To author it locally, use FFmpeg with libsoxr and `arnndn`, NumPy and the conjoined-burgers `cb.rnnn` noise-reduction model. The authoring tool checks the model SHA-256 (`f1357c4e5be9dee8467bead486dfced2d75b640c26ad0b594fa7f102322371d9`) and needs a new output directory.
+These steps also prepare the cursor and police emblem from the supported PC data. Keep the generated files and the supplied artwork together in `.local/ui`. Both architectures use the same [artwork](presentation.sha256).
+
+**Sound in a source checkout.** The [Beta 2 installer](tools/beta2/INSTALL.md) handles its optional sound ZIPs as before. For a manual build without remastered sound, use the existing Beta 2 empty index for disc audio. The following commands preserve a prepared pack. Run them from `gp2` before first launch or testing GPed.
 
 ```sh
-python3 tools/build-audio-remaster.py --cue "$WOJ_CUE" --model /absolute/path/to/cb.rnnn --output assets/audio
+mkdir -p assets/audio
+if [ ! -e assets/audio/index.json ]; then
+    printf '%s\n' '{"format":1,"disc":"SCES-01625","archives":{}}' > assets/audio/index.json
+fi
 ```
+
+If you already have a complete prepared sound pack, keep its index and all banks together under `assets/audio/`. For offline authoring, [the existing tool](tools/build-audio-remaster.py) needs FFmpeg with libsoxr and `arnndn`, NumPy and the pinned `cb.rnnn` model. Give it a new output directory.
 
 ## Play
 
@@ -85,7 +127,7 @@ Build the player and matching preview library above, then prepare both game libr
 
 `./GPed` prefers Qt and falls back to GTK 3 when the Qt imports are missing. Use `--ui gtk` for the earlier workspace. Both open the same maps. See [Setup and configuration](docs/GPED.md#installation-libraries-and-configuration).
 
-Keep the four views or enlarge one. Use **Settings → Graphics…** for your local profile. Press F7 to check the draft and F5 to fly in the 3D pane. Ctrl+Esc returns to editing. For another mission choose **File → Custom maps… → Open and play**. Try [Relay shift](examples/gped/relay-shift.gped) for a vehicle handover or [Outer beacon](examples/gped/outer-beacon.gped) for an orbital flight.
+Keep the four views or enlarge one. Use **Settings → Graphics…** for your local profile. Press F7 to check the draft and F5 to fly in the 3D pane. Shift+F5 returns to editing. For another mission choose **File → Custom maps… → Open and play**. Try [Relay shift](examples/gped/relay-shift.gped) for a vehicle handover or [Outer beacon](examples/gped/outer-beacon.gped) for an orbital flight.
 
 Ctrl+O opens an existing project or a [campaign slot](docs/GPED.md#opening-an-original-game-map). Saving an installed slot changes what the next game process loads. Use **Save as…** for a separate copy or **Restore retail mission** to revert a slot.
 

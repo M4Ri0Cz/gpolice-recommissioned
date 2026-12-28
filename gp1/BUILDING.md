@@ -1,5 +1,7 @@
 # Build and test the native Linux port
 
+**Updating an existing checkout on 26 December 2026.** Run `bash scripts/prepare-dev.sh` again from `gp1` with the imported OEM disc in `local/oem-disc`. This refreshes the native world hooks and the weapon catalogue. It also runs [catalog_surfaces.py](scripts/catalog_surfaces.py) to create `src/render/surface_catalog.h`. The table is local. Run `python3 scripts/catalog_surfaces.py --check` to compare it with your media and the [reviewed classes](scripts/surface_classes.txt). Rebuild the player after preparation. Keep the top-level `shared` directory beside `gp1`.
+
 For the Windows GNU/UCRT presets use [the Windows procedure](../BUILDING.md)
 and [current integration scope](docs/WINDOWS-UPSTREAM1002.md). The native Linux
 instructions below are retained for their platform.
@@ -22,8 +24,7 @@ From `gp1/`, install the development dependencies and fetch the pinned Python pa
 
 ```sh
 sudo apt-get update
-sudo apt-get install git build-essential cmake python3 python3-venv libsdl2-dev libsdl2-ttf-dev libgl-dev zlib1g-dev genisoimage python3-pil python3-numpy ffmpeg fonts-dejavu-core
-python3 ../tools/prepare-contributor-fonts.py /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+sudo apt-get install git build-essential cmake python3 python3-venv libsdl2-dev libsdl2-ttf-dev libgl-dev zlib1g-dev genisoimage python3-pil python3-numpy ffmpeg
 sh scripts/bootstrap.sh
 ```
 
@@ -57,44 +58,21 @@ This selects the project's menu backgrounds and the animated CRT room.
 Existing profiles keep their choice. To opt in, set `Style = recommissioned`
 under `[Frontend]` in the active INI. Use `hd-4x3` for flat replacement
 menus or `original` for disc menus. Legacy rendering does not enable CRT.
-The contributor HUD stays on original artwork. The font helper prepares the
-settings typeface. The optional HD game font and HUD packs remain separate.
+The source includes the HD instruments and phosphor lettering, menu typefaces, six menu images, monitor pack, 384-frame room animation, settings faces and icons. Keep `build/` or `build32/` directly under `gp1/`. Both architectures use the same data.
 
-*18 December 2026:* the template now sets `[HUD] Style = hd` too, and each HD
-choice needs its packs: HUD → HD needs `assets/hud/GPoliceHUD.bin`, Menus →
-HD 4:3 needs `assets/menus/GPoliceMenus.bin` and
-`assets/fonts/GPoliceMenuFonts.bin`, and Recommissioned also
-`assets/monitor/GPoliceMonitor.bin` and the OpenGL 3.0+ renderer. The steps
-below make the menu and monitor packs. The HUD pack and the menu font pack
-are made from the game's own artwork and are not in this repository, so a
-build from it greys out HUD → HD and the whole Menus row and shows the
-original HUD and menus, logging one `[presentation]` line for each, for
-example `[presentation] [Frontend] Style = recommissioned shows Original menus:
-Menu font pack missing: assets/fonts/GPoliceMenuFonts.bin`. With your own
-copies of those two packs in place, the HD HUD and the CRT room appear. The
-saved styles are never rewritten. [What each choice needs](docs/GRAPHICS-MENU.md#hd-presentation)
+**26 December 2026.** [prepare-dev.sh](scripts/prepare-dev.sh) calls [prepare-presentation.sh](scripts/prepare-presentation.sh). The [HD artwork helper](scripts/prepare_hd_packs.py) expands the two gzip archives for the HUD and menu fonts and verifies the decompressed size and SHA-256 before installation. It uses a temporary directory beside each output and never overwrites a different file. CMake also runs this check on configure, including upgrades of older workspaces. Prepare the files on a writable filesystem before mounting the tree read-only. Leave about 240 MiB free for the two expanded files in addition to your normal build space.
 
-`prepare-dev.sh` runs [the artwork build](scripts/prepare-presentation.sh).
-It uses Pillow for the [six menu images](assets/menus/README.md) and
-[monitor plate](assets/monitor/README.md), then FFmpeg and NumPy for the
-384-frame room loop. Both architectures share the three local packs. To
-upgrade an already prepared checkout, install the dependencies above and
-run these commands from `gp1/` before launching.
+To repeat the presentation checks after an update, use the following commands from `gp1`.
 
 ```sh
 bash scripts/prepare-presentation.sh
+sha256sum -c presentation.sha256
 cmake -S . -B build
-cmake --build build --target config-test frontend-art-test frontend-background-test
-ctest --test-dir build --output-on-failure -R 'native-configuration|crt-monitor-assets|preserved-frontend-assets|native-frontend-(master-art|image-resources)'
+cmake --build build --parallel 2 --target config-test frontend-art-test frontend-background-test menu-fonts-test hud-art-test
+ctest --test-dir build --output-on-failure -R '^(native-configuration|crt-monitor-assets|preserved-frontend-assets|native-frontend-(master-art|image-resources)|menu-fonts-pack|hud-phosphor-art|standalone-gp1-tree)$'
 ```
 
-Repeat the CMake and CTest commands with `build32` for a configured i686
-tree. If a checksum differs, preserve any local edits and move the affected
-pack aside before rebuilding. A missing or damaged monitor pack can prevent
-CRT startup *(until 18 December 2026; it now greys out Recommissioned and
-the game shows HD 4:3)*. Check the source files against their manifests and rerun the
-artwork build. Keep `build/` and `build32/` directly under `gp1/` so both
-players can find `assets/`.
+A differing expanded file stops preparation. Move your edited copy aside, restore the matching archive from Git if necessary and repeat. The game still checks presentation support at launch. Incomplete packs or an older OpenGL renderer can grey out a style without rewriting the saved choice. [Artwork checks and recovery](../shared/PRESENTATION.md) · [Graphics options](docs/GRAPHICS-MENU.md#hd-presentation)
 
 For a separate i686 build on a multilib host, pass `-DCMAKE_TOOLCHAIN_FILE=cmake/linux-i686.cmake` when configuring a new `build32/` directory. Build `gpolice-native` there and launch with `python3 scripts/play_native.py --32`. Select `--legacy` for the OpenGL 1.4+ profile.
 
@@ -107,7 +85,7 @@ cmake --build build --parallel 2 --target control-menu-input-test billboard-text
 ctest --test-dir build --output-on-failure -R '^(native-control-menu-input|billboard-texture|selective-bloom-catalog)$'
 ```
 
-The full CMake project and test sources are included. Use `ctest --test-dir build -N` to see the registrations. Build the relevant test binaries before invoking CTest. Some historical tests require private remastered art packs, recorded scenarios, or specific driver and audio tooling. CMake marks six art-pack checks disabled when their inputs are absent. Rerun configuration after supplying the corresponding art files. The [testing guide](docs/TESTING.md) records the setup used for those results. Running the three tests above verifies those components only.
+The full CMake project and test sources are included. Use `ctest --test-dir build -N` to see the registrations. Build the relevant test binaries before invoking CTest. Some historical tests require recorded scenarios or specific driver and audio tooling. CMake marks six art-pack checks disabled when their inputs are absent. Rerun configuration after supplying the corresponding art files. The [testing guide](docs/TESTING.md) records the setup used for those results. Running the three tests above verifies those components only.
 
 ## Find a file
 

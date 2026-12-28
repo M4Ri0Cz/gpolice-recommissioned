@@ -167,14 +167,45 @@ bool takes(const double p[3][3],const double centre[3],const float normal[3],dou
     return std::fabs(dot(q,ng))/length<=slab;
 }
 
-Laid lay(const std::vector<Face>& faces,const Pattern& p,const double contact[3],const float normal[3],int usable) {
+bool in_square(const double p[3][3],const double centre[3],const float normal[3],double reach) {
+    double e1[3],e2[3];
+    if(!axes(normal,e1,e2))return true;
+    for(const double* e:{e1,e2}) {
+        double lo=1e300,hi=-1e300;
+        for(int v=0;v<3;++v) {
+            const double q[3]={p[v][0]-centre[0],p[v][1]-centre[1],p[v][2]-centre[2]};
+            lo=std::min(lo,dot(q,e));hi=std::max(hi,dot(q,e));
+        }
+        if(hi<-reach || lo>reach)return false;
+    }
+    return true;
+}
+
+bool near_line(const double p[3][3],bool moving,const double contact[3],const float normal[3],double front,double along,double slab) {
+    const double E1[3]={p[1][0]-p[0][0],p[1][1]-p[0][1],p[1][2]-p[0][2]},E2[3]={p[2][0]-p[0][0],p[2][1]-p[0][1],p[2][2]-p[0][2]};
+    double ng[3];cross(E1,E2,ng);
+    const double length=std::sqrt(dot(ng,ng));
+    if(!(length>1e-6))return false;
+    double n[3]={normal[0],normal[1],normal[2]};
+    const double nl=std::sqrt(dot(n,n));
+    if(!(nl>1e-9))return false;
+    for(double& k:n)k/=nl;
+    const double facing=dot(ng,n)/length;
+    if(!moving && std::fabs(facing)<=FACING)return false;
+    // The plane's distance from the point contact - n t, for t from -front to along.
+    const double q[3]={contact[0]-p[0][0],contact[1]-p[0][1],contact[2]-p[0][2]};
+    const double d0=dot(q,ng)/length,a=d0+front*facing,b=d0-along*facing;
+    return std::max(a,b)>=-slab && std::min(a,b)<=slab;
+}
+
+Laid lay(const std::vector<Face>& faces,const Pattern& p,const double contact[3],const float normal[3],int usable,double within) {
     Laid out;
     double e1[3],e2[3];
     if(!axes(normal,e1,e2)){out.why="the hit has no normal";return out;}
     double n[3]={normal[0],normal[1],normal[2]};
     {const double l=std::sqrt(dot(n,n));for(double& k:n)k/=l;}
     const double reach=p.outer(),slab=slab_of(reach);
-    const double into[3]={-n[0],-n[1],-n[2]},along=SURFACE_DEPTH,front=front_for(p.kind);
+    const double into[3]={-n[0],-n[1],-n[2]},along=within>0?within:SURFACE_DEPTH,front=within>0?within:front_for(p.kind);
     const bool nearest=blast(p.kind);
     std::vector<Candidate> candidates;
     unsigned untextured=0,steep=0,degenerate=0;
@@ -392,7 +423,7 @@ struct Mark {
     double contact[3]{};float normal[3]{};
     double born=0,refreshed=0,ember_from=0,pushed=-1;
     double centre[3]{};
-    bool aligned=false,overflow=false;
+    bool aligned=false,overflow=false,cold=false;
     std::uint32_t blast_seed=0;double blast_origin[3]{};float blast_normal[3]{};
     std::vector<std::array<double,4>> ground_fires;
     std::vector<Group> groups;
@@ -411,6 +442,9 @@ struct Collected {
     double p[3][3];
 };
 struct Emitted {float visibility;gp_render_vertex v[3];};
+// A line lay() may search this frame for a waiting hit (the hit's own, or that
+// of a mark it may deepen), with the largest reach, slab and front it may use.
+struct Line {unsigned pending;double contact[3];float normal[3];double front,along,slab,reach;};
 
 struct State {
     int level=0;bool on=false,failed=false;int trace=0;
@@ -418,6 +452,7 @@ struct State {
     Mark marks[MARKS];
     std::vector<int> free_small,free_large;
     Pending pending[PENDING];unsigned pending_count=0;
+    std::vector<Line> lines;
     Collected faces[FACES];unsigned face_count=0;
     std::uint64_t static_tiles[ROWS]{},moving_tiles[ROWS]{};
     bool rects_ready=false,any_static=false,any_moving=false;
@@ -429,7 +464,7 @@ struct State {
     std::vector<unsigned> order;
     gp_surface_marks_stats stats{};
     unsigned full_reported=0,report_frame=0;
-    std::uint64_t collected_static=0,collected_moving=0,matched=0,rejected=0,frames=0;
+    std::uint64_t collected_static=0,collected_moving=0,refused=0,matched=0,rejected=0,frames=0;
     double worst_residual=0;
 };
 State st;
@@ -608,15 +643,51 @@ Pattern pattern_for(const gp_mark_hit& h,std::uint32_t seed,unsigned hits) {
     const double reach=h.spec==GP_MARK_BOMBLET?double(h.reach):double(cooling::BOMBS[h.spec==GP_MARK_BOMB1000?1:0].reach);
     return scorch(seed,reach,{},{});
 }
+// How far from a bullet hole or a laser burn a round or a beam deepens it.
+double merge_reach(unsigned kind) {return kind==BULLET?ROUND/2:double(cooling::LASER_SCAR_REACH)*LASER_SIZE;}
+// The largest mark a hit may make: a hole or a burn deepened to its widest.
+double largest_reach(const gp_mark_hit& h) {
+    if(h.kind==BULLET)return bullet(0,4).outer();
+    if(h.kind==LASER)return laser(0,16).outer();
+    return pattern_for(h,0,1).outer();
+}
 // How far round a waiting hit its faces are collected: the largest mark it
 // may make, and for a bullet or a laser the mark it may join.
 double pending_reach(const gp_mark_hit& h) {
-    if(h.kind==BULLET)return bullet(0,4).outer()+ROUND/2;
-    if(h.kind==LASER)return laser(0,16).outer()+double(cooling::LASER_SCAR_REACH)*LASER_SIZE;
-    return pattern_for(h,0,1).outer();
+    return largest_reach(h)+(h.kind==BULLET || h.kind==LASER?merge_reach(h.kind):0);
+}
+// The lines lay() may search for the waiting hit `index`: its own and, for a
+// bullet or a laser, that of each mark it may deepen, a kept one or one an
+// earlier hit lays this frame (lay_pending() and the sequel's
+// SurfaceMarks::add choose among these).
+void add_lines(unsigned index) {
+    const gp_mark_hit& h=st.pending[index].hit;
+    const double reach=largest_reach(h),slab=slab_of(reach)+COPY_MARGIN;
+    const double front=(h.within>0?h.within:front_for(Kind(h.kind)))+COPY_MARGIN,along=(h.within>0?h.within:SURFACE_DEPTH)+COPY_MARGIN;
+    auto add=[&](const double contact[3],const float normal[3]) {
+        Line l{index,{contact[0],contact[1],contact[2]},{normal[0],normal[1],normal[2]},front,along,slab,copy_square(reach)};
+        st.lines.push_back(l);
+    };
+    const double own[3]={double(h.origin[0]),double(h.origin[1]),double(h.origin[2])};
+    add(own,h.normal);
+    if(h.kind!=BULLET && h.kind!=LASER)return;
+    const double near=merge_reach(h.kind);
+    auto joins=[&](const double contact[3],const float normal[3]) {
+        double d[3];for(int k=0;k<3;++k)d[k]=own[k]-contact[k];
+        const double facing=double(h.normal[0])*normal[0]+double(h.normal[1])*normal[1]+double(h.normal[2])*normal[2];
+        return dot(d,d)<=near*near && facing>=.7;
+    };
+    for(const auto& m:st.marks)
+        if(m.used && m.kind==h.kind && m.pushed<0 && joins(m.contact,m.normal))add(m.contact,m.normal);
+    for(unsigned i=0;i<st.pending_count;++i) {
+        const gp_mark_hit& q=st.pending[i].hit;
+        if(i==index || q.kind!=h.kind)continue;
+        const double at[3]={double(q.origin[0]),double(q.origin[1]),double(q.origin[2])};
+        if(joins(at,q.normal))add(at,q.normal);
+    }
 }
 void build_rects() {
-    st.rects_ready=true;st.any_static=st.any_moving=false;
+    st.rects_ready=true;st.any_static=st.any_moving=false;st.lines.clear();
     std::memset(st.static_tiles,0,sizeof st.static_tiles);std::memset(st.moving_tiles,0,sizeof st.moving_tiles);
     bool wanted=st.pending_count>0;
     for(const auto& m:st.marks)wanted=wanted || (m.used && !m.groups.empty());
@@ -625,7 +696,11 @@ void build_rects() {
         m.onscreen=false;m.count=0;
         if(!m.used || m.groups.empty())continue;
         const double reach=m.pattern.outer(),slab=slab_of(reach);
-        if(!region_box(m.centre,m.normal,reach,slab,slab,m.rect))continue;
+        if(!region_box(m.centre,m.normal,reach,slab,slab,m.rect)) {
+            if(st.trace>=3)std::fprintf(stderr,"[marks-gather] frame %u %s at %.0f %.0f %.0f: off the screen\n",st.frame,kind_name(m.kind),
+                                        m.centre[0],m.centre[1],m.centre[2]);
+            continue;
+        }
         m.onscreen=true;tiles_set(st.static_tiles,m.rect);st.any_static=true;
     }
     for(unsigned i=0;i<st.pending_count;++i) {
@@ -634,8 +709,9 @@ void build_rects() {
         if(p.rected || p.arrived==st.frame)continue;
         const double contact[3]={double(p.hit.origin[0]),double(p.hit.origin[1]),double(p.hit.origin[2])};
         p.rected=true;p.frame=st.frame;
-        if(!region_box(contact,p.hit.normal,pending_reach(p.hit)+64,front_for(Kind(p.hit.kind))+64,SURFACE_DEPTH+64,p.rect)){p.rect[0]=1;p.rect[2]=0;continue;}
+        if(!region_box(contact,p.hit.normal,pending_reach(p.hit)+64,(p.hit.within>0?p.hit.within:front_for(Kind(p.hit.kind)))+64,(p.hit.within>0?p.hit.within:SURFACE_DEPTH)+64,p.rect)){p.rect[0]=1;p.rect[2]=0;continue;}
         tiles_set(st.static_tiles,p.rect);tiles_set(st.moving_tiles,p.rect);st.any_static=st.any_moving=true;
+        add_lines(i);
     }
 }
 bool ensure_world(Collected& f) {
@@ -643,6 +719,31 @@ bool ensure_world(Collected& f) {
     f.unprojected=1;f.valid=0;
     for(int v=0;v<3;++v){if(!(f.v[v].reciprocal_w>0))return false;unproject(f.v[v],f.p[v]);}
     f.valid=1;return true;
+}
+// Whether a face over a mark's or a hit's screen box is of use this frame
+// (docs/WEAPON-EFFECTS.md#marks-pool): gather() draws it under a kept mark
+// (one of the mark's textures, or any with more grids than groups, on the
+// mark's plane), or lay() could meet or keep it for a waiting hit. Before 18
+// December 2026 the pool took every face over a box. Close to a missile
+// scorch its box is the whole screen, so the pool filled with the rest of the
+// city before the scorch's own faces came, and the scorch went.
+bool wanted(Collected& f) {
+    if(!f.moving)
+        for(const auto& m:st.marks) {
+            if(!m.used || m.groups.empty() || !m.onscreen || !overlaps(f.box,m.rect))continue;
+            bool own=m.overflow;
+            for(const auto& g:m.groups)own=own || g.texture==f.texture;
+            if(!own)continue;
+            if(!ensure_world(f))return false;
+            if(takes(f.p,m.centre,m.normal,slab_of(m.pattern.outer())))return true;
+        }
+    for(const auto& l:st.lines) {
+        const Pending& p=st.pending[l.pending];
+        if(p.rect[0]>p.rect[2] || !overlaps(f.box,p.rect))continue;
+        if(!ensure_world(f))return false;
+        if(near_line(f.p,f.moving,l.contact,l.normal,l.front,l.along,l.slab) && in_square(f.p,l.contact,l.normal,l.reach))return true;
+    }
+    return false;
 }
 bool to_face(Collected& c,Face& f) {
     if(!ensure_world(c))return false;
@@ -691,7 +792,7 @@ void refill(Mark& m) {
 // (weapon_fx.c, docs/WEAPON-EFFECTS.md#marks-surface): the point, or nullptr
 // when none.
 void report(const gp_mark_hit& h,const double* point) {
-    if(h.kind!=SCORCH)gp_weapon_fx_hit_surface(h.seed,h.kind,point!=nullptr,point);
+    if(h.kind!=SCORCH || h.within>0)gp_weapon_fx_hit_surface(h.seed,h.kind,point!=nullptr,point);
 }
 // Where a hit at c meets a mark's surface: along its own normal onto the plane
 // through the mark's centre. False when it faces away from the mark (the rule
@@ -725,7 +826,7 @@ void lay_pending(const Pending& p) {
     // that mark and restarts its time (the sequel's SurfaceMarks::add).
     Mark* merge=nullptr;
     if(h.kind==BULLET || h.kind==LASER) {
-        const double reach=h.kind==BULLET?ROUND/2:double(cooling::LASER_SCAR_REACH)*LASER_SIZE;
+        const double reach=merge_reach(h.kind);
         for(auto& m:st.marks) {
             if(!m.used || m.kind!=h.kind || m.pushed>=0)continue;
             double d[3];for(int k=0;k<3;++k)d[k]=contact_hit[k]-m.contact[k];
@@ -739,7 +840,7 @@ void lay_pending(const Pending& p) {
     const double* contact=merge?merge->contact:contact_hit;
     const float* normal=merge?merge->normal:h.normal;
     const bool large=h.kind!=BULLET;
-    Laid laid=lay(faces,pattern,contact,normal,(large?LARGE:SMALL)-2*BORDER);
+    Laid laid=lay(faces,pattern,contact,normal,(large?LARGE:SMALL)-2*BORDER,h.kind==SCORCH?h.within:0);
     if(st.trace) {
         char what[512];
         if(laid.groups.empty())std::snprintf(what,sizeof what,"leaves no mark: %s",laid.why.c_str());
@@ -764,7 +865,7 @@ void lay_pending(const Pending& p) {
     // The hit's remastered layers stand where its mark lies: the mark's
     // centre, or, for a hit that deepens a mark, its own point on that mark.
     // A missile's explosion stands over its scorch's centre.
-    if(h.kind!=SCORCH) {
+    if(h.kind!=SCORCH || h.within>0) {
         double own[3];
         if(merge && onto(*merge,contact_hit,h.normal,own))report(h,own);
         else report(h,laid.groups.empty()?nullptr:laid.centre);
@@ -801,7 +902,7 @@ void lay_pending(const Pending& p) {
             release(*m);
         }
         *m=Mark{};
-        m->used=true;m->kind=h.kind;m->spec=h.spec;m->weight=weight;m->seed=seed;
+        m->used=true;m->kind=h.kind;m->spec=h.spec;m->weight=weight;m->seed=seed;m->cold=h.cold!=0;
         m->born=m->refreshed=m->ember_from=st.now;
         std::memcpy(m->contact,contact_hit,sizeof m->contact);std::memcpy(m->normal,h.normal,sizeof m->normal);
         if(h.kind==SCORCH && h.spec!=GP_MARK_BOMBLET) {
@@ -917,6 +1018,8 @@ void gather(Mark& m) {
         return std::make_pair(lo,hi);
     };
     std::uint32_t done[MAX_GROUPS]{};unsigned done_count=0;
+    // For the level 3 trace: the mark's faces this frame, and why any are not drawn.
+    unsigned over=0,apart=0,off_grid=0,drawn_faces=0;
     for(std::size_t index=0;index<m.groups.size();++index) {
         const std::uint32_t texture=m.groups[index].texture;
         if(std::find(done,done+done_count,texture)!=done+done_count)continue;
@@ -924,7 +1027,9 @@ void gather(Mark& m) {
         const auto range=by_texture(texture);
         for(auto it=range.first;it!=range.second;++it) {
             Collected& f=st.faces[*it];
-            if(!overlaps(f.box,m.rect) || !ensure_world(f) || !takes(f.p,m.centre,m.normal,slab))continue;
+            if(!overlaps(f.box,m.rect))continue;
+            ++over;
+            if(!ensure_world(f) || !takes(f.p,m.centre,m.normal,slab)){++apart;continue;}
             int w=0,h=0;gp_render_texture_size(f.texture,&w,&h);
             double own[3][2];
             for(int v=0;v<3;++v){own[v][0]=double(f.v[v].u)*w;own[v][1]=double(f.v[v].v)*h;}
@@ -932,14 +1037,20 @@ void gather(Mark& m) {
             for(std::size_t g=index;g<m.groups.size() && !drawn;++g) {
                 const Group& group=m.groups[g];
                 if(group.texture!=texture || group.width!=w || group.height!=h)continue;
-                double shift[2],worst=0;
-                if(!on_grid(group,f.p,own,shift,&worst)){++st.rejected;continue;}
+                double shift[2];
+                if(!on_grid(group,f.p,own,shift,nullptr)){++st.rejected;continue;}
                 double mask[3][2];
                 for(int v=0;v<3;++v)for(int a=0;a<2;++a)mask[v][a]=(own[v][a]+shift[a])/group.k-double(a?group.j0:group.i0);
                 emit(f,mask,m,g);drawn=true;++st.matched;
             }
+            if(drawn)++drawn_faces;else ++off_grid;
         }
     }
+    if(st.trace>=3)
+        std::fprintf(stderr,"[marks-gather] frame %u %s at %.0f %.0f %.0f: box %.0f %.0f %.0f %.0f, eye %d %d %d; "
+                     "%u face(s) of its textures over the box: %u off its plane, %u off its grid, %u drawn; %u in the pool\n",
+                     st.frame,kind_name(m.kind),m.centre[0],m.centre[1],m.centre[2],m.rect[0],m.rect[1],m.rect[2],m.rect[3],
+                     st.view.eye[0],st.view.eye[1],st.view.eye[2],over,apart,off_grid,drawn_faces,st.face_count);
     if(m.overflow) {
         // Grids beyond the fourth: the face's corners through the first group's map.
         const Group& group=m.groups[0];
@@ -1076,14 +1187,16 @@ void gp_surface_marks_face(std::uint32_t texture,const gp_render_vertex* v,std::
         bool hit=false;
         for(int r=r0;r<=r1 && !hit;++r)hit=(tiles[r]&bits)!=0;
         if(!hit)continue;
+        Collected f;
+        f.texture=texture;f.visibility=visibility;f.moving=moving;f.unprojected=f.valid=0;
+        f.v[0]=*a;f.v[1]=*b;f.v[2]=*c;std::memcpy(f.box,box,sizeof box);
+        if(!wanted(f)){++st.refused;continue;}
         if(st.face_count==FACES) {
             ++st.stats.full;
             if(st.trace && st.full_reported!=st.frame){st.full_reported=st.frame;std::fprintf(stderr,"[marks] the face pool is full this frame\n");}
             return;
         }
-        Collected& f=st.faces[st.face_count++];
-        f.texture=texture;f.visibility=visibility;f.moving=moving;f.unprojected=f.valid=0;
-        f.v[0]=*a;f.v[1]=*b;f.v[2]=*c;std::memcpy(f.box,box,sizeof box);
+        st.faces[st.face_count++]=f;
         if(moving)++st.collected_moving;else ++st.collected_static;
     }
 }
@@ -1126,9 +1239,11 @@ void gp_surface_marks_soot(void) {
     if(st.trace && st.frames-st.report_frame>=600) {
         st.report_frame=unsigned(st.frames);
         std::fprintf(stderr,"[marks] %u mark(s), %u face(s) collected (%llu static, %llu moving so far), %u triangle(s) drawn, "
-                     "%llu face(s) on a mark's grid and %llu off it, worst fitted residual %.2f texels, %u upload(s), pool full %u\n",
+                     "%llu face(s) on a mark's grid and %llu off it, worst fitted residual %.2f texels, %u upload(s), pool full %u, "
+                     "%llu face(s) over a box but of no use refused\n",
                      live,st.face_count,(unsigned long long)st.collected_static,(unsigned long long)st.collected_moving,st.emit_count,
-                     (unsigned long long)st.matched,(unsigned long long)st.rejected,st.worst_residual,st.stats.uploads,st.stats.full);
+                     (unsigned long long)st.matched,(unsigned long long)st.rejected,st.worst_residual,st.stats.uploads,st.stats.full,
+                     (unsigned long long)st.refused);
     }
 }
 void gp_surface_marks_embers(void) {
@@ -1138,7 +1253,7 @@ void gp_surface_marks_embers(void) {
     static const std::uint8_t black[3]={0,0,0};
     const float t=float(std::fmod(st.now,8192.));
     for(const auto& m:st.marks) {
-        if(!m.used || !m.count || m.pushed>=0)continue;
+        if(!m.used || !m.count || m.pushed>=0 || m.cold)continue;
         const double age=st.now-m.ember_from,life=ember_life(m);
         if(age<0 || age>=life)continue;
         const double cool=std::pow(1.-age/life,1.5);

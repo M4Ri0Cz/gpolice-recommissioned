@@ -17,6 +17,7 @@ void gp_camera_tools_end(void);
  * once after entering playback and end once on exit; repeated calls preserve
  * the pre-playback HUD preference. Seek/restart may call end() independently. */
 void gp_camera_tools_playback(int enabled);
+void gp_camera_tools_film_lens(unsigned mm);
 void gp_camera_tools_playback_paused(int paused);
 int gp_camera_tools_active(void);
 int gp_camera_tools_timestopped(void);

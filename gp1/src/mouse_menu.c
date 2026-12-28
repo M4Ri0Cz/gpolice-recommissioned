@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 /* Source-level C032/C052/C055 Mouse setup restoration. The original screen,
  * hit testing, slider, binding capture, popups and CFG writer remain in use. */
 #include "win32hle.h"
@@ -60,7 +61,7 @@ void gp_mouse_menu_configure(const char *location,const GPConfig *config,GPMouse
     if(trace){fclose(trace);trace=NULL;}
     if(!location||!config||strlen(location)>=sizeof path)return;
     strcpy(path,location);accepted=*config;apply=callback;apply_context=context;ready=1;
-    const char *log=getenv("GP_MENU_LOG");if(log&&*log)trace=fopen(log,"a");
+    char *log=gp_host_getenv_path("GP_MENU_LOG");if(log&&*log)trace=gp_host_fopen(log,"a");free(log);
 }
 int gp_mouse_menu_available(void){return ready;}
 static int native_pointer;

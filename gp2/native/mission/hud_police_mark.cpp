@@ -144,7 +144,7 @@ PoliceMark load_police_mark(const std::filesystem::path& mission_dir) {
         if (!mark.coverage.empty()) return mark;
     }
     if (char* base = SDL_GetBasePath()) {
-        const auto path = std::filesystem::path(base) / "../.local/ui" / file;
+        const auto path = std::filesystem::u8path(base) / "../.local/ui" / file;
         SDL_free(base);
         return read_mark(path);
     }

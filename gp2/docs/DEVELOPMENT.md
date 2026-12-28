@@ -1,5 +1,112 @@
 # Weapons of Justice public development record
 
+**27 December 2026 · GPed Windows E3.** Developer checks covered the three player roles, separate F5 window and cleanup, native road checks and actual Stills import. Independent QA passed startup, tooling and actual Stills import on `979540f`. See [the E3 acceptance scope](GPED-WINDOWS-E3.md#independent-acceptance).
+
+**27 December 2026 · GPed Windows E2.** The actual Qt workspace passed the targeted project open/edit/history/save/reopen and native preview checks. Independent QA passed that workflow on `6127ae5`. See [the acceptance scope](GPED-WINDOWS-E2.md#independent-acceptance) for the subsequent basic completion, PlayHints fix and E3 Stills import, and [installed qualification](GPED-WINDOWS-E2.md#installed-windows-qualification) for D01/D02 and the scope of the final Beta 3 verdict.
+
+**27 December 2026 · GPed Windows E1.** Windows project storage passed developer Unicode save and process-interruption recovery checks. See the [E1 guide](GPED-WINDOWS-E1.md). Independent QA is pending.
+
+**27 December 2026 · GPed Windows E0.** The private Qt pilot renders via the existing preview DLL, verifies its six exports and exercises widget/context replacement. See the [E0 procedure and boundary](GPED-WINDOWS-E0.md). Independent QA is pending.
+
+**27 December 2026 · Windows S3 candidate.** Private PAL cold/warm import, concurrent publication, failure and cancellation checks, and hidden native menu startup passed developer verification. See the [S3 implementation and evidence guide](WINDOWS-S3.md). Independent QA is pending.
+
+## 27 December 2026 — GP2 Windows S2 native player
+
+The Windows campaign now links through the accepted S1 services and has a
+Unicode entry point and app-local runtime dependencies.
+[Build, diagnostics and QA handoff](WINDOWS-S2.md).
+
+## 26 December 2026 — I3-QA-01 graph relocation
+
+The I3 checker now uses checkout-relative source identities.
+[Relocation checks and preserved S2 gates](WINDOWS-I3-F9D396E.md#i3-qa-01--checker-relocation).
+
+## 26 December 2026 — Windows I3 campaign graph
+
+The local f9d396e integration isolates the Windows campaign from editor host
+code and qualifies the new subtitle calls against S1.
+[Graph, verification and S2 blockers](WINDOWS-I3-F9D396E.md).
+
+<a id="presentation-20261226"></a>
+## 26 December 2026 · HD artwork on both development branches
+
+The `gped` and `beta-3` source now carries the production artwork, UI typefaces and icons. This supersedes the earlier December notes about missing packs and stand-in typefaces. Both English tracks remain included. The Beta 2 installer and its separate, optional sound packs are unchanged. The public update contains no remastered sound banks.
+
+Using the same offline Mint SDK and Release settings as the installed players, we built the public source on x86-64 and i686. The resulting executables and presentation libraries matched the installed files byte for byte. SHA-256 follows.
+
+- `gp2/build/woj-native-mission` — `4b3e19652e6d0664e24961748c6297f488a5457f27324e6348c1c8c0ee54b3a8`
+- `gp2/build/WOJMonitor.bin` — `e9ad02326c3629e408f13a40d8744d58ac5094d55bf73ac1a904b7290d905290`
+- `gp2/build/gped-player` — `dee55a3c9ecee617025d3497944e403286970a2b5c6c3dd10405e5284d27cd27`
+- `gp2/build/gped-routes` — `a261929ea73bd568574d5473f5060e05b8d4ced0825b4156436abcc4fbb7696e`
+- `gp2/build/libgped-preview.so` — `144786fc3efc57e332cc438de86fe07935365b48712bd124d5bc2b4562b36991`
+- `gp2/build32/woj-native-mission` — `60bc26a6608ecbf3f1d9907318ec74080aa87d08b93c225fe50aca44c8e194ea`
+- `gp2/build32/WOJMonitor.bin` — `e9ad02326c3629e408f13a40d8744d58ac5094d55bf73ac1a904b7290d905290`
+- `gp2/build32/gped-player` — `98c8a39829404c52bb6d28657efe3666ca31b45ad6d48235eee18b115be94826`
+- `gp2/build32/gped-routes` — `0395a855cca9962b9b03fbfbf52ac8d53f7417a801906cc86ea252d1eaa85a37`
+- `gp2/build32/libgped-preview.so` — `e113e84bd3d56c85739116a74c1e0c0aa92ba18f51c9cbeb5414c1ba04a2aaa4`
+
+Automated runs used private homes, XDG directories, configuration, cards and saves, Xvfb, Mesa software OpenGL and silent SDL audio. The clean visual export used original sound, 960 × 720 windowed, the tracked INI templates, HD instruments, Recommissioned menus and English captions enabled for the menu tests. Both game folders passed `sha256sum -c presentation.sha256` after disc preparation. The same run checked 58 unique files including the built expansion monitor. These comparisons concern the same renderer, inputs and settings. They do not cover other drivers or a full playthrough.
+
+**Weapons of Justice.** We used the English European PAL SCES_016.25 disc (boot SHA-256 `8c89fea443bb78b28a403a2a88b7eb02efab3804b760fb46f7a7bb26847256cb`) and the English PC OEM 1.19.2 library. The [preparation commands](../README.md#prepare-your-game-libraries) reproduced all four cockpit descriptions, the cursor and the police mark. All twelve files in `tools/release-ui.sha256` passed. `./GPed --check-install` reported both libraries and Custom Player preview and stills support.
+
+On each architecture we ran `./play --native --menu --config "$WOJ_CONFIG" --windowed --resolution 960x720 --controls-log "$HOME/controls.csv"`, replacing `--native` with `--32` for i686. The dispatch animation loaded 384 frames at 24 Hz. After at least 40 root-menu fields, SIGTERM ended both runs with status 0.
+
+With the original template and the Beta 2 empty audio index, the same players ran `--mission 1 --replay "$HOME/flight.pad" --capture-dir "$HOME/.local/caps"` in place of the menu and control log. Replay steps were `run 20 0`, `snap start`, `run 70 1`, `snap before`, `run 45 1`, `snap middle`, `run 100 1`, `snap last`. Both reported remastered HUD lettering. SHA-256 matched the installed game for all four frames on each architecture. The [runtime guide](../../shared/PRESENTATION.md) explains placement and recovery.
+
+<a id="source-20261226"></a>
+## 26 December 2026 · GPed, Custom Player and campaign graphics
+
+Both `gped` and `beta-3` carry the City library, floating tools, camera gestures, native preview and portable missions. See the [handbook](GPED.md) and [implementation guide](GPED-IMPLEMENTATION.md). The campaign player also includes the four effects levels, extended dome view and optional subtitle playback.
+
+We built x86-64 Release with the [contributor fonts](../README.md#build-the-native-player) and `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` from `gp2`. We ran `cmake --build build --parallel 5 --target woj-native-mission` with all ten check targets. The following SHA-256 values identify this source build.
+
+- `woj-native-mission` — `a15ad1d6170bb4d442b5ec0764d564bae6bf5aa58f7127ace8a3d5673a288ac1`
+- `libgped-preview.so` — `19f9cdffdc8ca971a5a8880741e66e8d479a1af9e9831f5babed3b7204a242b9`
+- `gped-player` — `262a6d38ece0397a69c3af452b2629f26623ff75ed018694afd12e57cc8ae3c5`
+- `gped-routes` — `cc3e4dc91fe3cb7bf7f91bc3c82e96f6a30dfd5dbfe8c91460f7156ee7aefa6d`
+
+All ten `woj-…-check` programs passed. The targets cover display, controls, save, frame pacing, frame interpolation, remaster effects, campaign profile, surface marks, presentation and surface. Display and presentation used separate temporary directories. Surface marks used `--golden ../shared/marks-golden.txt`.
+
+The editor check used private home and configuration directories, Xvfb, dummy audio, the European PAL SCES_016.25 disc (boot SHA-256 `8c89fea443bb78b28a403a2a88b7eb02efab3804b760fb46f7a7bb26847256cb`) and English OEM 1.19.2 data with `gpolice-native` SHA-256 `178b152b564630e41964780cb9cace7eef8316ae15221f0f167b613be64d1fcb`. The first check detected the missing Havoc cockpit description. After supplying [locally prepared assets](../README.md#prepare-your-game-libraries), `./GPed --check-install` reported both libraries and preview and stills support in the Custom Player. Running `./GPed --check` on each of the eleven `examples/gped/*.gped` maps and the Night Shift project validated all eleven maps and both project missions. Both players passed `--gped-capabilities` and the campaign player accepted the private template with `--check-config`.
+
+A separate `python3 -B verification/gped-custom-maps.py --flight` run exercised the x86-64 Custom Player in a private offscreen session with software rendering and dummy audio. Relay, orbital, walker, timer and Venom all passed at 640 × 480, windowed with blur disabled. Each replay sampled the start after 20 steps at input 0 and three more states after 70, 45 and 100 additional steps at input 1. These tests did not cover an interactive F5 session or a campaign flight.
+
+Both public x86-64 players also ran with `GP_SUBTITLE_TRACE=1`, no pack override, a 960 × 720 window and `[Subtitles] Enabled = true` in private copies of their templates. GP1 (`178b152b564630e41964780cb9cace7eef8316ae15221f0f167b613be64d1fcb`) ran the benchmark input `section boot` → `menu 240000` → `sleep 500` → `section end` → `quit`. GP2 (`a15ad1d6170bb4d442b5ec0764d564bae6bf5aa58f7127ace8a3d5673a288ac1`) used `./play --native --menu --menu-page subtitles --config "$WOJ_CONFIG" --windowed --resolution 960x720` and received SIGTERM three seconds after startup reported enabled captions. Both exited with status 0. The [supplied English tracks](../../shared/SUBTITLE-PACK.md) loaded with 682 and 723 recordings respectively, Medium size, 75% opacity and speaker labels. This verified discovery and settings. Dialogue timing and complete campaign coverage were outside this check.
+
+## 26 December 2026 — GP2-S1-QA-01 diagnostic path delta
+
+Independent QA found that the S1 caller round-tripped a native Unicode basename
+through a narrow path when deriving its crash log. It now appends an ASCII suffix
+to the original native path via the same helper exercised by the real crash test.
+Debug/Release delta checks passed exact ASCII/Unicode placement, retained configs,
+bounded four-breadcrumb reports and open-error/empty-path stderr fallback. The
+backend and other S1 services remain unchanged; original QA FAIL evidence stays.
+[Correction, reproduction and delta limits](WINDOWS-PLATFORM.md#gp2-s1-qa-01--diagnostic-filename-correction).
+Independent delta QA is pending; S2 is not activated.
+
+## 26 December 2026 — Private Windows S1 platform contracts
+
+Extended QA-passed S0 with Windows helper jobs, bounded asynchronous stdout,
+cancellation and preflight; Unicode host paths and exclusive atomic persistence;
+Win32 crash breadcrumbs; and context-local CRT/HUD dispatch. GP1 and GP2 now use
+the same small C GL resolver, and both titles retain the existing immutable file
+mapper. GP2-only host adapters stay under its platform directory. Debug/Release
+contracts and narrow GP1 regression passed; full native linking, Linux execution,
+data preparation and gameplay are not claimed. S2 requires separate approval.
+[Ownership, operation, reproduction and limits](WINDOWS-PLATFORM.md).
+
+## 26 December 2026 — Private Windows S0 build graph
+
+Starting at Windows `ef2cd2e` / upstream `1002ef5`, added independent GP2 Windows
+presets and direct SDL2/FreeType/zlib manifest. Explicit editor/reference options
+preserve the Linux defaults while removing those targets in native Windows
+presets. Reused the contributor font generator, staged only the canonical pinned
+extension, and added real generated-input/File API checks plus seven deferred
+native CTest registrations. Developer Debug/Release S0 checks and narrow GP1
+preservation checks passed. Native compilation still fails at original POSIX
+environment calls in the CRT monitor; no S1 repair or gameplay was attempted.
+[Design, reproduction and limits](WINDOWS.md).
+
 <a id="beta-3-20261218b"></a>
 <a id="hd-presentation-default-20261218"></a>
 <a id="disc-folder-20261218"></a>

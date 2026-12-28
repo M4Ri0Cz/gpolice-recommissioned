@@ -12,6 +12,7 @@ import tempfile
 import recovery
 import graphics
 import map_library
+import players
 from gi.repository import GLib
 from widgets import *
 from canvas import colour,text_at,PALETTE
@@ -39,6 +40,8 @@ class Studio(Authoring, Gtk.Window):
         self.visible=dict.fromkeys(LAYERS,True);self.locked=dict.fromkeys(LAYERS,False)
         self.asset=None;self.actor=None;self.actor_ref=None;self.child=None;self.run_dir=None;self.refreshing=False
         self.debug=None
+        self.diagnostic=players.Diagnostic()
+        self.opened=players.origin(path)
         self.graphics=graphics.read()
         self.recovery=recovery.Recovery()
         from playview import PlayView
@@ -128,6 +131,7 @@ class Studio(Authoring, Gtk.Window):
         if self.perspective.failure or self.perspective.get_error():
             text_at(cr,15,25,str(self.perspective.failure or self.perspective.get_error()),13,"#f5b785");return
         width,height=w.get_allocated_width(),w.get_allocated_height()
+        text_at(cr,8,17,self.perspective.live.status,12,"#9be6dd")
         labels=[]
         for x,y,key,_ in getattr(self.perspective,"pick",()):
             if not (0<x<width and 0<y<height and key in self.scene):continue
@@ -160,6 +164,7 @@ class Studio(Authoring, Gtk.Window):
     def view_option(self,key,val):
         setattr(self,key,val);self.workspace.redraw()
     def refresh(self):
+        self.diagnostic.clear()
         for view in self.elevations.values():
             if view.drag:view.cancel()
         self.rebuild_scene()
@@ -169,6 +174,7 @@ class Studio(Authoring, Gtk.Window):
         map_title = self.p["title"] + ("  •" if self.p != self.saved else "")
         self.map_title.set_text(map_title)
         self.map_title.set_tooltip_text(map_title)
+        self.play_btn.set_tooltip_text(players.NAMES[players.target(self.p)]+" · "+self.p["title"])
         self.set_title(f'{self.p["title"]} — GPed')
         self.refresh_list();self.inspector();self.workspace.update()
         for browser in self.browsers.values():
@@ -434,6 +440,26 @@ class Studio(Authoring, Gtk.Window):
         if where:self.region_choice.set_active(where[0])
         for layer in {self.layer(self.scene[k]) for k in keys}:self.layer_eye[layer].set_active(True)
         self.select_many(keys);self.focus()
+    def player_choices(self,menu):
+        for item in menu.get_children():
+            menu.remove(item)
+        choices=self.diagnostic.choices(self.p,self.opened,bool(self.child))
+        def note(text):
+            item=Gtk.MenuItem(label=text)
+            item.set_sensitive(False)
+            menu.append(item)
+        note(players.NAMES[players.target(self.p)]+" · "+self.p["title"])
+        chosen=self.diagnostic.pin[0] if self.diagnostic.pin else None
+        for role,name,enabled,tip in choices:
+            item=Gtk.CheckMenuItem(label=name)
+            item.set_active(chosen==role)
+            item.set_sensitive(enabled)
+            item.set_tooltip_text(tip)
+            item.connect("activate",lambda _,key=role:self.choose_player(key))
+            menu.append(item)
+        note("Next attempt only" if any(row[2] for row in choices[1:]) else choices[1][3])
+        menu.show_all()
+
     def debugger(self):
         from play_debug import show
         show(self)
@@ -602,7 +628,7 @@ class Studio(Authoring, Gtk.Window):
     def check(self):
         try:
             from build import linked_assets
-            require_games(editor=True);validate(self.p);bank=linked_assets(self.p)
+            validate(self.p);require_games(editor=True,project=self.p);bank=linked_assets(self.p)
             self.notice(f"Check passed  ·  {len(self.p['props'])} placed props  ·  {len(self.p['cells'])} painted cells  ·  {len(bank.changed)} linked resources")
         except Exception as e:self.error(e)
     def discard(self):
@@ -623,6 +649,7 @@ class Studio(Authoring, Gtk.Window):
     def install(self,p,path):
         self.debug=None
         self.recovery.clear()
+        self.opened=players.origin(path)
         self.p=p;self.path=path;self.campaign_slot=map_library.slot(path);self.saved=deepcopy(p);self.history=[];self.future=[];self.reset_view()
     def choose_file(self,writing):
         action=Gtk.FileChooserAction.SAVE if writing else Gtk.FileChooserAction.OPEN
@@ -674,7 +701,9 @@ class Studio(Authoring, Gtk.Window):
         if not path:return
         try:
             installed = map_library.slot(path)
-            path = installed[2] if installed else path
+            # Keep the normal campaign shortcut, without promoting aliases or stale revisions.
+            if installed and players.origin(path):
+                path = installed[2]
             if self.discard():self.install(load(path),path)
         except Exception as e:self.error(e)
     def save(self,as_new=False):
@@ -693,6 +722,7 @@ class Studio(Authoring, Gtk.Window):
             else:
                 save(path,self.p)
         except Exception as e:self.error(e);return False
+        self.opened=players.origin(path)
         self.saved=deepcopy(self.p);self.recovery.clear();self.path=path;self.campaign_slot=installed;self.refresh();self.notice(f"Saved {path}");return True
     def restore_retail(self):
         if self.child:
@@ -718,12 +748,16 @@ class Studio(Authoring, Gtk.Window):
     def play(self):
         if self.child:
             self.stop();return
+        pin=self.diagnostic.take()
         try:
             validate(self.p)
+            require_games(editor=True,project=self.p)
+            record=players.session(self.p,self.opened,False,pin)
             from custom_maps import hud_layout
             profile = dict(self.graphics)
             profile["Editor.Layout"] = hud_layout()
             self.close_browsers()
+            self.perspective.live.pause()
             self.playview.start(profile["Editor.Window"]=="embedded")
             base=ROOT/".local/gped/sessions";base.mkdir(parents=True,exist_ok=True)
             self.session=tempfile.TemporaryDirectory(prefix="play-",dir=base)
@@ -731,6 +765,7 @@ class Studio(Authoring, Gtk.Window):
             save(self.run_dir/"snapshot.gped",self.p,private=True)
             (self.run_dir/"graphics.json").write_text(json.dumps(profile))
             from play_debug import PlayDebug
+            (self.run_dir/"player.json").write_text(json.dumps(record))
             self.debug=PlayDebug(self.p)
             self.log=(self.run_dir/"play.log").open("w")
             self.log_seen=0;self.log_partial=b"";self.play_status=None
@@ -768,7 +803,7 @@ class Studio(Authoring, Gtk.Window):
         status=next((line for line in reversed(lines) if line.startswith(b"GPed ")),None)
         if status is not None:self.play_status=status.decode(errors="replace").rstrip("\r")
         if result is None:
-            self.playview.find(self.child.pid)
+            if self.debug.observed or not sys.platform.startswith("linux"):self.playview.find(self.child.pid)
             # Keep the reason for a separate game window beside worker progress.
             if status is not None:self.notice(" ".join(filter(None,(self.play_status,self.playview.fallback))))
             return True
@@ -776,6 +811,7 @@ class Studio(Authoring, Gtk.Window):
         self.debug.close()
         self.child=None;self.playview.release();self.root_stack.set_visible_child_name("editor");self.log.close();self.play_btn.set_label("▶  Play map")
         self.workspace.views[self.workspace.active].grab_focus()
+        self.perspective.queue_render()
         if result not in (0,-signal.SIGTERM,-signal.SIGKILL):
             keep=ROOT/".local/gped"/("error-"+self.run_dir.name+".log")
             import shutil
@@ -784,7 +820,11 @@ class Studio(Authoring, Gtk.Window):
             self.notice("Mission complete · "+self.p["debrief"])
         else:self.notice("Playtest ended. Map edits are ready to continue.")
         self.session.cleanup()
-        if self.restart_requested:self.restart_requested=False;GLib.idle_add(self.play)
+        if self.restart_requested:
+            self.restart_requested=False
+            # Render callbacks can continually outrank an idle source.
+            # Relaunch on the next main-loop turn at normal priority.
+            GLib.timeout_add(1,self.play)
         return False
     def stop(self):
         if self.child and self.child.poll() is None:
@@ -806,7 +846,8 @@ class Studio(Authoring, Gtk.Window):
     def key(self,_w,event):
         name=Gdk.keyval_name(event.keyval) or "";ctrl=bool(event.state&Gdk.ModifierType.CONTROL_MASK)
         if self.child and self.root_stack.get_visible_child_name()=="test":
-            if name=="Escape" and ctrl:self.stop();return True
+            if name=="F5" and event.state & Gtk.accelerator_get_default_mod_mask()==Gdk.ModifierType.SHIFT_MASK:
+                self.stop();return True
             return False
         shift=bool(event.state&Gdk.ModifierType.SHIFT_MASK)
         if ctrl and name.lower() in ("s","o","n"):
@@ -815,7 +856,7 @@ class Studio(Authoring, Gtk.Window):
         if ctrl and name.lower() in ("z","y"):self.undo(shift or name.lower()=="y");return True
         if ctrl and name.lower()=="d":self.duplicate();return True
         if name=="Tab" and self.get_focus() in self.workspace.views.values():self.switch_view();return True
-        if name=="F5":self.play();return True
+        if name=="F5" and not shift:self.play();return True
         if name=="Delete":self.delete();return True
         if name=="F6":self.workspace.toggle_panels();return True
         if name=="Home":self.workspace.fit();return True

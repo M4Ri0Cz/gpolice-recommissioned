@@ -1,5 +1,84 @@
 # G-Police: Recommissioned development record
 
+## 26 December 2026 — I12-QA-02 Windows weapon regression
+
+The Windows weapon regression now declares its existing zlib dependency
+for the production fire card atlas decoder.
+[Integration and validation](WINDOWS-UPSTREAM-F9D396E.md#i12-qa-02--windows-weapon-fixture-link).
+
+## 26 December 2026 — I12-QA-01 Windows journal regression
+
+The journal regression now links the same Windows film implementation as the
+player, with a test-only camera boundary for calls outside ordinary journal
+operation. The [integration handoff](WINDOWS-UPSTREAM-F9D396E.md#i12-qa-01--windows-journal-test-link)
+distinguishes the targeted correction from verification of the full default
+build.
+
+## 26 December 2026 — Windows f9d396e I1–I2
+
+The local integration combines the accepted Windows and S1 histories with the
+new upstream and adapts GP1 generation, native linking and subtitle host I/O.
+[Integration, reproduction and QA limits](WINDOWS-UPSTREAM-F9D396E.md).
+
+<a id="presentation-20261226"></a>
+## 26 December 2026 · HD artwork on both development branches
+
+The `gped` and `beta-3` source now carries the production artwork, UI typefaces and icons. This supersedes the earlier December notes about missing packs and stand-in typefaces. Both English tracks remain included. The Beta 2 installer and its separate, optional sound packs are unchanged. The public update contains no remastered sound banks.
+
+Using the same offline Mint SDK and Release settings as the installed players, we built the public source on x86-64 and i686. The resulting executables and presentation libraries matched the installed files byte for byte. SHA-256 follows.
+
+- `gp1/build/gpolice-native` — `f16b9c612426028047b31f24e77bf2bfe597814a318102babee2e3d8bd8405c5`
+- `gp1/build32/gpolice-native` — `a03598e02552b6077e88fec7b3adee29fdaea0a07cd1904e10eaea626035dc02`
+
+Automated runs used private homes, XDG directories, configuration, cards and saves, Xvfb, Mesa software OpenGL and silent SDL audio. The clean visual export used original sound, 960 × 720 windowed, the tracked INI templates, HD instruments, Recommissioned menus and English captions enabled for the menu tests. Both game folders passed `sha256sum -c presentation.sha256` after disc preparation. The same run checked 58 unique files including the built expansion monitor. These comparisons concern the same renderer, inputs and settings. They do not cover other drivers or a full playthrough.
+
+**G-Police.** The PC OEM 1.19.2 executable had SHA-256 `7bfd6236c0f6fd04103b3f7d85427598a2a9cce2e67cb205bbc3beca4d099c25`. The 64-bit build reused a prepared translation. The 32-bit build used the fresh [source preparation](../BUILDING.md). The resulting startup snapshot matched. Of 191 generated inputs, 189 matched byte for byte. The billboard and bloom test headers differed in formatting, with identical array names and bytes. The first cached build ran before unpacking on a read-only mount and could not write. Running `bash scripts/prepare-presentation.sh` before mounting resolved it.
+
+The isolated build test initially copied neither the unpacker nor the two archives. After adding those to its input list, all eight [artwork and independent build checks](../BUILDING.md#menu-artwork-and-crt) passed, including `menu-fonts-pack` and `hud-phosphor-art`. A truncated archive produced no partial output. A different existing file was preserved. Restoring the input and preparing twice verified recovery and reuse.
+
+Each player ran `GP_BENCH_INPUT` with `section boot` → `menu 240000` → `sleep 500` → `section end` → `quit` against the snapshot and data view, with an explicit private INI and saves. Both exited 0, loaded 99 high-resolution text textures and 49 HUD textures and selected original sound without the optional pack.
+
+<a id="source-20261226"></a>
+## 26 December 2026 · GPed and both native players
+
+The `gped` and `beta-3` branches now share the editor and game changes. These include the fourth effects level, dome view distance, surface lighting, optional subtitles and the offline replay camera. Follow [the build guide](../BUILDING.md) for the required inputs.
+
+The x86-64 source check used the English 1.19.2 OEM data (GPOLICE.EXE SHA-256 `7bfd6236c0f6fd04103b3f7d85427598a2a9cce2e67cb205bbc3beca4d099c25`), a previously prepared lift and the pinned runtime. Running `python3 scripts/catalog_weapon_fx.py --data local/oem-disc` and `python3 scripts/catalog_surfaces.py --data local/oem-disc` from `gp1` reproduced both reference headers byte for byte. The run reused prepared inputs and did not exercise a fresh disc import.
+
+From `gp1`, run `cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo`, `cmake --build build --parallel 6` and `ctest --test-dir build --output-on-failure -j4 --timeout 240`. The first run placed the scratch tree inside the expansion directory. That absolute prefix appeared in every compile command and tripped `standalone-gp1-tree`. Rebuilding with only `gp1`, `shared` and `tools` in a separate directory produced `gpolice-native` SHA-256 `bb039f615098d6c4f71909b7bd752c530948cf3fb3f519213f0dbe19ffe3a854`. All 158 enabled tests passed. The two disabled artwork tests were `menu-fonts-pack` and `hud-phosphor-art`. These automated tests used a private home, configuration, Xvfb and silent audio. No live campaign or capture session was part of this public build check.
+
+Both public x86-64 players also ran with `GP_SUBTITLE_TRACE=1`, no pack override, a 960 × 720 window and `[Subtitles] Enabled = true` in private copies of their templates. GP1 (`178b152b564630e41964780cb9cace7eef8316ae15221f0f167b613be64d1fcb`) ran the benchmark input `section boot` → `menu 240000` → `sleep 500` → `section end` → `quit`. GP2 (`a15ad1d6170bb4d442b5ec0764d564bae6bf5aa58f7127ace8a3d5673a288ac1`) used `./play --native --menu --menu-page subtitles --config "$WOJ_CONFIG" --windowed --resolution 960x720` and received SIGTERM three seconds after startup reported enabled captions. Both exited with status 0. The [supplied English tracks](../../shared/SUBTITLE-PACK.md) loaded with 682 and 723 recordings respectively, Medium size, 75% opacity and speaker labels. This verified discovery and settings. Dialogue timing and complete campaign coverage were outside this check.
+
+## 26 December 2026 — Owner-approved Unicode installation paths
+
+Added Windows UTF-16 command-line to UTF-8 conversion and scoped wide stdio/access
+for installation-derived host files. Preserved Linux entry behavior, guest ABI,
+root-relative data/profile protection, accepted binary and media. Extended the
+private builder with explicit runtime/source fingerprint validation and the
+worker with a Unicode-capability gate. Added native argument/file and atomic
+configuration-persistence tests plus packager stale-input tests. New executable
+and actual installed-runtime validation are separate from earlier acceptance.
+[Implementation](../../BUILDING.md).
+
+## 26 December 2026 — Installer QA findings
+
+Independent QA rejected the initial frontend's success/error result handling
+and left Czech destinations unaccepted. Prepared a retained-process-handle and
+terminal-status correction shared by CLI/UI, and restricted source errors to
+the media the front end supports. Added actual owned-form event-handler tests.
+No game rebuild or runtime Unicode change is included; the latter needs a scope
+decision. [Implementation and limits](../../BUILDING.md).
+
+## 26 December 2026 — Private Windows installation candidate
+
+Added a Windows Forms front end over the existing media importer and campaign
+auditor, with project-local portable tools, staged installation, atomic revision
+selection and profile-preserving updates. The accepted game EXE, original media,
+upstream fixes and retained reference installation are not changed. Added failure
+and preservation tests and Debug/Release native launcher/setup checks. This is
+developer validation for a private candidate; GUI interaction and independent QA
+remain separate. [Implementation and validation](../../BUILDING.md).
+
 ## 25 December 2026 — Windows upstream-1002 publication preparation
 
 Prepared the accepted Windows implementation for a source-only update with

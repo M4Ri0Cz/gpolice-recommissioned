@@ -6,6 +6,7 @@
 #include "projectile_bomb_visual.hpp"
 #include "missile_trail.hpp"
 #include "projectile_visual.hpp"
+#include "restored_effects.hpp"
 
 namespace woj::mission {
 using namespace flight_math;
@@ -48,6 +49,7 @@ void advance_epp(FlightProjectile& shot,int elapsed,const FlightWorld& world,std
                     if(shot.type==1)shot.ignored_actors.push_back(actor);
                     else shot.seconds_left=0;
                 } else if((shot.type==1 || shot.type>=10) && world.math_tables) {
+                    shot.surface_at=shot.position;shot.surface_normal=normal;shot.surface_clock=clock;   // presentation only
                     shot.velocity=world_vec(epp_surface_velocity(*world.math_tables,fixed(shot.velocity,1/speed_scale),
                                                                 fixed(normal,16384),shot.type==1),speed_scale);
                     if(shot.type==1)shot.type=10;
@@ -60,8 +62,13 @@ void advance_epp(FlightProjectile& shot,int elapsed,const FlightWorld& world,std
         }
         if(clock==shot.guide_next) {
             emissions.push_back({shot.position,shot.velocity,FlightWeapon::epp,shot.type,clock-end});
+            if(shot.type>=10) {
+                auto& e=emissions.back();
+                e.surface_at=shot.surface_at;e.surface_normal=shot.surface_normal;e.flame_pair=++shot.flame_pairs;e.fx_number=shot.fx_number;
+            }
             auto velocity=fixed(shot.velocity,1/speed_scale);
             if(epp_maintenance(shot.type,velocity)) {
+                shot.pulse_clock=clock;   // presentation only
                 blasts.push_back({shot.position,-(clock-begin),0,{}});
                 impacts.push_back({shot.position,{},FlightWeapon::epp,16,600,-1,false,{},true});
             }
@@ -308,6 +315,10 @@ void Flight::project_targets(const FlightWorld& world) {
     }
 }
 
+FlightLaunch Flight::muzzle_now(Muzzle muzzle,const FlightWorld& world) const {
+    return {WeaponEffect::bullet,0,mount_position(*this,world_vec(world.weapon_assets.muzzles[static_cast<unsigned>(muzzle)])),shot_basis(*this,world)};
+}
+
 void Flight::fire_request(const WeaponRequest& req,const FlightWorld& world) {
     const auto& assets=world.weapon_assets;
     const auto& mount=assets.muzzles[static_cast<unsigned>(req.muzzle)];
@@ -352,6 +363,7 @@ void Flight::fire_request(const WeaponRequest& req,const FlightWorld& world) {
         const auto& profile=assets.missiles.at(req.type);
         shot.weapon=FlightWeapon::missile;shot.flags=profile.flags;
         shot.exhaust_salvo=req.salvo_index;shot.exhaust_colour_slot=req.burst_member;
+        shot.from_corsair=vehicle==PlayerVehicle::corsair;
         shot.ignition=(profile.ignition+((profile.flags&0x200)?200*req.salvo_index:0))/clock_hz;
         shot.cruise=profile.cruise*speed_scale;shot.turn_rate=profile.turn_limit;
         shot.seconds_left=(world.space?profile.space_life:profile.urban_life)/clock_hz;
@@ -389,7 +401,7 @@ void Flight::fire_request(const WeaponRequest& req,const FlightWorld& world) {
         shot.weapon=FlightWeapon::epp;shot.seconds_left=4000/clock_hz;
         shot.velocity=scale(ray,(req.type?20000:40000)*speed_scale);
         if(world.space)shot.velocity=add(shot.velocity,world_vec(world.relative_motion,speed_scale));
-        shot.damage=req.type?2000:1;shot.wall_half=100;
+        shot.damage=req.type?2000:1;shot.wall_half=100;shot.fx_number=statistic_shots+1;
         break;
     case WeaponEffect::bomb:
         shot.weapon=FlightWeapon::bomb;
@@ -411,6 +423,8 @@ void Flight::fire_request(const WeaponRequest& req,const FlightWorld& world) {
     case WeaponEffect::wingman:case WeaponEffect::ground_team:return;
     }
     shot.trail_previous=shot.wide_trail_previous=shot.position;
+    auto launch=muzzle_now(req.muzzle,world);launch.effect=req.effect;launch.type=req.type;launches.push_back(launch);
+    if(req.effect==WeaponEffect::missile && launch_puff_shown(vehicle,req.effect,req.type))shot.launch_number=++launch_count_;
     projectiles.push_back(shot);
     if(req.effect!=WeaponEffect::bomb)++statistic_shots;
     if(req.primary)++primary_shots;else ++secondary_shots;
@@ -524,7 +538,7 @@ void Flight::weapons(const FlightInput& input, const FlightWorld& world) {
             consumed+=remaining*first;remaining*=1-first;
             const int age=int(std::lround((initial_age+consumed)*clock_hz));
             const int damage=shot.weapon==FlightWeapon::seeker?900:shot.damage;
-            impacts.push_back({shot.position,shot.velocity,shot.weapon,shot.type,damage,actor_hit,false,normal,false,age,shot.launch_pose,contact_visible,contact_wide});
+            impacts.push_back({shot.position,shot.velocity,shot.weapon,shot.type,damage,actor_hit,false,normal,false,age,shot.launch_pose,contact_visible,contact_wide,shot.from_corsair});
             if(actor_hit>=0)hits.push_back({actor_hit,damage,shot.weapon});
             if(actor_hit>=0 && shot.weapon!=FlightWeapon::bomb && !(shot.weapon==FlightWeapon::missile && shot.type==17 && age<200))++statistic_hits;
             if(shot.weapon==FlightWeapon::bomb || shot.weapon==FlightWeapon::missile) {

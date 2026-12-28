@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Fit the explosion meshes' growth and cooling to the original sprite frames
+"""Fit the fire cloud mesh's growth and cooling to the original sprite frames
 (docs/WEAPON-EFFECTS.md#sizes).
 
-For each keyframe of the fireball and firecloud meshes this reads the original
-frame the game would be showing (GpKlm 1 to 4, GpFbmbx), measures how much of
+For each keyframe of the firecloud mesh this reads the original
+frame the game would be showing (GpFbmbx), measures how much of
 the sprite is lit, how much is hot and how bright its middle is, and searches
 for the shell radius, the heat and the share of that heat kept by the middle
 that give the mesh the same three measures when drawn with the game's shading.
-It prints the values to paste into FIREBALL and FIRECLOUD in
+It prints the values to paste into FIRECLOUD in
 scripts/weapon_fx_model.py, or with --check only compares the current values.
 The original archives are read-only and nothing from them is written out.
 """
@@ -24,7 +24,7 @@ LIT,HOT=48,140           # lit: brightest channel above LIT; hot: green above HO
 MIDDLE=0.2               # the middle: within this fraction of the half-width of the centre
 SIZE=96                  # pixels across the sprite
 VIEWS=((1,0.3,0.2),(-0.2,1,0.4))
-SOURCES={'fireball':(['%dklam%%02d'%k for k in (1,2,3,4)],28),'firecloud':(['fbmb%02d'],25)}
+SOURCES={'firecloud':(['fbmb%02d'],25)}
 
 def areas(rgb):
     """Radius of a disc with the lit area, and with the hot area, as fractions of the
@@ -95,7 +95,7 @@ def main():
     p.add_argument('--data',type=Path,default=ROOT/'local/oem-disc')
     p.add_argument('--check',action='store_true',help='report the current values against the original frames; fit nothing')
     a=p.parse_args();resources=Resources(a.data);worst=np.zeros(3)
-    for name,current in (('fireball',model.FIREBALL),('firecloud',model.FIRECLOUD)):
+    for name,current in (('firecloud',model.FIRECLOUD),):
         measured=originals(resources,name)
         if a.check:
             count=len(current['spread'])

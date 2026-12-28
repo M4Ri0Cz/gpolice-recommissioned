@@ -1,9 +1,13 @@
 #pragma once
 #include <SDL.h>
+#ifdef _WIN32
+#include "platform/windows_child.hpp"
+#endif
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -17,15 +21,23 @@ inline std::filesystem::path installed_pack(const std::filesystem::path& menu,co
         const auto sibling=menu.parent_path().parent_path()/"ui"/pack;
         if(std::filesystem::is_directory(sibling,ec))return sibling;
     }
+#ifdef _WIN32
+    if(const auto launcher=gp::host::environment_path(L"WOJ_LAUNCHER")) {
+        const auto root=launcher->parent_path();
+        if(root.is_absolute())return root/".local/ui"/pack;
+    }
+    const auto executable=gp::host::executable_path();
+    if(executable.empty())return {};
+    return executable.parent_path()/"../.local/ui"/pack;
+#else
     if(const auto launcher=SDL_getenv("WOJ_LAUNCHER")) {
         const auto root=std::filesystem::path(launcher).parent_path();
         if(root.is_absolute())return root/".local/ui"/pack;
     }
-    char* base=SDL_GetBasePath();
+    std::unique_ptr<char,decltype(&SDL_free)> base(SDL_GetBasePath(),SDL_free);
     if(!base)return {};
-    const auto candidate=std::filesystem::path(base)/"../.local/ui"/pack;
-    SDL_free(base);
-    return candidate;
+    return std::filesystem::path(base.get())/"../.local/ui"/pack;
+#endif
 }
 
 inline std::vector<unsigned char> read_plane(const std::filesystem::path& path,int id,int level,int base_width,int base_height,std::string_view signature) {

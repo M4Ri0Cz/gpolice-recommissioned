@@ -1,10 +1,12 @@
 #define _DEFAULT_SOURCE 1
+#include <stdlib.h>
 /* Isolated native arena. No display, audio, original install writes or saves. */
 #include "win32hle.h"
 #include "world_options.h"
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include "private_arena.h"
 
 ptrdiff_t g_mem_base;
@@ -12,6 +14,8 @@ static uint32_t allocation=0x900000;
 void *hle_alloc(uint32_t n){uint32_t at=allocation;allocation+=(n+15)&~15u;assert(allocation<0xb00000);return hle_ptr(at);}
 uint32_t hle_va_bad(const void *p){(void)p;abort();}
 void hle_fatal(const char *format,...){va_list ap;va_start(ap,format);vfprintf(stderr,format,ap);va_end(ap);abort();}
+static int dome_scope_calls,dome_scope_state;
+void gp_render_dome_scope(int enabled){dome_scope_calls++;dome_scope_state=enabled;}
 static const int16_t identity[9]={16384,0,0,0,16384,0,0,0,16384};
 static const uint32_t stack=0x600000,region=0x601000,camera=0x602000,grid=0x603000,projection=0x604000,frame=0x605000;
 static int64_t floor2(int64_t n,unsigned bits){int64_t d=(int64_t)1<<bits;return n/d-(n<0 && n%d);}
@@ -146,12 +150,72 @@ static void dome(void) {
     assert(p!=native && p>=0x900000 && MEM32(frame+0x5a)==30);
     gp_world_dome_end();for(unsigned i=0;i<7;++i)assert(MEM32(addresses[i])==saved[i]);
     assert(gp_world_dome_list(frame,4,native)==native);gp_world_dome_end();
+    /* Lattice reveal (19 December 2026): the renderer's lattice scope follows
+     * the dome scope; a reveal limit leaves out far panels and empty planes. */
+    assert(dome_scope_state==0&&dome_scope_calls>=2);
+    {   GPWorldTile all[4096],near[4096];const int32_t c=131072;
+        /* 7 x 8 region at the origin, roof 131,072: 30 roof panels, walls one row. */
+        const int32_t px=3*c+c/2,py=1000,pz=4*c+c/2;
+        unsigned n=gp_world_dome_build(all,4096,4,7,8,0,0,c,px,py,pz);assert(n==30);
+        assert(gp_world_dome_build_near(near,4096,4,7,8,0,0,c,px,py,pz,0,px,py,pz,1)==30&&!memcmp(all,near,30*sizeof *all));
+        assert(gp_world_dome_build_near(near,4096,4,7,8,0,0,c,px,py,pz,4000000000u,px,py,pz,1)==30&&!memcmp(all,near,30*sizeof *all));
+        /* Straight overhead is 130,072 away; the neighbours at least 145,650. */
+        assert(gp_world_dome_build_near(near,4096,4,7,8,0,0,c,px,py,pz,131000,px,py,pz,1)==1);
+        int found=0;for(unsigned i=0;i<n;i++)if(all[i].x==near[0].x&&all[i].z==near[0].z)found=1;
+        assert(found&&near[0].x==0&&near[0].z==0); /* The roof cell straight above: offset (0, 0) from the camera cell. */
+        assert(gp_world_dome_build_near(near,4096,4,7,8,0,0,c,px,py,pz,130000,px,py,pz,1)==0);
+        /* The reveal's vertical stretch (W1: about 2): overhead counts as 260,144. */
+        assert(gp_world_dome_build_near(near,4096,4,7,8,0,0,c,px,py,pz,261000,px,py,pz,2)==1);
+        assert(gp_world_dome_build_near(near,4096,4,7,8,0,0,c,px,py,pz,260000,px,py,pz,2)==0);
+        /* A wall's horizontal gap is not stretched: the z-max wall 10,000 away, row 0. */
+        /* Planes 0 and 2: the z-max wall (z 917,504) and z-min wall (z 131,072). */
+        const int32_t wz=917504-10000;
+        assert(gp_world_dome_build_near(near,4096,0,7,8,0,0,c,px,py,wz,20000,px,py,wz,1)==1);
+        assert(gp_world_dome_build_near(near,4096,0,7,8,0,0,c,px,py,wz,20000,px,py,wz,3)==1);
+        assert(gp_world_dome_build_near(near,4096,2,7,8,0,0,c,px,py,wz,20000,px,py,wz,1)==0);
+        assert(gp_world_dome_build_near(near,4096,1,7,8,0,0,c,6*c-5000,py,pz,6000,6*c-5000,py,pz,1)==1); /* x-max wall, 786,432. */
+        assert(gp_world_dome_build_near(near,4096,3,7,8,0,0,c,6*c-5000,py,pz,6000,6*c-5000,py,pz,1)==0);
+    }
+    {   const int32_t away[3]={-50000000,0,-50000000};
+        gp_world_dome_reveal(1000,away,2);assert(gp_world_dome_begin()==0x100);gp_world_dome_end();
+        assert(gp_world_dome_begin()==0x11f);gp_world_dome_end(); /* Cleared with the scope. */
+        gp_world_dome_reveal(4000000000u,away,2);assert(gp_world_dome_begin()==0x11f);gp_world_dome_end();
+        gp_world_dome_reveal(1000,NULL,2);assert(gp_world_dome_begin()==0x11f);gp_world_dome_end();
+        gp_world_dome_reveal(1000,away,0);assert(gp_world_dome_begin()==0x11f);gp_world_dome_end(); /* No valid stretch: skip nothing. */
+    }
     assert(gp_world_options_configure(NULL));assert(!gp_world_dome_begin());
     assert(gp_world_traffic_cap()==14 && gp_world_traffic_table()==0x50084c);
 }
+/* Haze-Matched (19 December 2026): the published radius replaces the raw
+ * camera range at the start of 0x49279C, and the Unlocked values come back. */
+static void haze_matched(void) {
+    GPWorldOptions o=GP_WORLD_OPTIONS_DEFAULT;o.draw_mode=GP_WORLD_UNLIMITED;o.haze_matched=1;
+    assert(gp_world_options_configure(&o)&&gp_world_options_get().haze_matched==1);
+    camera_setup();assert(gp_world_camera(stack,195000)==8388608&&MEM32(stack)==8368608);
+    MEM32(0x53dfd4)=8388608;MEM32(0x53dfe8)=8368608;
+    gp_world_range_frame();assert(MEM32(0x53dfd4)==8388608&&MEM32(0x53dfe8)==8368608); /* Nothing published. */
+    gp_world_haze_match(900000);gp_world_range_frame();
+    assert(MEM32(0x53dfd4)==900000&&MEM32(0x53dfe8)==880000&&gp_world_options_diagnostics().haze_matched_far==900000);
+    gp_world_haze_match(0);gp_world_range_frame();assert(MEM32(0x53dfd4)==8388608&&MEM32(0x53dfe8)==8368608);
+    gp_world_haze_match(200000);gp_world_range_frame();assert(MEM32(0x53dfd4)==8388608); /* Below Further's cull: refused. */
+    gp_world_haze_match(8388608);gp_world_range_frame();assert(MEM32(0x53dfd4)==8388608); /* Not shorter: refused. */
+    gp_world_haze_match(900000);gp_world_range_frame();assert(MEM32(0x53dfd4)==900000);
+    o.haze_matched=0;assert(gp_world_options_configure(&o)); /* Configure puts the camera range back. */
+    assert(MEM32(0x53dfd4)==8388608&&MEM32(0x53dfe8)==8368608);
+    camera_setup();gp_world_camera(stack,195000);gp_world_haze_match(900000);gp_world_range_frame();
+    assert(MEM32(0x53dfd4)==8388608); /* Full Unlocked ignores the radius. */
+    assert(gp_world_options_configure(NULL));
+}
 int main(void) {
     gp_test_arena_begin(0xc00000);
-    ranges();division();tiles();object_and_grid();dome();
-gp_test_arena_end(0xc00000);
-    puts("Native world options: ranges, projections, candidate order, dome scope and original mode passed");return 0;
+    ranges();division();tiles();object_and_grid();dome();haze_matched();
+    setenv("GP_DEMO_FILM_TRAFFIC","furthest",1);
+    assert(gp_world_options_configure(NULL)&&gp_world_traffic_cap()==14);
+    setenv("GP_DEMO_FILM","fixture",1);
+    assert(gp_world_options_configure(NULL)&&gp_world_traffic_cap()==127);
+    camera_setup();assert(gp_world_camera(stack,195000)==195000&&!gp_world_extended());
+    assert(gp_world_traffic_far(0)==8388608&&gp_world_traffic_far(1)==2082151);
+    unsetenv("GP_DEMO_FILM");unsetenv("GP_DEMO_FILM_TRAFFIC");
+    gp_test_arena_end(0xc00000);
+    puts("Native world options: ranges, projections, candidate order, dome scope, lattice reveal panels, Haze-Matched range and original mode passed");return 0;
 }

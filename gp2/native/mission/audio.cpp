@@ -8,13 +8,13 @@
 
 namespace woj::mission {
 void MissionAudio::Clip::load_sound(const std::filesystem::path& path) {
-    if (!file.open(path.c_str()) || file.size()<12)
-        throw std::runtime_error("Cannot map sound " + path.string());
+    if (!file.open(path) || file.size()<12)
+        throw std::runtime_error("Cannot map sound " + path.u8string());
     const auto* header=file.data();
     rate=gp_readonly_le32(header);
     channels=gp_readonly_le16(header+4);
     frames=gp_readonly_le32(header+8);
-    const auto invalid=[&] { return std::runtime_error("Invalid sound " + path.string()); };
+    const auto invalid=[&] { return std::runtime_error("Invalid sound " + path.u8string()); };
     if (rate<8000 || rate>96000 || (channels!=1 && channels!=2) ||
         gp_readonly_le16(header+6)!=16 || !frames || frames>32000000) throw invalid();
     const uint64_t first_pass=12ULL+uint64_t(frames)*channels*2;
@@ -52,6 +52,7 @@ void MissionAudio::select_remaster(bool enabled) {
     for(const auto& [key,path]:clip_paths_)next[key].load_sound(edition(path,enabled));
     voices_={};
     radio_={};
+    if(s1_enabled())subtitles_.replace();
     clips_.swap(next);
     remastered_=enabled;
 }
@@ -65,7 +66,7 @@ void MissionAudio::briefing_voice(const std::filesystem::path& path) {
 MissionAudio::MissionAudio(const std::filesystem::path& directory,bool remastered) : music_(directory),remastered_(remastered) {
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (entry.path().extension() != ".pcm") continue;
-        load_clip(entry.path().stem().string(),entry.path());
+        load_clip(entry.path().stem().u8string(),entry.path());
     }
     if (!clips_.count("engine")) throw std::runtime_error("Missing player engine sample");
     open_device();
@@ -87,7 +88,22 @@ void MissionAudio::open_device() {
     SDL_PauseAudioDevice(device_,paused_?1:0);
 }
 
-MissionAudio::~MissionAudio() { if(device_)SDL_CloseAudioDevice(device_); }
+MissionAudio::~MissionAudio() {
+    if(s1_enabled())subtitles_.replace();
+    if(device_)SDL_CloseAudioDevice(device_);
+}
+
+void MissionAudio::subtitle_story(int story) {
+    subtitle_keys_.clear();
+    if(story>0) {
+        subtitle_keys_["briefing"]="brief-"+std::to_string(story);
+        subtitle_keys_["debrief"]="debrief-"+std::to_string(story);
+    }
+}
+void MissionAudio::subtitle_message(int index,int bank,int channel) {
+    if(bank>=0 && channel>=0)
+        subtitle_keys_["radio-"+std::to_string(index)]=std::to_string(bank)+"-"+std::to_string(channel);
+}
 
 double MissionAudio::play(const std::string& key, double gain, bool radio, double pitch) {
     return play_stereo(key,gain,gain,radio,pitch);
@@ -99,6 +115,10 @@ double MissionAudio::play_stereo(const std::string& key,double left,double right
     Voice* voice=radio ? &radio_ : free_voice();
     if (!voice) return 0;
     *voice={&it->second,0,left,right,pitch};
+    if(radio && s1_enabled()) {
+        const auto match=subtitle_keys_.find(key);
+        subtitles_.replace(match==subtitle_keys_.end()?std::string{}:match->second);
+    }
     return double(it->second.frames) / it->second.rate;
 }
 
@@ -137,6 +157,7 @@ void MissionAudio::scene_loop(int actor,int resource,double left,double right,do
 
 void MissionAudio::silence() {
     SDL_ClearQueuedAudio(device_);
+    if(s1_enabled())subtitles_.replace();
     voices_={};
     radio_={};
 }
@@ -170,11 +191,15 @@ void MissionAudio::raptor_servo(double left,double right,double pitch,bool resta
     update_loop(-4,"weapon-1244",left,right,pitch,28);
 }
 
-void MissionAudio::field(int mood) {
+void MissionAudio::field(int mood,bool scripted) {
     if (paused_) return;
     constexpr unsigned field_frames = 44100 / 50;
     std::array<double,field_frames*2> mix{};
-    if (!menu_mode_ && mood>=0) music_.mix(mix.data(),field_frames,mood,radio_.clip!=nullptr);
+    // A scripted soundtrack occupies the same XA channel as a radio
+    // voice. Observe sample advance even when the music slider is at zero.
+    const bool movie=scripted && mood>=19 && mood<=26 && !menu_mode_ && !radio_.clip && s1_enabled();
+    MissionMusic::CutSpan cut;
+    if (!menu_mode_ && mood>=0) music_.mix(mix.data(),field_frames,mood,radio_.clip!=nullptr,movie?&cut:nullptr);
     for(auto& value:mix)value*=music_gain_;
     auto mix_voice=[&](Voice& v,double gain) {
         if (!v.clip) return;
@@ -206,6 +231,15 @@ void MissionAudio::field(int mood) {
         mix_voice(voice,sfx_gain_);
         voice.refreshed=false;
     }
+    double start_ms=0,step_ms=0;
+    unsigned voiced=0;
+    const bool track=subtitles_.active();
+    if(track && radio_.clip) {
+        const auto& c=*radio_.clip;
+        start_ms=1000*radio_.position/c.rate;
+        step_ms=1000*radio_.pitch/44100.;
+        voiced=std::min<double>(field_frames,std::ceil((c.frames-radio_.position)*44100/(c.rate*radio_.pitch)));
+    }
     mix_voice(radio_,speech_gain_);
     if(menu_mode_)mix_voice(menu_voice_,music_gain_);
     if(sound_mode_==0)for(unsigned i=0;i<field_frames;++i)mix[2*i]=mix[2*i+1]=(mix[2*i]+mix[2*i+1])*.5;
@@ -213,16 +247,20 @@ void MissionAudio::field(int mood) {
     for (unsigned i=0; i<pcm.size(); ++i)
         pcm[i] = static_cast<std::int16_t>(std::clamp(mix[i],-32768.0,32767.0));
     for (unsigned i=0; i<field_frames; ++i) audible_frames += (pcm[2*i] || pcm[2*i+1]);
-    if (SDL_GetQueuedAudioSize(device_) < 44100*4/8 &&
-        SDL_QueueAudio(device_,pcm.data(),sizeof(pcm)) < 0)
+    const bool accepted=SDL_GetQueuedAudioSize(device_) < 44100*4/8;
+    if(accepted && SDL_QueueAudio(device_,pcm.data(),sizeof(pcm))<0)
         throw std::runtime_error(SDL_GetError());
+    if(movie) {
+        if(!track && accepted && cut.count)subtitles_.replace("GPCUT"+std::to_string(mood-18));
+        subtitles_.submit(accepted?field_frames:0,accepted?cut.count:0,cut.start_ms,1000./44100,cut.ended,cut.offset);
+    } else if(track)subtitles_.submit(accepted?field_frames:0,accepted?voiced:0,start_ms,step_ms,!radio_.clip);
 }
 void MissionAudio::levels(int music,int sfx,int speech,int mode) {
     music_gain_=std::clamp(music,0,8)/5.;sfx_gain_=std::clamp(sfx,0,8)/6.;speech_gain_=std::clamp(speech,0,8)/5.;sound_mode_=mode;
 }
 void MissionAudio::menu_track(const std::filesystem::path& path,bool loop) {
     silence();menu_voice_={};menu_clip_=Clip{};
-    if(!menu_clip_.file.open(path.c_str()) || menu_clip_.file.size()<12)throw std::runtime_error("Missing original menu music: "+path.string());
+    if(!menu_clip_.file.open(path) || menu_clip_.file.size()<12)throw std::runtime_error("Missing original menu music: "+path.u8string());
     const auto* h=menu_clip_.file.data();menu_clip_.rate=gp_readonly_le32(h);menu_clip_.channels=gp_readonly_le16(h+4);menu_clip_.frames=gp_readonly_le32(h+8);
     if(menu_clip_.rate<8000 || menu_clip_.rate>96000 || (menu_clip_.channels!=1 && menu_clip_.channels!=2) || gp_readonly_le16(h+6)!=16 || !menu_clip_.frames || menu_clip_.file.size()!=12ULL+uint64_t(menu_clip_.frames)*menu_clip_.channels*2)throw std::runtime_error("Invalid menu music");
     menu_voice_={&menu_clip_,0,5./9,5./9,1};menu_voice_.loop_start=loop?0:-1;menu_mode_=true;pause(false);

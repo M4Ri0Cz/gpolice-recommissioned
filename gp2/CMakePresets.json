@@ -1,0 +1,48 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "gp2-windows-base", "hidden": true, "generator": "Ninja",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-mingw-ucrt",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/../triplets",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/../cmake/toolchains/windows-llvm-mingw-ucrt.cmake",
+        "VCPKG_MANIFEST_DIR": "${sourceDir}",
+        "VCPKG_MANIFEST_INSTALL": "OFF",
+        "VCPKG_APPLOCAL_DEPS": "ON",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/../build/gp2-windows-dependencies",
+        "GP2_BUILD_REFERENCE": "OFF", "GP2_BUILD_GPED_PREVIEW": "OFF",
+        "BUILD_TESTING": "ON", "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_MAKE_PROGRAM": "$env{LLVM_MINGW_ROOT}/bin/ninja.exe",
+        "GPOLICE_CLANG": "$env{LLVM_MINGW_ROOT}/bin/cc.exe",
+        "GPOLICE_WINDRES": "$env{LLVM_MINGW_ROOT}/bin/windres.exe"
+      }
+    },
+    {
+      "name": "gp2-windows-debug", "inherits": "gp2-windows-base",
+      "binaryDir": "${sourceDir}/../build/gp2-windows-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "gped-windows-e3", "inherits": "gp2-windows-base",
+      "binaryDir": "${sourceDir}/../build/gped-windows-e3",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release", "GP2_BUILD_GPED_E3": "ON", "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "gped-windows-e0", "inherits": "gp2-windows-base",
+      "binaryDir": "${sourceDir}/../build/gped-windows-e0",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release", "GP2_BUILD_GPED_E0": "ON", "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "gp2-windows-release", "inherits": "gp2-windows-base",
+      "binaryDir": "${sourceDir}/../build/gp2-windows-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    }
+  ]
+}

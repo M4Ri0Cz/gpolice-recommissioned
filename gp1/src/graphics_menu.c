@@ -1,5 +1,7 @@
 #include "graphics_menu.h"
 #include "gameplay_menu.h"
+#include "subtitle_pc.h"
+#include "../../shared/subtitle_s1.h"
 #include "mouse_menu.h"
 #include "settings_ui.h"
 #include "../../shared/settings_type.h"
@@ -60,9 +62,10 @@ static void set(GPConfig *c,const char *section,const char *key,const char *valu
 static int index_of(const char *value,const char *const *list,int n){for(int i=0;i<n;i++)if(!strcmp(value,list[i]))return i;return 0;}
 void gp_graphics_menu_project(const GPConfig *c){
  if(!c||gp_config_int(c,"Native","ConfigVersion")<2)return;
- const char *const views[]={"near","mid","far","very-far","further"};
+ const char *const views[]={"near","mid","far","very-far","further","furthest"};
  const char *const traffic[]={"low","medium","high"};const char *const animation[]={"low","normal","high","extreme"};
- int view=index_of(gp_config_string(c,"Camera","ViewDepth"),views,5)+1;if(view>4)view=4;
+ int view=index_of(gp_config_string(c,"Camera","ViewDepth"),views,6)+1;
+ if(view>4)view=4;
  MEM8(0x504fd8)=0; /* Legacy renderer filtering is never the native sampler. */
  MEM8(0x504fd9)=gp_config_int(c,"Graphics","Lensflare");
  MEM8(0x504fdc)=strcmp(gp_config_string(c,"Graphics","Haze"),"off")!=0;
@@ -160,6 +163,80 @@ static void slider_change(int row,float x){
  else snprintf(value,sizeof value,"%d",o->low+(int)lroundf(fraction*(o->high-o->low)));
  set(&s.candidate,o->section,o->key,value);gp_config_resolve(&s.candidate);s.message[0]=0;
 }
+/* Game Setup shares the OEM Graphics page transition, but its controls
+ * commit individually. Never run a Graphics preset or write display keys. */
+enum { GAME_CONTACTS, GAME_SPEECH, GAME_SIZE, GAME_BACKING, GAME_NAMES, GAME_BACK };
+static const int game_y[] = {42, 72, 92, 112, 132, GP_FOOTER_Y};
+static const char *const game_labels[] = {
+    "Civilian Vehicle Collisions", "English subtitles", "Text size",
+    "Background opacity", "Speaker names"
+};
+static const char *const game_keys[] = {NULL, "Enabled", "Size", "Background", "Speakers"};
+static const char *const subtitle_sizes[] = {"small", "medium", "large"};
+static const char *const subtitle_levels[] = {"0", "50", "75", "100"};
+
+static int game_hit(float x, float y) {
+    if (x >= 60 && x <= 450) {
+        for (int i = 0; i < GAME_BACK; ++i)
+            if (y >= game_y[i]-3 && y < game_y[i]+16) return i;
+        if (x < 150 && y >= GP_FOOTER_Y-5 && y < GP_FOOTER_Y+17) return GAME_BACK;
+    }
+    return -1;
+}
+static int game_index(int row) {
+    if (row == GAME_CONTACTS) return gp_gameplay_enabled();
+    const char *value = gp_config_string(&s.opened, "Subtitles", game_keys[row]);
+    if (row == GAME_SIZE) return index_of(value, subtitle_sizes, 3);
+    if (row == GAME_BACKING) return index_of(value, subtitle_levels, 4);
+    return gp_config_int(&s.opened, "Subtitles", game_keys[row]);
+}
+static void game_change(int row, int dir) {
+    if (row == GAME_CONTACTS) {
+        gp_gameplay_toggle();
+        return;
+    }
+    if (row <= GAME_CONTACTS || row >= GAME_BACK) return;
+    int n = row == GAME_SIZE ? 3 : row == GAME_BACKING ? 4 : 2;
+    int next = (game_index(row) + n + dir) % n;
+    const char *value = row == GAME_SIZE ? subtitle_sizes[next] :
+                        row == GAME_BACKING ? subtitle_levels[next] : next ? "true" : "false";
+    GPConfigChange change = {"Subtitles", game_keys[row], value};
+    GPConfig merged;
+    if (gp_config_store(s.path, &s.opened, &change, 1, &merged, s.message, sizeof s.message)) {
+        fprintf(stderr, "[subtitles] Save failed: %s\n", s.message);
+        return;
+    }
+    s.opened = merged;
+    gp_subtitle_pc_configure(&merged);
+    fprintf(stderr, "[subtitles] %s=%s\n", game_keys[row], value);
+}
+static void game_draw(void) {
+    static const char *const sizes[] = {"Small", "Medium", "Large"};
+    static const char *const levels[] = {"Clear", "50%", "75%", "100%"};
+    gp_settings_title("GAME SETUP", 12, 0xffffffff);
+    gp_settings_box(64, 62, 384, 0.7f, 0x78bddc66u);
+    for (int row = 0; row < GAME_BACK; ++row) {
+        int id = game_index(row);
+        const char *value = row == GAME_SIZE ? sizes[id] : row == GAME_BACKING ? levels[id] :
+                            id ? "On" : "Off";
+        unsigned ink = highlighted(row) ? GP_INK_HOT : GP_INK;
+        int y = game_y[row];
+        if (highlighted(row)) {
+            gp_settings_box(64, y-2, 384, 17, 0x4da3d72bu);
+            gp_settings_box(64, y-2, 2, 17, GP_INK_HOT);
+        }
+        gp_settings_text(game_labels[row], 76, y, 12, ink);
+        gp_settings_arrow(273, y, 0, ink);
+        gp_settings_center(value, 354, y, 12, ink);
+        gp_settings_arrow(425, y, 1, ink);
+    }
+    int available = s2_available();
+    gp_settings_center(available ? "Preview   /   English sample" : "Preview   /   English pack unavailable",
+                       256, 155, 10, available ? GP_INK_DIM : GP_INK_HOT);
+    gp_settings_text("Back", GP_CANCEL_X, GP_FOOTER_Y, 12, highlighted(GAME_BACK) ? GP_INK_HOT : GP_INK);
+    if (*s.message || gp_gameplay_failed())
+        gp_settings_center("Save failed. Reopen Game Setup.", 280, GP_FOOTER_Y, 10, GP_INK_HOT);
+}
 static int next_game_page;
 void gp_graphics_game_page_next(void){next_game_page=1;}
 static void begin(void){
@@ -170,6 +247,10 @@ static void begin(void){
  }
  s.opened=s.accepted;s.message[0]=0;
  if(gp_config_read(&s.opened,s.path,s.message,sizeof s.message))s.opened=s.accepted;
+ if(s.gameplay) {
+    gp_subtitle_pc_configure(&s.opened);
+    s2_preview(1);
+ }
  s.candidate=s.opened;gp_graphics_upgrade(&s.candidate);s.preview=s.accepted;
  s.opening_fullscreen=(SDL_GetWindowFlags(gp_render_window())&SDL_WINDOW_FULLSCREEN)!=0;
  set(&s.candidate,"Display","Fullscreen",s.opening_fullscreen?"true":"false");
@@ -178,6 +259,7 @@ static void begin(void){
  fprintf(stderr,"[graphics-menu] opened preset=%s\n",gp_config_string(&s.candidate,"Graphics","Preset"));
 }
 static void close_page(void){
+ if(s.gameplay)s2_preview(0);
  if(s.pointer_inside){int x=(int)(s.pointer_x*640/GP_PAGE_W)-16,y=(int)(s.pointer_y*480/GP_PAGE_H)-16;if(x<0)x=0;if(x>607)x=607;if(y<0)y=0;if(y>447)y=447;MEM32(0x5052ec)=x;MEM32(0x5052f0)=y;}
  gp_native_engine_menu_cursor(0);s.closing=0;s.active=0;gp_render_menu_controls(0);gp_input_menu_pointer(0);consume();MEM8(0x50697e)|=6;MEM8(0x506983)=0x80;}
 int gp_graphics_menu_tick(void){
@@ -197,9 +279,19 @@ int gp_graphics_menu_tick(void){
  if(moved)s.pointer_mode=1;
  s.pointer_inside=inside;s.pointer_x=x;s.pointer_y=y;s.hover=inside?hit_row(x,y):-1;
  if(s.gameplay){
-    if(p[1] || (click && x<155 && y>=217)){close_page();return 2;}
-    if(p[0xcb]||p[0xcd]||p[0x1c]||p[0x9c]||(click && x>=178 && x<=452 && y>=175 && y<=207))
-       gp_gameplay_toggle();
+    s.hover = inside ? game_hit(x,y) : -1;
+    int confirm = p[0x1c] || p[0x9c];
+    if (gp_menu_uses_gamepad() || p[0xc8] || p[0xd0] || p[0x0f] || p[0xcb] || p[0xcd] || confirm)
+        s.pointer_mode = 0;
+    if (p[0xc8] && s.row > 0) --s.row;
+    if ((p[0xd0] || p[0x0f]) && s.row < GAME_BACK) ++s.row;
+    if (click && s.hover >= 0) s.row = s.hover;
+    if (p[1] || (confirm && s.row == GAME_BACK) || (click && s.hover == GAME_BACK)) {
+        close_page();
+        return 2;
+    }
+    if (click && s.hover >= 0) game_change(s.row, x >= 263 && x < 300 ? -1 : 1);
+    else if (p[0xcb] || p[0xcd] || confirm) game_change(s.row, p[0xcb] ? -1 : 1);
     consume();return 1;
  }
  if(moved && !s.drag && !s.slider && s.hover>=0)s.row=s.hover;
@@ -447,13 +539,7 @@ int gp_graphics_menu_draw(int width,int height){
  if(!s.active)return 1;
  if(!gp_settings_panel(width,height))return 0;
  if(s.gameplay){
-    gp_settings_title("GAME SETUP",48,0xffffffff);
-    gp_settings_text("Civilian Vehicle Collisions",190,186,12,GP_INK);
-    gp_settings_arrow(380,186,0,GP_INK_HOT);
-    gp_settings_text(gp_gameplay_enabled()?"On":"Off",402,186,12,GP_INK_HOT);
-    gp_settings_arrow(441,186,1,GP_INK_HOT);
-    gp_settings_text("Back",76,226,12,GP_INK);
-    if(gp_gameplay_failed())gp_settings_center("Save failed. Select to retry.",256,209,12,GP_INK_HOT);
+    game_draw();
     return !s.pointer_inside||!s.focus||gp_settings_cursor(s.pointer_x,s.pointer_y);
  }
  gp_settings_title("GRAPHICS SETUP",11,0xffffffff);
@@ -478,7 +564,7 @@ int gp_graphics_menu_draw(int width,int height){
     gp_settings_scrollbar(TRACK_TOP,TRACK_HEIGHT,LIST_COUNT,VISIBLE_ROWS,s.first);
     gp_settings_text("Cancel",GP_CANCEL_X,GP_FOOTER_Y,12,highlighted(CANCEL_ROW)?GP_INK_HOT:GP_INK);
     gp_settings_text("OK",GP_OK_X,GP_FOOTER_Y,12,highlighted(OK_ROW)?GP_INK_HOT:GP_INK);
-    /* Say why a HUD or Menus choice is greyed out while that row is highlighted
+    /* Say why a HUD, Menus or Effects choice is greyed out while that row is highlighted
      * (docs/GRAPHICS-MENU.md#hd-presentation). */
     char hint[96];
     if(gp_graphics_hint(&s.candidate,s.pointer_mode?s.hover:s.row,hint,sizeof hint))
@@ -489,5 +575,6 @@ int gp_graphics_menu_draw(int width,int height){
  return !s.pointer_inside || !s.focus || gp_settings_cursor(s.pointer_x,s.pointer_y);
 }
 void gp_graphics_menu_close(void){
+ if(s.gameplay)s2_preview(0);
  if(s.ready)SDL_DelEventWatch(events,NULL);gp_native_engine_menu_cursor(0);gp_input_menu_pointer(0);if(font.title)gp_render_texture_release(font.title);if(font.texture)gp_render_texture_release(font.texture);memset(&font,0,sizeof font);s.ready=s.active=0;gp_render_menu_controls(0);
 }

@@ -13,7 +13,7 @@ import camera_bounds as bounds
 from navigation import Controls, Navigation, PROFILES, UNIT
 from qt_common import Form, button, combo, label, spin
 from terrain import location
-from qt_chrome import CommandFace, CameraReadout
+from qt_chrome import CommandFace, CameraReadout, PlayHints
 
 
 GUIDE = {
@@ -50,6 +50,14 @@ class Camera:
         self.info.setObjectName("cameraReadout")
         self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         head.addWidget(self.info, 1)
+        self.play_hints = PlayHints()
+        self.play_hints.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        head.addWidget(self.play_hints, 1)
+
+    def show_play_hints(self, playing):
+        self.selector.setVisible(not playing)
+        self.info.setVisible(not playing)
+        self.play_hints.setVisible(playing)
 
     def read(self, profile):
         prefs = self.h.prefs
@@ -95,7 +103,7 @@ class Camera:
         d.add("", label("3D · WASD or arrows, Q down, E up, Shift boosts. Right-wheel changes speed. "
                         "Shift-middle orbits. Ctrl-left moves in XZ. Alt-left changes height outside Modern. "
                         "For keyboard Look use arrows, +/− and Esc. F frames. Home fits. Back restores a jump. "
-                        "Right-click for a pivot or use Move camera here in 2D. Use F5 to test and Ctrl+Esc to return."))
+                        "Right-click for a pivot or use Move camera here in 2D. F5 plays, F8 releases the mouse and Shift+F5 stops Play."))
         if self.conflicts:
             d.add("", label("Kept existing keys. Use the Camera menu or Keyboard shortcuts. " +
                             " · ".join(self.conflicts)))
@@ -204,6 +212,8 @@ class Camera:
         if self.h.rapid.owner is not None:
             self.h.rapid.cancel()
         h, n, v = self.h, self.nav, self.v
+        if v.inspection.active:
+            v.inspection.invalidate()
         x, y, z = v.eye*UNIT
         if follow:
             for key in self.follow:
@@ -278,6 +288,9 @@ class Camera:
 
     def remember(self):
         self.h.cancel_inputs()
+        return self.record_jump()
+
+    def record_jump(self):
         stack = self.doc.setdefault("jumps", [])
         pose = self.snapshot()
         if not stack or stack[-1] != pose:
@@ -403,9 +416,10 @@ class Camera:
         if pending and self.nav.snapshot() == pending[0]:
             self.frame([pending[1]], pending[2], False)
 
-    def move_eye(self, pane, pos):
+    def move_eye(self, pane, pos, *, dragging=False):
         a, b = pane.world(pos.x(), pos.y())
-        self.remember()
+        if not dragging:
+            self.remember()
         axes = {"plan":[0, 2], "front":[0, 1], "side":[2, 1]}[pane.view_key]
         self.v.eye[axes] = np.array((a, b))/UNIT
         self.changed()

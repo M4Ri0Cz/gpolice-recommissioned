@@ -43,6 +43,9 @@ class Status(QLabel):
 
 
 class Mode(QToolButton):
+    def set_active(self, active):
+        self.setChecked(active)
+
     def get_active(self):
         return self.isChecked()
 
@@ -144,6 +147,17 @@ class Workspace:
             head = QHBoxLayout()
             head.setSpacing(5)
             head.addWidget(title)
+            if key=="plan":
+                from qt_city_drag import plan_menu
+                self.plan_tools=QToolButton()
+                self.plan_tools.setAccessibleName("Draw roads and place recent blocks")
+                self.plan_tools.setToolTip("Draw roads · switch to 8 × 8 editing · use recent blocks")
+                self.plan_tools.setPopupMode(QToolButton.InstantPopup)
+                menu=QMenu(self.plan_tools)
+                menu.aboutToShow.connect(lambda:plan_menu(self,menu))
+                self.plan_tools.setMenu(menu)
+                self.plan_tools.hide()
+                head.addWidget(self.plan_tools)
             if key in self.elevations:
                 depth = combo(["All depths", "± 8,192", "± 32,768", "± 131,072"])
                 depth.setAccessibleName(name + " depth")
@@ -172,10 +186,12 @@ class Workspace:
         self.snaps.setMaximumWidth(125)
         self.axis.setMaximumWidth(140)
         self.grid = Mode()
+        self.ground_grid = Mode()
         self.labels = Mode()
         self.flight_fog = Mode()
         for control, name, initial in (
             (self.grid, "Grid", True),
+            (self.ground_grid, "3D Grid", False),
             (self.labels, "Labels", True),
             (self.flight_fog, "Flight fog", self.graphics["Editor.FlightFog"] == "true"),
         ):
@@ -183,7 +199,9 @@ class Workspace:
             control.setCheckable(True)
             control.setChecked(initial)
             control.toggled.connect(self.redraw)
-        self.grid.setToolTip("Show the grid · choose Delta or Grid snap in Move properties")
+        self.flight_fog.toggled.connect(self.perspective.live.fog_changed)
+        self.grid.setToolTip("Show the Plan, Front and Side grids · choose Delta or Grid snap in Move properties")
+        self.ground_grid.setToolTip("Show the ground grid in 3D only")
         bar = self.lower = QToolBar()
         bar.setObjectName("viewSettings")
         bar.setMovable(False)
@@ -192,6 +210,7 @@ class Workspace:
             self.snaps,
             self.axis,
             self.grid,
+            self.ground_grid,
             self.labels,
             self.flight_fog,
         ):
@@ -254,6 +273,8 @@ class Workspace:
         dock.setWidget(panel)
         self.addDockWidget(area, dock)
         self.docks[name] = dock
+        dock.hide()
+        dock.pop_out()
         dock.setVisible(opened)
         return dock
 
@@ -441,6 +462,10 @@ class Workspace:
         if isinstance(state, QByteArray) and self.restoreState(state, 1):
             self.toolbar.show()
             for dock in self.findChildren(PanelDock):
+                # Preserve pane layout, visibility and existing floating geometry.
+                # A named workspace is an explicit request for its saved docks.
+                if (name == "last" or dock.isHidden()) and not dock.isFloating():
+                    dock.pop_out()
                 dock.sync_title()
                 if dock.isFloating() and not any(
                     s.availableGeometry().intersects(dock.frameGeometry())
@@ -481,22 +506,14 @@ class Workspace:
     def default_layout(self):
         self.close_browsers()
         self.toolbar.show()
-        for name, dock in self.docks.items():
-            dock.setFloating(False)
-            self.addDockWidget(
-                Qt.BottomDockWidgetArea
-                if name in ("Problems", "Debugger", "Mission script")
-                else Qt.RightDockWidgetArea,
-                dock,
-            )
+        for dock in self.docks.values():
             dock.hide()
+            dock.pop_out()
         self.show_views("Four", "plan", order=tuple(VIEWS))
         self.last_splits = [[500, 500] for _ in range(3)]
         for splitter in (self.split, *self.rows):
             splitter.setSizes([500, 500])
         self.hidden_panels = []
-        if self.width() >= 1150:
-            self.panel("Properties")
 
     def preset(self, save):
         if save:

@@ -13,7 +13,7 @@ namespace {
 class Reader {
 public:
     explicit Reader(const std::filesystem::path& path) : in(path, std::ios::binary) {
-        if (!in) throw std::runtime_error("Cannot open mission world: " + path.string());
+        if (!in) throw std::runtime_error("Cannot open mission world: " + path.u8string());
     }
 
     void bytes(void* p, std::size_t n) {
@@ -459,6 +459,59 @@ WorldData load_world(const std::filesystem::path& path) {
             for(auto& variant:region.replacements)groups(variant.geometry);
         }
         if(!input.finished())throw std::runtime_error("Trailing city light groups");
+        // The map light (docs/SURFACE-SHADING.md#lamps-cache): city-lamps.bin
+        // beside it. Read whatever the switches say; only the lamps element
+        // uses it. A missing or invalid file never stops the mission: the flat
+        // light stays and the renderer logs why when the element is asked for.
+        bool city=false;
+        for(const auto& region:result.regions)city|=!region.geometry.light_groups.empty();
+        const auto lamps_path=path.parent_path()/"city-lamps.bin";
+        if(city && !std::filesystem::exists(lamps_path))result.map_light=WorldData::MapLight::missing;
+        else if(city) {
+            auto clear=[&] {
+                auto drop=[](WorldMesh& mesh) {
+                    mesh.has_map_lamps=false;mesh.map_lamps.reset();mesh.lamp_indices.clear();
+                    for(auto& group:mesh.light_groups){group.lamp_kind=0;group.lamp_first=group.lamp_count=0;}
+                };
+                for(auto& region:result.regions){drop(region.geometry);for(auto& v:region.replacements)drop(v.geometry);}
+            };
+            try {
+                Reader lamps(lamps_path);char tag[8];lamps.bytes(tag,8);
+                if(std::memcmp(tag,"WOJCLT3\0",8))throw std::runtime_error("not a WOJCLT3 city lamp cache");
+                if(lamps.count(256)!=result.regions.size())throw std::runtime_error("region count mismatch");
+                for(auto& region:result.regions) {
+                    auto table=std::make_shared<std::vector<MapLamp>>(lamps.count(65536));
+                    for(auto& l:*table) {
+                        l.x=lamps.scalar<std::int32_t>();l.y=lamps.scalar<std::int32_t>();l.z=lamps.scalar<std::int32_t>();
+                        l.colour=lamps.scalar<std::uint16_t>();l.radius=lamps.scalar<std::uint16_t>();
+                        l.owner_x=lamps.scalar<std::int16_t>();l.owner_z=lamps.scalar<std::int16_t>();
+                    }
+                    auto lists=[&](WorldMesh& mesh) {
+                        if(lamps.count(2000000)!=mesh.light_groups.size())throw std::runtime_error("group count mismatch");
+                        mesh.map_lamps=table;
+                        for(auto& group:mesh.light_groups) {
+                            const unsigned kind=lamps.scalar<std::uint8_t>(),n=lamps.scalar<std::uint16_t>();
+                            if(kind>2 || (kind==0 && n) || (kind==2 && n!=2))throw std::runtime_error("invalid group record");
+                            group.lamp_kind=std::uint8_t(kind);group.lamp_first=std::uint32_t(mesh.lamp_indices.size());group.lamp_count=n;
+                            for(unsigned k=0;k<n;++k) {
+                                const auto index=lamps.scalar<std::int32_t>();
+                                if(index<(kind==2?-1:0) || index>=std::int32_t(table->size()))throw std::runtime_error("lamp index outside the table");
+                                mesh.lamp_indices.push_back(index);
+                                mesh.has_map_lamps|=index>=0;
+                            }
+                        }
+                    };
+                    lists(region.geometry);
+                    if(lamps.count(100000)!=region.replacements.size())throw std::runtime_error("replacement count mismatch");
+                    for(auto& variant:region.replacements)lists(variant.geometry);
+                }
+                if(!lamps.finished())throw std::runtime_error("trailing data");
+                result.map_light=WorldData::MapLight::ready;
+            } catch(const std::exception& e) {
+                clear();
+                result.map_light=WorldData::MapLight::invalid;result.map_light_error=e.what();
+            }
+        }
     }
     const auto fragment_path=path.parent_path()/"destruction-parts.bin";
     if(std::filesystem::exists(fragment_path)) {

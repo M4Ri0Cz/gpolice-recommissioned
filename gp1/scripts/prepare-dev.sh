@@ -15,6 +15,7 @@ python3 scripts/catalog_bloom_gamma.py --data "$media"
 python3 scripts/catalog_smoke.py --data "$media" --header src/render/smoke_catalog.h --evidence evidence/smoke-catalog.json
 python3 scripts/catalog_cockpit_lit.py --data "$media" --output src/render/cockpit_lit_catalog.h --evidence evidence/cockpit-lit-catalog.json
 python3 scripts/catalog_weapon_fx.py --data "$media"
+python3 scripts/catalog_surfaces.py --data "$media"
 sha256sum --check disc-tables.sha256
 if [[ ! -d local/data-view-v2 ]]; then
     python3 scripts/asset_view.py "$media" local/data-view-v2

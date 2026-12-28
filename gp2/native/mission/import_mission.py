@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Build the private native Mission 1 asset directory from the owner's PAL disc."""
 import argparse
-import fcntl
 import hashlib
 import os
 from pathlib import Path
 import tempfile
 
+from import_lock import lock_exclusive
 from disc_assets import MissionDisc, ROOT, form1_data
 from collision_assets import authored_substitutions, export_collision
 from steering_assets import export_steering
@@ -17,7 +17,7 @@ from presentation_assets import export_presentation
 from remaster_assets import INDEX as AUDIO_INDEX
 from frontend_assets import export_frontend
 from attract_assets import attract_catalog, export_attract_marker
-from world_assets import export_world
+from map_light_assets import export_world
 from gamma_assets import export_gamma
 from hierarchy_assets import export_hierarchies
 from cockpit_assets import BUNDLE as COCKPIT_BUNDLE, CORSAIR as CORSAIR_COCKPIT, RAPTOR as RAPTOR_COCKPIT, RHINO as RHINO_COCKPIT, export_cockpit_completion
@@ -43,15 +43,22 @@ def prepare(cue, cache, category="story", number=1, progress=None):
     stat = track.stat()
     signature = hashlib.sha256(f"{track}:{stat.st_size}:{stat.st_mtime_ns}:{category}:{number}".encode())
     modules = ("import_mission.py", "attract_assets.py", "frontend_assets.py", "gamma_assets.py", "disc_assets.py", "world_assets.py", "presentation_assets.py", "music_assets.py",
-               "catalog.py", "debrief_assets.py", "urban_regions.py", "space_assets.py", "collision_assets.py", "steering_assets.py", "vehicle_assets.py", "ambient_traffic_assets.py", "hierarchy_assets.py", "fragment_assets.py", "cockpit_assets.py")
+               "catalog.py", "debrief_assets.py", "urban_regions.py", "space_assets.py", "collision_assets.py", "steering_assets.py", "vehicle_assets.py", "ambient_traffic_assets.py", "hierarchy_assets.py", "fragment_assets.py", "cockpit_assets.py",
+               "map_light_assets.py")
     sources = [Path(__file__).resolve().with_name(name) for name in (*modules, "remaster_assets.py")]
     sources.append(AUDIO_INDEX)
     for source in [*sources, ROOT / "pal_disc.py", COCKPIT_BUNDLE, CORSAIR_COCKPIT, RAPTOR_COCKPIT, RHINO_COCKPIT]:
         signature.update(source.read_bytes())
     out = cache / signature.hexdigest()[:20]
+    # Complete directories are published by a single rename. A warm F5 can
+    # therefore use this exact revision while a different kit is importing.
+    # A miss still waits for the writer and checks again under its lock.
+    if out.is_dir():
+        if progress: progress(8)
+        return out
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / "import.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_exclusive(lock)
         if out.is_dir():
             if progress: progress(8)
             return out

@@ -1,5 +1,34 @@
 # Public source handoff
 
+The [Windows S3 handoff](WINDOWS-S3.md) records the local PAL import and Win64 startup candidate for independent QA.
+
+The local [Windows S2 handoff](WINDOWS-S2.md) records the Win64 player build, dependencies and independent QA scope.
+
+The local [Windows I3 handoff](WINDOWS-I3-F9D396E.md) records the current GP2 campaign graph and the remaining Windows link gates.
+
+<a id="presentation-20261226"></a>
+**26 December 2026 · Presentation.** Both development branches include the artwork. Use the existing Beta 2 sound options. [Build and prepare](../README.md#build-the-native-player), check [the manifests](../../shared/PRESENTATION.md), then run `./GPed --check-install`. The old missing-artwork notes describe earlier revisions. [Checks](DEVELOPMENT.md#presentation-20261226). Further testing should cover other GPU drivers, audio devices and upgrades from user-modified installations.
+
+<a id="source-20261226"></a>
+**26 December 2026 · Combined editor and games.** Both `gped` and `beta-3` now contain the [tested source](DEVELOPMENT.md#source-20261226). Prepare [both game libraries](../README.md#prepare-your-game-libraries) and follow the [editor setup](GPED.md). Keep the two players, route checker and preview library from the same build. Repeat `./GPed --check-install` before testing Motorway workshop. Next check panel docking on a real desktop and F5 entry and return with both keyboard and controller.
+
+**26 December 2026 — GP2-S1-QA-01 delta candidate.** The original S1 QA verdict
+was FAIL for Unicode crash-log basename construction. The narrow correction
+preserves the native config path and tests the actual production helper/backend
+in Debug/Release, including exact ASCII/Unicode filenames and stderr fallback.
+[Delta design and results](WINDOWS-PLATFORM.md#gp2-s1-qa-01--diagnostic-filename-correction).
+Independent delta acceptance is pending; no S2 work or publication is authorized.
+
+**26 December 2026 — Local Windows S1 candidate.** Platform contracts extend
+QA-passed S0 in the same private worktree. See [Windows platform services](WINDOWS-PLATFORM.md)
+for real tests, ownership and the S2 boundary. No native game executable or
+campaign kit has been accepted; no publication is authorized.
+
+**26 December 2026 — Historical local Windows S0 candidate.** Native-only x64 configure,
+generated-input and graph checks are separate from a functioning Windows game.
+See [current Windows preparation](WINDOWS.md); GPed, reference and S1 runtime
+services are not ported. Nothing is published by this local handoff.
+
 **18 December 2026, later · HD presentation with a fallback, the disc folder and a source tidy.** Build from the [source guide](../README.md#build-the-native-player) as before ([entry](DEVELOPMENT.md#beta-3-20261218b)). The new check `woj-presentation-check` needs no media: build it and run `build/woj-presentation-check` from `gp2/`; it reports 82 checks. A build from this repository has no `WOJMonitor.bin`, so **Menus → Recommissioned** is greyed out and the log has one `[presentation]` line saying so; that is expected. Check programs are now declared with `woj_check(NAME SOURCE)` in `CMakeLists.txt`. GPed reads G-Police's disc from `gp1/local/oem-disc` and falls back to the older checkout folder. Next: a person's look at the greyed rows in Graphics Setup, and the GPed reviews listed below.
 
 **18 December 2026 · Missile scorches and GPed's tools.** Build from the [source guide](../README.md#build-the-native-player) as before ([entry](DEVELOPMENT.md#beta-3-20261218)). To check a change to the marks without media, build `woj-surface-marks-check` and run it with `--golden ../shared/marks-golden.txt` from `gp2/`; the golden file now has two missile masks. GPed's new tools are in the [handbook](GPED.md) and the [technical guide](GPED-IMPLEMENTATION.md), each under its date; `./GPed --check-install` and `./GPed --check MAP` check an installation and a map without opening a window. Next: a person's review of each GPed tool, a missile on a wall in flight, and the missile scorch timed.

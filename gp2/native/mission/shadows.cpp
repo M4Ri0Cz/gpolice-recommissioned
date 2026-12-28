@@ -1,6 +1,7 @@
 #include "shadows.hpp"
 #include "projected_shadow.hpp"
 #include "graphics.hpp"
+#include "windows_gl.hpp"
 #include "shadow_shaders.hpp"
 #include <SDL.h>
 #include <SDL_opengl.h>

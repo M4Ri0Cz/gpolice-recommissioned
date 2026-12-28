@@ -6,10 +6,11 @@ typedef struct {GLenum primitive;int decal;size_t first,count;} haze_coverage_ru
 static struct {
     struct haze_locations {
         GLuint program;
-        GLint projection,viewport,model,depth,range,anchor,inverse,colour,logical_size,background;
-    } uniforms[2];
+        GLint projection,viewport,model,depth,range,anchor,inverse,colour,walls,veil,logical_size,background;
+    } uniforms[3]; /* the scene's program, the haze's own, the smoke edges' */
+    GLuint soft_program;int soft_set; /* the smoke edges' program has this world pass's values */
     gp_haze_frame frame;
-    int active,composited,legacy,last_mode;
+    int active,composited,legacy,last_mode,reveal_set;
     GLuint program,sky_vao,coverage_vao,vertex_buffer;
     haze_position *vertices;uint32_t *indices;uint8_t *clip_codes;
     size_t clip_capacity;
@@ -31,7 +32,7 @@ int gp_render_haze_active(void){return haze.active;}
 int gp_render_haze_world_pending(void){return haze.active&&!haze.composited;}
 void gp_render_haze_legacy_overlay(int active){haze.legacy=!!active;}
 static struct haze_locations *haze_locations_for(GLuint program){
-    struct haze_locations *u=&haze.uniforms[program==haze.program];
+    struct haze_locations *u=&haze.uniforms[program==haze.program?1:program==haze.soft_program?2:0];
     if(u->program!=program){
         u->program=program;
         u->projection=gl_GetUniformLocation(program,"haze_projection");
@@ -42,6 +43,8 @@ static struct haze_locations *haze_locations_for(GLuint program){
         u->anchor=gl_GetUniformLocation(program,"haze_anchor");
         u->inverse=gl_GetUniformLocation(program,"haze_inverse");
         u->colour=gl_GetUniformLocation(program,"haze_colour");
+        u->walls=gl_GetUniformLocation(program,"haze_walls");
+        u->veil=gl_GetUniformLocation(program,"haze_veil");
         u->logical_size=gl_GetUniformLocation(program,"logical_size");
         u->background=gl_GetUniformLocation(program,"background");
     }
@@ -56,14 +59,33 @@ static void haze_uniforms(GLuint program){
     gl_Uniform4f(u->model,f->camera_y,f->ceiling,f->density,f->base_height);
     gl_Uniform2f(u->depth,f->near_depth,f->far_depth);
     gl_Uniform2f(u->range,f->fade_start,f->fade_end);
-    gl_Uniform4f(u->anchor,f->camera_from_player[0],f->camera_from_player[1],f->camera_from_player[2],f->radial?1.f:0.f);
+    /* w: the background sphere's radius, which also marks a radial profile
+     * (it is positive). Without a separate horizon it is fade_end, the value
+     * the fade band ends at, so existing modes are bit-identical. */
+    gl_Uniform4f(u->anchor,f->camera_from_player[0],f->camera_from_player[1],f->camera_from_player[2],
+        f->radial?(f->horizon>0?f->horizon:f->fade_end):0.f);
     gl_UniformMatrix3fv(u->inverse,1,GL_FALSE,f->inverse);
     gl_Uniform3f(u->colour,f->colour[0],f->colour[1],f->colour[2]);
+    /* Unbounded: planes so far away that the visibility sphere always wins. */
+    const float distant=1e20f;
+    if(f->bounded)gl_Uniform4f(u->walls,f->dome[0],f->dome[1],f->dome[2],f->dome[3]);
+    else gl_Uniform4f(u->walls,-distant,distant,-distant,distant);
+    gl_Uniform2f(u->veil,f->veil,f->bounded?f->dome[4]:distant);
+    /* The lattice reveal is per draw (haze_draw_state); start each pass off. */
+    if(program==r.program&&haze_reveal_uniform>=0){gl_Uniform3f(haze_reveal_uniform,0,0,0);haze.reveal_set=0;}
 }
 static void haze_draw_state(const gp_render_material *material){
     int enabled=haze.active&&material->world_haze&&r.frame_phase==GP_RENDER_GAME;
     int mode=enabled?(material->blend==GP_BLEND_ONE_ONE||material->blend==GP_BLEND_ALPHA_ONE?2:1):0;
     if(mode!=haze.last_mode){gl_Uniform1i(haze_mode_uniform,mode);haze.last_mode=mode;}
+    /* Dome lattice reveal (docs/DOME-REVEAL-20261219.md): additive lattice
+     * draws only, while the frame carries reveal coefficients. */
+    int reveal=mode==2&&material->dome_lattice&&haze.frame.reveal[0]>0;
+    if(reveal!=haze.reveal_set&&haze_reveal_uniform>=0){
+        if(reveal)gl_Uniform3f(haze_reveal_uniform,haze.frame.reveal[0],haze.frame.reveal[1],haze.frame.reveal[2]);
+        else gl_Uniform3f(haze_reveal_uniform,0,0,0);
+        haze.reveal_set=reveal;
+    }
 }
 int gp_render_haze_set(const gp_haze_frame *f){
     if(!owner()||!r.frame_open||r.frame_phase!=GP_RENDER_GAME||haze.composited)return fail("Haze outside world phase");
@@ -72,11 +94,15 @@ int gp_render_haze_set(const gp_haze_frame *f){
     for(unsigned i=0;i<sizeof scalars/sizeof *scalars;i++)if(!isfinite(scalars[i]))return fail("Nonfinite haze profile");
     for(unsigned i=0;i<3;i++)if(!isfinite(f->colour[i])||f->colour[i]<0||f->colour[i]>1)return fail("Invalid haze RGB");
     for(unsigned i=0;i<3;i++)if(!isfinite(f->camera_from_player[i]))return fail("Invalid distance anchor");
+    if(!isfinite(f->veil)||f->veil<0)return fail("Invalid haze veil");
+    for(unsigned i=0;i<5;i++)if(f->bounded&&!isfinite(f->dome[i]))return fail("Invalid haze dome bound");
+    if(!isfinite(f->horizon)||f->horizon<0||(f->horizon>0&&f->horizon<f->fade_end))return fail("Invalid haze horizon");
+    if(!isfinite(f->reveal[0])||!isfinite(f->reveal[1])||!isfinite(f->reveal[2])||f->reveal[0]<0||f->reveal[2]<0)return fail("Invalid lattice reveal");
     if(f->radial&&f->fade_end<=0)return fail("Missing radial distance");
     for(unsigned i=0;i<9;i++)if(!isfinite(f->inverse[i]))return fail("Invalid haze camera");
     if(f->fade_end<0||f->fade_start<0||(f->fade_end>0&&f->fade_start>=f->fade_end))return fail("Invalid haze draw-distance range");
     if(!flush_draws())return 0;
-    haze.frame=*f;haze.active=1;
+    haze.frame=*f;haze.active=1;haze.soft_set=0;
     /* Snapshot uniforms once per world pass; deferred packets use the same
      * immutable state. UI/cockpit draw flags remain excluded after the pass. */
     if(legacy_mode){if(!legacy_haze_set())return 0;}

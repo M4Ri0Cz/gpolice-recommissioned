@@ -9,6 +9,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#ifdef __cplusplus
+// Windows legacy memory-model macros must not erase C++ geometry identifiers.
+#undef near
+#undef far
+#endif
 #include <stdlib.h>
 #else
 #include <sys/mman.h>
@@ -48,7 +53,7 @@ static inline void gp_readonly_close(gp_readonly_file *f) {
 #endif
     f->data=NULL;f->size=0;
 }
-static inline int gp_readonly_open(gp_readonly_file *out,const char *path) {
+static inline int gp_readonly_open_bounded(gp_readonly_file *out,const char *path,size_t limit) {
 #ifdef _WIN32
     if(!out||!path||!*path)return 0;
     wchar_t *wide=gp_readonly_wide_path(path);if(!wide)return 0;
@@ -56,7 +61,7 @@ static inline int gp_readonly_open(gp_readonly_file *out,const char *path) {
     free(wide);if(file==INVALID_HANDLE_VALUE)return 0;
     LARGE_INTEGER size;
     if(GetFileType(file)!=FILE_TYPE_DISK||!GetFileSizeEx(file,&size)||size.QuadPart<=0||
-       (uint64_t)size.QuadPart>SIZE_MAX){CloseHandle(file);return 0;}
+       (uint64_t)size.QuadPart>limit){CloseHandle(file);return 0;}
     HANDLE mapping=CreateFileMappingW(file,NULL,PAGE_READONLY,0,0,NULL);
     CloseHandle(file);if(!mapping)return 0;
     const unsigned char *data=(const unsigned char *)MapViewOfFile(mapping,FILE_MAP_READ,0,0,0);
@@ -65,7 +70,7 @@ static inline int gp_readonly_open(gp_readonly_file *out,const char *path) {
 #else
     int fd=open(path,O_RDONLY);if(fd<0)return 0;
     struct stat s;
-    if(fstat(fd,&s)||!S_ISREG(s.st_mode)||s.st_size<=0||(uintmax_t)s.st_size>SIZE_MAX){
+    if(fstat(fd,&s)||!S_ISREG(s.st_mode)||s.st_size<=0||(uintmax_t)s.st_size>limit){
         close(fd);return 0;
     }
     size_t size=(size_t)s.st_size;
@@ -74,12 +79,16 @@ static inline int gp_readonly_open(gp_readonly_file *out,const char *path) {
     gp_readonly_close(out);out->data=(const unsigned char *)p;out->size=size;return 1;
 #endif
 }
+static inline int gp_readonly_open(gp_readonly_file *out,const char *path) {
+    return gp_readonly_open_bounded(out,path,SIZE_MAX);
+}
 static inline uint16_t gp_readonly_le16(const unsigned char *p){return (uint16_t)(p[0]|(uint16_t)p[1]<<8);}
 static inline uint32_t gp_readonly_le32(const unsigned char *p){return (uint32_t)gp_readonly_le16(p)|(uint32_t)gp_readonly_le16(p+2)<<16;}
 static inline int16_t gp_readonly_sample(const unsigned char *p){
     uint16_t bits=gp_readonly_le16(p);int16_t sample;memcpy(&sample,&bits,sizeof sample);return sample;
 }
 #ifdef __cplusplus
+#include <filesystem>
 namespace gp {
 class ReadonlyFile {
     gp_readonly_file file_{};
@@ -93,6 +102,10 @@ public:
         if(this!=&other){gp_readonly_close(&file_);file_=other.file_;other.file_={};}return *this;
     }
     bool open(const char *path){return gp_readonly_open(&file_,path)!=0;}
+    bool open(const std::filesystem::path& path){
+        if(path.native().find(std::filesystem::path::value_type(0))!=path.native().npos)return false;
+        return open(path.u8string().c_str());
+    }
     const unsigned char *data() const{return file_.data;}
     size_t size() const{return file_.size;}
 };

@@ -1,6 +1,7 @@
 """Qt surfaces for the shared projection, terrain, mesh, picking and camera code."""
 
 import math
+from snap_grid import projected_grid
 import numpy as np
 import perspective
 from navigation import UNIT
@@ -9,7 +10,7 @@ from placement import RAPID
 from qt_camera_input import MapInput, Indicator, pointer, cross
 
 import cairo
-from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, QEvent
+from PySide6.QtCore import QLineF, Qt, QPointF, QRectF, QTimer, QEvent
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QWidget
@@ -61,7 +62,16 @@ class Input(MapInput):
             self.input_devices[kind] = device
             device.destroyed.connect(self.cancel_input, Qt.UniqueConnection)
 
-    def cancel_input(self):
+    def cancel_input(self, *_, restore=True):
+        gesture=getattr(self.sequence,"city",None)
+        if gesture:
+            gesture.clear()
+            self.host.notice("Drag cancelled")
+        self.finish_camera_drag(restore)
+        if self.view_key == "3d" and self.placement.reviewing:
+            self.unfocus()
+            self.sequence = None
+            return
         if self.host.rapid.owner is self:
             self.host.rapid.cancel()
         if self.host.precision.owner is self:
@@ -74,11 +84,11 @@ class Input(MapInput):
         self.update()
 
     def focusOutEvent(self, event):
-        self.cancel_input()
+        self.cancel_input(restore=False)
         super().focusOutEvent(event)
 
     def hideEvent(self, event):
-        self.cancel_input()
+        self.cancel_input(restore=False)
         if self.view_key == "3d":
             self.unfocus()
         super().hideEvent(event)
@@ -99,17 +109,27 @@ class Input(MapInput):
         if hasattr(self, "sequence") and event.type() in (
                 QEvent.UngrabMouse, QEvent.UngrabKeyboard, QEvent.WindowDeactivate,
                 QEvent.TouchCancel, QEvent.TabletLeaveProximity, QEvent.DevicePixelRatioChange):
-            self.cancel_input()
+            self.cancel_input(restore=False)
         return super().event(event)
 
     def keyPressEvent(self, event):
         if self.host.tool in RAPID and event.key() in (Qt.Key_Return, Qt.Key_Enter):
             if not event.isAutoRepeat() and not self.sequence:
                 r = self.host.rapid
-                if r.preview:
+                if self.view_key == "3d" and self.placement.active:
+                    if self.placement.ready and r.preview:
+                        r.commit(r.preview, r.args)
+                    elif not r.preview:
+                        self.placement.motion(QPointF(self.width()/2, self.height()/2))
+                elif r.preview and not self.host.perspective.placement.ticket:
                     r.commit(r.preview, r.args)
                 elif r.fields:
                     self.host.notice("Preview a position or use Placement values first.")
+            return
+        gesture=getattr(self.sequence,"city",None)
+        if gesture and event.key()==Qt.Key_R and event.modifiers() in (Qt.NoModifier,Qt.ShiftModifier):
+            if not event.isAutoRepeat():
+                gesture.rotate(-1 if event.modifiers()==Qt.ShiftModifier else 1)
             return
         if event.key() == Qt.Key_Escape:
             if self.host.link:
@@ -136,11 +156,13 @@ class Input(MapInput):
         ui = h.construction
         cell = None if h.scope=="Objects" or not ui else (
             tuple(ui.keys), tuple(ui.selected()), ui.pending, id(ui.design),ui.tabs.currentIndex(),
-            ui.stroke.currentIndex(), ui.amount.value(), tuple(ui.path), ui.turn.currentIndex(), ui.height.value())
+            ui.stroke.currentIndex(), ui.amount.value(), tuple(ui.path), ui.turn.currentIndex(), ui.height.value(),
+            ui.street.active, ui.street.pose, tuple(ui.street.routes.pins) if ui.street.routes.active else None,
+            None if ui.street.routes.active else (id(ui.gesture.before[1] if ui.gesture else ui.ghost), ui.street.accept.isEnabled()))
         if h.tool=="Paint":
             cell = (h.paint_scale,h.brush,h.medium,h.fine,h.turn,h.rise,h.over_height,h.over,h.over_turn)
         return (h.current, id(h.p), h.region_id, h.scope, h.tool, h.selection, cell,
-                h.snap, h.axis_mode, h.asset, h.actor_ref, h.place_y, self.size(),
+                h.snap, h.axis_mode, h.asset, h.actor_ref, h.place_y, self.size(), h.perspective.placement.active,
                 tuple(h.visible.values()), tuple(h.locked.values()))
 
     def cell_hit(self, pos):
@@ -160,6 +182,9 @@ class Input(MapInput):
 
     def leaveEvent(self,event):
         ui=self.host.construction
+        if self.view_key=="plan" and ui and ui.street.routes.active:
+            ui.street.routes.hover=None
+            self.update()
         if self.view_key=="plan" and ui and ui.hover_square is not None:
             ui.pointer(self,None)
         super().leaveEvent(event)
@@ -271,11 +296,15 @@ class Orthographic(Input, QWidget):
             painter.drawImage(0, 0, image)
 
 
-class Plan(PlanView, Orthographic):
+from qt_city_drag import PlanDrop
+
+
+class Plan(PlanDrop, PlanView, Orthographic):
     def __init__(self, host):
         super().__init__()
         self.init_plan(host)
         self.bind("plan")
+        self.setAcceptDrops(True)
 
 
 class Elevation(ElevationView, Orthographic):
@@ -297,14 +326,32 @@ class Markers(QWidget):
         view = self.view
         host = view.host
         with QPainter(self) as painter:
+            badge = view.live.status
+            width = min(self.width(),painter.fontMetrics().horizontalAdvance(badge)+14)
+            painter.fillRect(0,0,width,21,QColor(14,27,38,220))
+            painter.setPen(QColor("#84ecd2" if view.live.frame else "#e2eaf1"))
+            painter.drawText(6,15,painter.fontMetrics().elidedText(badge,Qt.ElideRight,width-9))
             if view.failure:
                 painter.setPen(QColor("#ffd78c"))
                 painter.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, view.failure)
                 return
             painter.setRenderHint(QPainter.Antialiasing)
+            if view.inspection.active:
+                if view.inspection.aiming:
+                    cross(painter, view.inspection.point)
+                return
             if hasattr(view, "view_bounds"):
                 x, y, w, h = view.view_bounds
                 painter.setClipRect(x, view.height()-y-h, w, h)
+                if host.ground_grid.isChecked() and hasattr(view, "matrix"):
+                    plane = 0 if host.tool == "Paint" else getattr(host, "place_y", 0)
+                    painter.save()
+                    painter.translate(x, view.height()-y-h)
+                    for major, lines in projected_grid(view.matrix, w, h, plane, host.snap):
+                        if len(lines):
+                            painter.setPen(QPen(QColor(163, 219, 239, 88 if major else 45), 1))
+                            painter.drawLines([QLineF(*line) for line in lines])
+                    painter.restore()
                 nav = host.camera.nav
                 if nav.mode == "Orbit" or nav.source == "Surface":
                     cp = view.matrix @ [*nav.pivot, 1.]
@@ -346,6 +393,8 @@ class Markers(QWidget):
                 occupied.append(rect)
                 painter.fillRect(rect, QColor(19, 33, 44, 228))
                 painter.drawText(rect, Qt.AlignCenter, name)
+            if view.placement.active and view.placement.cursor is not None:
+                cross(painter, view.placement.cursor)
             draw_handles(view, painter)
             host.rapid.draw(view, painter)
             if host.world_preview:
@@ -435,11 +484,22 @@ class Perspective(PerspectiveView, Input, GLSurface):
         super().__init__()
         self.init_camera(host)
         self.bind("3d")
+        from qt_surface import Inspector
+        self.aboutToCompose.connect(self.live.composing)
+        self.frameSwapped.connect(self.live.swapped)
+        self.inspection = Inspector(self)
+        from qt_surface_placement import SurfacePlacement
+        self.placement = SurfacePlacement(self)
         self.markers = Markers(self)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.setInterval(24)
         self.clock_idle = True
+
+    def cleanup(self, *_):
+        self.inspection.stop()
+        self.placement.stop()
+        super().cleanup()
 
     def sync_clock(self):
         # Hidden and static panes need no polling. Keep the original cadence
@@ -483,12 +543,18 @@ class Perspective(PerspectiveView, Input, GLSurface):
         if (not self.isVisible() or self.failure or not hasattr(self, "marker_limit")
                 or getattr(self, "plane_frame", None) != self.host.rapid.frame(self)):
             return False
+        if self.live.frame and not self.live.valid():
+            return False
         self.project_objects(markers_only=True)
         self.markers.update()
         return True
 
     def paintGL(self):
         self.render(self, self.context())
+        if self.failure and self.placement.active:
+            self.placement.invalidate("3D rendering unavailable")
+        if self.failure and self.inspection.active:
+            self.inspection.invalidate("3D rendering unavailable")
         self.plane_frame = self.host.rapid.frame(self)
         self.markers.update()
         self.sync_clock()
@@ -505,7 +571,9 @@ class Perspective(PerspectiveView, Input, GLSurface):
         elapsed = now-self.last
         self.last = now
         if self.get_mapped():
-            if self.next_material_change is not None and self.clock_at(now) >= self.next_material_change:
+            if (self.next_material_change is not None and self.clock_at(now) >= self.next_material_change
+                    and not self.placement.reviewing and not self.placement.pressed
+                    and not (self.placement.active and self.sequence and self.sequence.mode == "heading")):
                 self.update()
             if self.keys and not self.host.running and self.camera.nav.fly(self.keys, elapsed):
                 if self.sequence:
@@ -579,6 +647,12 @@ class Perspective(PerspectiveView, Input, GLSurface):
 
     def read_region(self, left, top, right, bottom):
         """Read one independent alpha-tested ID/depth pass in framebuffer coordinates."""
+        if self.inspection.active or (self.live.frame and not self.live.valid()):
+            return None
+        if self.placement.active:
+            self.placement.invalidate("")
+            self.host.rapid.cancel()
+            self.update()
         if not self.gl or self.failure:
             return None
         self.make_current()
@@ -606,6 +680,13 @@ class Perspective(PerspectiveView, Input, GLSurface):
                 g.Enable(cap)
             self.update()
         codes = pixels[::-1].view(np.uint32).reshape(h, w) & 0xffffff
+        if self.live.frame:
+            from native_view import matches
+            z = self.live.frame.depth[::-1][y:y+h,x:x+w]
+            if z.shape != codes.shape or not self.live.valid():
+                return None
+            codes[~matches(z,depth[::-1],self.live.session.depth_coefficients)] = 0
+            return ids, codes, z, x, y
         return ids, codes, depth[::-1], x, y
 
     def visible_keys(self, region):

@@ -14,6 +14,7 @@ from elevation import shape_for
 from placement import (COPY, KIND, MODES, PLACE, check_source, defaults, destination,
                        measure, propose, reason, source_key, xyz)
 from precision import nearest
+from surface_placement import unavailable
 from qt_common import combo, label
 from qt_handles import project
 from qt_chrome import CommandFace
@@ -27,6 +28,8 @@ class Settings:
     previous: str = "Select"
     repeat: bool = True
     gap: tuple = (2048, 0, 0)
+    surfaces: set = field(default_factory=set)
+    offsets: dict = field(default_factory=dict)
 
 
 class Split(CommandFace):
@@ -100,6 +103,8 @@ class Rapid:
         return reason(h, name)
 
     def toggle(self):
+        if self.h.perspective.placement.active:
+            self.cancel()
         self.settings.repeat = not self.settings.repeat
         if self.h.tool in (*PLACE, COPY) and self.fields:
             self.repeat.setChecked(self.settings.repeat)
@@ -107,7 +112,8 @@ class Rapid:
 
     def numeric(self):
         self.h.panel("Properties")
-        next(iter(self.fields.values())).setFocus()
+        field = self.offset if self.h.perspective.placement.active else next(iter(self.fields.values()))
+        field.setFocus()
 
     def variants(self, tool, menu):
         h = self.h
@@ -131,6 +137,8 @@ class Rapid:
             menu.addAction(h.commands[key])
 
     def browser(self, tool, scope="All", hit=None):
+        if self.h.perspective.placement.active:
+            self.cancel()
         b = self.h.browse("SHP" if tool == "Scenery" else "actor")
         b.game.setCurrentIndex(0)
         b.mission.setCurrentIndex(0)
@@ -206,15 +214,24 @@ class Rapid:
 
     def clear(self):
         self.cancel()
+        self.h.perspective.placement.stop()
         self.fields = {}
         self.info = None
         self.awaiting_end = False
 
     def cancel(self):
+        surface = self.h.perspective.placement
+        if surface.active:
+            if surface.cursor is not None:
+                surface.v.markers.update()
+            surface.clear()
+            if self.info is not None and self.h.statusBar().currentMessage() == self.info.text().replace("\n"," · "):
+                self.h.statusBar().clearMessage()
         if self.preview or self.measurement or self.owner:
             self.preview = self.measurement = self.owner = None
             if self.info is not None:
                 self.info.setText(self.hint)
+                self.info.setAccessibleDescription(self.hint)
             self.h.precision.repaint()
 
     def discard(self):
@@ -237,6 +254,19 @@ class Rapid:
         o = self.input
         if tool in PLACE:
             form.addRow(label(description(h, o)))
+            self.target = add("3D target", combo(("Plane Y", "Visible surface"), int(tool in self.settings.surfaces)))
+            self.target.setMinimumContentsLength(15)
+            why = unavailable(h)
+            self.target.setToolTip(why or "Plane Y by default · Visible surface uses the object origin")
+            self.target.model().item(1).setEnabled(not why)
+            if why:
+                form.addRow(label(why))
+            self.offset = add("Offset Y", Entry(self))
+            self.offset.setText(self.settings.offsets.get(tool, "0"))
+            self.offset.setToolTip("Native units · + up, − down · zero puts the origin on the face")
+            self.offset.textEdited.connect(self.offset_changed)
+            self.offset.returnPressed.connect(self.aim)
+            self.target.currentIndexChanged.connect(self.target_changed)
             if tool == "Lamp":
                 form.addRow(label("128-unit local steps · "+("exact in v3" if h.p["version"]==3 else "rounded on export")))
         if tool in (*PLACE, COPY):
@@ -289,19 +319,66 @@ class Rapid:
         self.info = label(self.hint)
         self.info.setAccessibleName(tool+" preview")
         box.addWidget(self.info)
-        command({"Align":"Apply alignment", COPY:"Review copies", "Measure":"Measure"}.get(tool, "Apply placement"), self.apply)
+        self.apply_button = command({"Align":"Apply alignment", COPY:"Review copies", "Measure":"Measure"}.get(tool, "Apply placement"), self.apply)
         command("Cancel tool", self.discard)
         if tool in PLACE[:2]:
             command("Browse…", lambda:self.browser(tool))
             if tool == "Scenery":
                 from media import resolve
                 command("View in 3D…", lambda:h.view_model(*resolve(o["asset"], "SHP")))
-        box.addWidget(label("World Y plane only · surface, floor and deck hits unverified. Front and Side lack depth."))
+        if tool in PLACE:
+            self.plane_hint = self.hint
+            self.target_changed(self.target.currentIndex(), initial=True)
+        else:
+            box.addWidget(label("Explicit plane only · no group or floor snap. Front and Side lack depth."))
         self.origin = self.stamp()
         if tool in ("Align", "Measure", COPY):
             self.typed()
         elif h.tool in PLACE:
             self.info.setAccessibleDescription(self.hint)
+
+    def target_changed(self, index, initial=False):
+        h, surface = self.h, self.h.perspective.placement
+        self.cancel()
+        if index:
+            h.perspective.inspection.stop()
+            self.settings.surfaces.add(h.tool)
+            self.hint = ("3D · origin on face at 0 · + up, − down in native units. "
+                         "Point or Alt+arrows, then click or Enter. Plan uses Plane Y. "
+                         "Front and Side lack depth. Bounds do not prove contact.")
+            if h.tool == "Actor":
+                self.hint += " Shift-drag to aim."
+            surface.start()
+        else:
+            self.settings.surfaces.discard(h.tool)
+            self.hint = self.plane_hint
+            surface.stop()
+        self.offset.setEnabled(bool(index))
+        for key in "xz":
+            self.fields[key].setEnabled(not index)
+        self.apply_button.setText("Aim in 3D" if index else "Apply placement")
+        self.info.setText(self.hint)
+        self.info.setAccessibleDescription(self.hint)
+        if not initial:
+            h.notice(self.hint)
+            if index:
+                self.aim()
+
+    def offset_changed(self, text):
+        self.settings.offsets[self.h.tool] = text
+        self.cancel()
+
+    def aim(self):
+        h = self.h
+        h.show_views(h.mode, "3d")
+        v = h.perspective
+        v.setFocus()
+        if v.placement.presented:
+            v.placement.motion(QPointF(v.width()/2, v.height()/2))
+        else:
+            v.placement.centre_pending = True
+            v.update()
+            h.notice("Point in 3D or press Enter to preview at centre")
 
     def can_reanchor(self):
         # History restores a selection, not the user's current placement
@@ -329,6 +406,8 @@ class Rapid:
         self.info.setText(self.hint)
         self.info.setAccessibleDescription(self.hint)
         self.origin = self.stamp()
+        if h.perspective.placement.active:
+            h.perspective.update()
 
     def choose(self, mode):
         if not self.valid():
@@ -384,6 +463,19 @@ class Rapid:
         self.h.precision.repaint()
 
     def typed(self):
+        if self.h.perspective.placement.active:
+            self.cancel()
+            try:
+                y = self.number("y")
+                if abs(y) > 8388607:
+                    raise ValueError("Plane Y outside native range")
+                if self.valid():
+                    self.h.place_y = y
+                    self.origin = self.stamp()
+                self.status(self.hint)
+            except ValueError as exc:
+                self.status(str(exc))
+            return
         self.update(None)
 
     def update(self, owner, point=None, yaw=None):
@@ -435,6 +527,8 @@ class Rapid:
             self.status("Stop · "+str(exc))
 
     def apply(self):
+        if self.h.perspective.placement.active:
+            return self.aim()
         self.typed()
         if self.preview:
             self.commit(self.preview, self.args)
@@ -456,16 +550,31 @@ class Rapid:
     def commit(self, plan, args, hit=None):
         h = self.h
         stamp = self.stamp()
+        surface = h.perspective.placement
+        ticket = surface.ticket if not hit and self.owner is h.perspective else None
         before = h.selection
         tool = plan.tool
         try:
             if hit:
                 self.check_hit(hit)
             elif not self.valid() or self.preview is not plan or plan != propose(h, tool, *args):
-                raise ValueError("Stale placement")
+                raise ValueError("Stale placement · aim again or reselect the tool")
+            if not hit and self.owner is h.perspective and tool in self.settings.surfaces:
+                surface.verify(ticket)
             candidate = plan.candidate(h)
             if plan.deployments or tool in (COPY, "Align"):
-                if not self.confirm(plan):
+                surface.reviewing = ticket is not None
+                # Qt repaints a GL child when its parent becomes modal. Keep
+                # exactly the displayed frame until the synchronous recheck.
+                if ticket:
+                    surface.v.setUpdatesEnabled(False)
+                try:
+                    confirmed = self.confirm(plan)
+                finally:
+                    if ticket:
+                        surface.v.setUpdatesEnabled(True)
+                    surface.reviewing = False
+                if not confirmed:
                     self.cancel()
                     h.notice("Review cancelled")
                     return False
@@ -478,6 +587,8 @@ class Rapid:
                 if repeated != plan or verified != candidate:
                     raise ValueError("Review expired · preview again")
                 candidate = verified
+            if ticket:
+                surface.verify(ticket)
             previous = h.p
             if not h.record_change(candidate):
                 self.cancel()
@@ -543,6 +654,17 @@ class Rapid:
         if h.tool == "Align" or not self.fields or h.running or h.process or h.scope != "Objects":
             return
         try:
+            surface = h.perspective.placement
+            if view is h.perspective and h.tool in self.settings.surfaces and not surface.active:
+                raise ValueError("Visible surface unavailable · reselect the tool or choose Plane Y")
+            if surface.active and view is h.perspective:
+                if release:
+                    surface.accept(pos, anchor)
+                else:
+                    surface.motion(pos, anchor)
+                return
+            if surface.active:
+                self.cancel()
             y = self.number("y")
             if h.tool == COPY:
                 y += self.before[h.selected]["y"]
@@ -580,6 +702,8 @@ class Rapid:
 
     def check_hit(self, hit):
         view, pos, point, stamp, frame = hit
+        if view.view_key == "3d" and self.h.perspective.placement.active:
+            raise ValueError("Add here requires Plane Y · aim in 3D for Visible surface")
         if (view.view_key != self.h.active or self.stamp() != stamp or not view.isVisible() or self.frame(view) != frame
                 or self.point(view, pos, self.h.place_y) != point or self.h.scope != "Objects"
                 or self.h.running or self.h.process):
@@ -607,6 +731,9 @@ class Rapid:
             for name in ("Duplicate","Delete"):
                 menu.addAction(h.commands[name])
             menu.addAction("Add to map · choose Objects first").setEnabled(False)
+            return
+        if view.view_key == "3d" and h.perspective.placement.active:
+            menu.addAction("Add here uses Plane Y · aim and click for Visible surface").setEnabled(False)
             return
         try:
             if h.tool in PLACE and self.fields and self.number("y") != h.place_y:
@@ -655,6 +782,16 @@ class Rapid:
         painter.setPen(pen)
         if self.measurement:
             line(*(marker(end) for end in self.measurement))
+        ticket = self.h.perspective.placement.ticket
+        if ticket and v.view_key == "3d" and self.preview is ticket.plan:
+            pts = [project(v, xyz) for xyz in ticket.support.corners]
+            for colour, width in (("#18202a", 3.5), ("#ffdb93", 1.5)):
+                painter.setPen(QPen(QColor(colour), width))
+                for a,b in zip(pts, pts[1:]+pts[:1]):
+                    line(a,b)
+            marker(ticket.support.hit.xyz)
+            line(project(v, ticket.support.base), project(v, ticket.support.point))
+            v.placement.painted = ticket
         if self.preview:
             for key, o in self.preview.rows.items():
                 x, y, z = xyz(o)
@@ -665,7 +802,7 @@ class Rapid:
                 if self.preview.tool == "Align":
                     painter.setPen(QPen(QColor("#ffdb93"), 2, Qt.DotLine))
                     line(p, project(v, xyz(self.before[key])))
-                else:
+                elif not ticket:
                     line(p, project(v, (x,0,z)))
                 painter.setPen(pen)
                 if o.get("kind") == "lamp":

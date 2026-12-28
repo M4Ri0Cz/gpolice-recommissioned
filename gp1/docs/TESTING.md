@@ -1,5 +1,13 @@
 # Native testing and manual handover
 
+The [Windows f9d396e developer handoff](WINDOWS-UPSTREAM-F9D396E.md) records
+the I1–I2 build targets, private fixture results and independent QA limits.
+
+<a id="presentation-20261226"></a>
+**26 December 2026.** Run [the eight presentation and isolation tests](../BUILDING.md#menu-artwork-and-crt) after updating. The standalone test copies both archives and the decompressor so it can configure GP1 independently. The earlier notes on stand-in settings fonts refer to the previous public build. The supplied faces now match the development build.
+
+**26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
+
 The current Windows upstream-1002 integration and its validation scope are
 [documented here](WINDOWS-UPSTREAM1002.md). Earlier Windows correction records
 retain their named checkpoint; use the upstream helper contract for new lifts.
@@ -132,7 +140,7 @@ From 5 December 2026, every check of this game's CTest run reported the same eig
 <a id="plain32-20261217"></a>
 ## Plain `--32` on a multilib system · 17 December 2026
 
-*Public edition.* `tools/build`, `tools/cc32`, `tools/cxx32`, `tools/with-i686`, the offline build image and everything under `.local/` belong to the maintainers' private checkout and are not in this repository. On a distribution with its 32-bit development packages, configure a new `build32/` with `-DCMAKE_TOOLCHAIN_FILE=cmake/linux-i686.cmake` ([building](../BUILDING.md)); for the sequel use `./build.sh --32` in `gp2/`. The packages that section names are the ones such a system needs.
+*Public edition.* `tools/build`, `tools/cc32`, `tools/cxx32`, `tools/with-i686`, the offline build image and the local toolchain under `.local/` belong to the maintainers' private checkout and are not in this repository. On a distribution with its 32-bit development packages, configure a new `build32/` with `-DCMAKE_TOOLCHAIN_FILE=cmake/linux-i686.cmake` ([building](../BUILDING.md)); for the sequel use `./build.sh --32` in `gp2/`. The packages that section names are the ones such a system needs.
 
 `tools/build gp1|gp2 --32` uses the system compiler with `cmake/linux-i686.cmake`. It is meant for a distribution with its 32-bit development packages installed. `--compat32`, which builds the shipped i686 players, brings its own 32-bit libraries instead: `tools/cc32`, `tools/cxx32` and the sysroot in `.local/toolchain/sysroot`. This workstation and the offline build image (`.local/build-environment`) have no multilib, so plain `--32` stops in CMake's compiler test (`cannot find Scrt1.o`).
 
@@ -176,7 +184,7 @@ python3 -B gp1/scripts/prepare_settings_fonts.py --check
 
 On 17 December 2026 the second line printed `PASS: gp1/ and shared/ configure without gp2/ (704 compile commands, none naming gp2/; 419 source files checked)` in about four seconds, and the last two reported that the shader and both settings faces match. The last needs Pillow and the fonts in `gp1/assets/fonts`; it checks `shared/SettingsFont.bin` and `gp1/src/SettingsTitles.bin`, which the build embeds, against what the script would make.
 
-*Public edition.* `prepare_settings_fonts.py` needs the game's own fonts, which are not in this repository, and checks the maintainers' prepared faces; a contributor makes stand-in faces with `python3 ../tools/prepare-contributor-fonts.py` instead ([building](../BUILDING.md#set-up-a-checkout)). The commit `44e9259` below is in the maintainers' history; in this repository use the public tip before this update, `1a1ebde`, leaving `shared` out of `git archive` and making an empty `shared/` beside `gp1/`, since that commit has none: on 17 December 2026 the guard failed there as it should, naming the same `CMakeLists.txt:3`, `graphics_menu.c:5` and `:6` and `settings_ui.h:4`. In the next paragraph, `tools/build`, the i686 compilers and `.local/toolchain` are the maintainers' own; a contributor builds the copy with CMake as in the [build guide](../BUILDING.md).
+*Public edition before 26 December 2026.* `prepare_settings_fonts.py` needs the game's own fonts, which are not in this repository, and checks the maintainers' prepared faces; a contributor makes stand-in faces with `python3 ../tools/prepare-contributor-fonts.py` instead ([building](../BUILDING.md#set-up-a-checkout)). The commit `44e9259` below is in the maintainers' history; in this repository use the public tip before this update, `1a1ebde`, leaving `shared` out of `git archive` and making an empty `shared/` beside `gp1/`, since that commit has none: on 17 December 2026 the guard failed there as it should, naming the same `CMakeLists.txt:3`, `graphics_menu.c:5` and `:6` and `settings_ui.h:4`. In the next paragraph, `tools/build`, the i686 compilers and `.local/toolchain` are the maintainers' own; a contributor builds the copy with CMake as in the [build guide](../BUILDING.md).
 
 **Negative control.** Run the guard against the files of the commit before the shared folder: `git archive 44e9259 gp1/CMakeLists.txt gp1/cmake gp1/src gp1/tests shared | tar -x -C "$tmp"`, copy the new script into `"$tmp/gp1/tests"`, and run it there with `--no-generated`. It fails and names `CMakeLists.txt:3`, which included `../gp2/native/common/settings_font.cmake`, the includes of `gp2/` in `graphics_menu.c` (lines 5 and 6) and `settings_ui.h` (line 4), and the configure error for the missing file.
 

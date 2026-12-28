@@ -40,6 +40,9 @@ int gp_engine_texture_ensure(gp_engine_textures*c,uint32_t h,char*e,size_t z){(v
 int gp_engine_decode_flat_face(const gp_engine_view*v,uint32_t a,gp_engine_face*f,char*e,size_t z){(void)v;(void)a;(void)f;(void)e;(void)z;abort();}
 int gp_engine_decode_flat_face_for_gpu(const gp_engine_view*v,uint32_t a,gp_engine_face*f,char*e,size_t z){(void)v;(void)a;(void)f;(void)e;(void)z;abort();}
 int gp_engine_decode_textured_face_for_gpu(const gp_engine_view*v,uint32_t a,const uint8_t c[4],gp_engine_face*f,char*e,size_t z){(void)v;(void)a;(void)c;(void)f;(void)e;(void)z;abort();}
+/* Only reached with the map light on, which native_session_stubs.c keeps off. */
+int gp_engine_scratch_read(void *context,uint32_t address,void *out,size_t size){(void)context;(void)address;(void)out;(void)size;abort();}
+int gp_engine_decode_lit_edges(const gp_engine_view*v,uint32_t a,const uint8_t c[4],uint32_t*k,gp_engine_face*f,char*e,size_t z){(void)v;(void)a;(void)c;(void)k;(void)f;(void)e;(void)z;abort();}
 int gp_engine_decode_sprite(const gp_engine_sprite*s,const gp_engine_rect*r,unsigned w,unsigned h,gp_engine_face*f,char*e,size_t z){(void)s;(void)r;(void)w;(void)h;(void)f;(void)e;(void)z;abort();}
 int gp_engine_decode_flagged_texture_sprite(const gp_engine_sprite*s,const gp_engine_rect*r,unsigned w,unsigned h,uint32_t t,uint32_t flags,int a,gp_engine_face*f,char*e,size_t z){(void)s;(void)r;(void)w;(void)h;(void)t;(void)flags;(void)a;(void)f;(void)e;(void)z;abort();}
 int gp_render_draw_fog(gp_render_class c,uint32_t t,const gp_render_vertex*v,size_t n,const uint32_t*i,size_t ni,float f,const uint8_t rgb[3]){(void)c;(void)t;(void)v;(void)n;(void)i;(void)ni;(void)f;(void)rgb;abort();}

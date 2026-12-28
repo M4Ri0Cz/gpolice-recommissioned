@@ -11,7 +11,7 @@ from media import CELL
 from navigation import UNIT, frame_distance
 from orbital import layout, sector_at
 from perspective import batches, block_centre, block_contents
-from preview_graphics import view_rect, projection, flight_range
+from preview_graphics import view_rect, projection, flight_range, furthest_footprint, flight_far_plane
 from space_assets import rotation
 from terrain import view_cell, display_cell
 from world_assets import rotate
@@ -133,8 +133,9 @@ def limits(h):
     if not h.region():
         return 20000000/UNIT, 20000000/UNIT
     if h.flight_fog.get_active():
-        fade, black, _ = flight_range(h.graphics, h.k.game == "gp1", h.p["version"] >= 2)
-        return black/UNIT*131072/110000, fade/UNIT
+        fade, black, _ = flight_range(h.graphics, h.k.game == "gp1", h.p["version"] >= 2, h.region())
+        footprint = furthest_footprint(h.graphics, h.region())
+        return flight_far_plane(black, footprint, h.k.game == "gp1")/UNIT, fade/UNIT
     return 56., 20.
 
 

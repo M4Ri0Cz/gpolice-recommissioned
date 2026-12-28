@@ -81,7 +81,8 @@ bool axes(const float normal[3],double e1[3],double e2[3]);
 // point, groups them by texture and texel grid and fills each group's mask.
 // usable: the most mask texels across that fit an atlas cell. A hit whose
 // nearest surface is a moving model lays nothing.
-Laid lay(const std::vector<Face>&,const Pattern&,const double contact[3],const float normal[3],int usable);
+// within: a hit that says how near its surface has to be is laid on one that near, on either side of it (0: as its kind is).
+Laid lay(const std::vector<Face>&,const Pattern&,const double contact[3],const float normal[3],int usable,double within=0);
 // Evaluates the rules into a laid group's mask again. first: the hit's own group.
 void fill(Group&,const Pattern&,const double hit[3],const double e1[3],const double e2[3],bool first);
 // Whether a face lies on a group's texel grid: its own texel coordinates,
@@ -91,4 +92,29 @@ bool on_grid(const Group&,const double p[3][3],const double st[3][2],double shif
 // Whether a face may take a mark lying at `centre` with this normal: turned
 // towards it and its plane within the slab.
 bool takes(const double p[3][3],const double centre[3],const float normal[3],double slab);
+
+// Which faces the engine draws are worth copying (18 December 2026,
+// docs/WEAPON-EFFECTS.md#marks-pool). Each errs on the side of keeping a face:
+// it never refuses one that lay() would find or keep.
+//
+// What the copy adds to a test's reach, front, depth and slab, in world units,
+// so that rounding between these tests and lay()'s own sums never refuses a
+// face on the edge. It only lets a few more faces in.
+constexpr double COPY_MARGIN=64;
+// The half-width of the square round a waiting hit whose faces are copied. A
+// mark's mask runs up to two cells past its square, and a mipmapped cell
+// filters a little further, so on the frame it is laid gather() may still
+// touch a face just beyond the square; a quarter of the reach covers that for
+// any face turned more than FACING towards the mark.
+constexpr double copy_square(double reach) {return 1.25*reach+COPY_MARGIN;}
+// Whether any part of the face can lie in the square of half-width `reach`
+// round `centre` across the plane of `normal`: its corners' spans along the
+// plane's two axes (axes()) both meet the square's.
+bool in_square(const double p[3][3],const double centre[3],const float normal[3],double reach);
+// Whether lay() could meet or keep the face for a hit at `contact`: its plane
+// comes within `slab` of the line in along -normal, from `front` in front of
+// the contact to `along` behind it, and a still face is turned towards the
+// normal by more than FACING (a moving one may face any way).
+bool near_line(const double p[3][3],bool moving,const double contact[3],const float normal[3],double front,double along,double slab);
+
 } // namespace gp1::marks

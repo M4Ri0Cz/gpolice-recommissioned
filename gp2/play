@@ -2,14 +2,31 @@
 """Play a host-native Weapons of Justice mission or run the PAL retail comparison."""
 import argparse
 import contextlib
-import fcntl
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from pal_disc import DEFAULT_CUE, LIBRARY, validate_media
+from pal_disc import DEFAULT_CUE, LIBRARY, validate_media, validate_native_media
+
+if os.name != "nt":
+    import fcntl
+
+
+def launch_native(exe, command):
+    if os.name == "nt":
+        # subprocess takes a wide command line and preserves the owned child
+        # relationship when invoked from the player's Windows Job Object.
+        raise SystemExit(subprocess.run(command).returncode)
+    os.execv(exe, command)
+
+
+def video_cache():
+    path = Path(os.environ.get("WOJ_VIDEO_CACHE", ROOT / ".local/native-video"))
+    if not path.is_absolute():
+        raise ValueError("WOJ_VIDEO_CACHE must be absolute")
+    return path
 
 ROOT = Path(__file__).resolve().parent
 # Replays without an explicit configuration keep the source99 presentation, so
@@ -198,9 +215,9 @@ def main():
                           help="dispatch console and movie CRT on OpenGL 3.2+ ([CRT] Enabled)")
     graphics.add_argument("--show-fps", choices=("false", "true"),
                           help="the first game's FPS counter at the top right during flight ([Overlay] ShowFPS)")
-    graphics.add_argument("--view-depth", choices=("original", "further"),
+    graphics.add_argument("--view-depth", choices=("original", "further", "furthest"),
                           help="how far you see in the city: further (default) reaches about 42%% farther than the "
-                               "PlayStation and fades by distance from your craft; original is the PlayStation range "
+                               "PlayStation and fades by distance from your craft; furthest scales to the dome; original is the PlayStation range "
                                "(see docs/VIEW-DEPTH.md)")
     graphics.add_argument("--unlocked-draw-distance", choices=("false", "true"),
                           help="replace the view depth with --unlocked-distance-units (the first game's "
@@ -220,10 +237,11 @@ def main():
     graphics.add_argument("--haze-strength", type=int, choices=range(50, 401), metavar="50..400",
                           help="atmospheric haze colour, percent of the dome's stored colour (213, the default, "
                                "matches the first game; 100 is the colour as stored)")
-    graphics.add_argument("--effects", choices=("original", "low", "medium"),
+    graphics.add_argument("--effects", choices=("original", "low", "medium", "high"),
                           help="weapon effects: medium (default) is low with the first game's glare and light cast "
-                               "on the world (OpenGL 3.0; low without it); low draws the first game's remastered "
-                               "fire, sparks and embers; original the PlayStation's shapes (see docs/WEAPON-EFFECTS.md)")
+                               "on the world (OpenGL 3.0; low without it); high adds soft smoke edges and lamp light held to each texel; low draws the first game's remastered "
+                               "fire, sparks and embers; low and higher also spread the light of the city's lamps; original the PlayStation's "
+                               "shapes and flat light (see docs/WEAPON-EFFECTS.md, docs/SURFACE-SHADING.md)")
     graphics.add_argument("--shadows", type=int, choices=range(0, 6), metavar="0..5",
                           help="[Shadows] Setting; see docs/SHADOWS.md")
     graphics.add_argument("--shadow-distance", type=int, choices=range(0, 101), metavar="0..100",
@@ -255,17 +273,26 @@ def main():
     # Private verification and the T43 benchmark: field-timed SDL virtual pad (docs/CONTROLS.md).
     parser.add_argument("--virtual-controller", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if os.name == "nt":
+        if args.reference or args.bits32 or (args.replay and not (
+                args.native or args.legacy or args.mission or args.bonus or args.movie is not None)):
+            parser.error("Windows supports only the native x64 campaign")
+        os.environ.setdefault("WOJ_PYTHON", sys.executable)
     if args.prepare_movie is not None:
         sys.path.insert(0, str(ROOT / "native/mission"))
         from video_assets import prepare_video
         cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
-        print(prepare_video(cue, ROOT / ".local/native-video", args.prepare_movie))
+        if os.name == "nt":
+            validate_native_media(cue)
+        print(prepare_video(cue, video_cache(), args.prepare_movie))
         return
     if args.legacy and args.set_display:
         parser.error("--legacy is launch-only; choose individual settings to save a profile")
     if args.reference and (args.legacy or args.bits32):
         parser.error("--legacy and --32 apply to the native game")
-    native_exe = Path(os.environ.get("WOJ_NATIVE_BINARY", ROOT / ("build32/woj-native-mission" if args.bits32 else "build/woj-native-mission"))).resolve()
+    default_native = (ROOT.parent / "build/gp2-windows-release/woj-native-mission.exe" if os.name == "nt"
+                      else ROOT / ("build32/woj-native-mission" if args.bits32 else "build/woj-native-mission"))
+    native_exe = Path(os.environ.get("WOJ_NATIVE_BINARY", default_native)).resolve()
     os.environ["WOJ_LAUNCHER"] = str(ROOT / "play")
     os.environ["WOJ_NATIVE_BINARY"] = str(native_exe)
     if args.check_save and not args.load:
@@ -293,7 +320,7 @@ def main():
         if not exe.is_file():
             raise ValueError("Build the native game with ./build.sh" + (" --32" if args.bits32 else "") + " first")
         command = "--display-modes" if args.display_modes else "--set-display" if args.set_display else "--check-config"
-        os.execv(exe, [str(exe), *display, command])
+        launch_native(exe, [str(exe), *display, command])
     if args.reference and display:
         parser.error("display settings apply to the native game; the --reference backend keeps its own window")
     movie_selected = args.movie is not None
@@ -319,6 +346,8 @@ def main():
         from campaign_storage import campaign_menu, pin_campaign, prepare_world
         pin_campaign()
         cue = Path(os.environ.get("WOJ_CUE", DEFAULT_CUE)).resolve()
+        if os.name == "nt":
+            validate_native_media(cue)
         frontend = []
         menu_page = args.menu_page or ("root" if args.menu else "boot" if not (args.first_mission or args.mission or args.bonus or args.attract or movie_selected or args.replay or args.briefing or args.load) else None)
         deferred = not (movie_selected or args.attract or args.replay or args.check_save)
@@ -337,19 +366,19 @@ def main():
         frontend += ["--difficulty", str(args.difficulty)]
         if movie_selected and args.movie in (0,9,10,11,12):
             from video_assets import prepare_video
-            assets = prepare_video(cue, ROOT / ".local/native-video", args.movie)
+            assets = prepare_video(cue, video_cache(), args.movie)
             if args.capture_dir:
                 args.capture_dir.mkdir(parents=True, exist_ok=True)
             command = [str(exe), *video_display(args, display), *frontend, "--video", str(assets),
                        str(args.replay.resolve()) if args.replay else "",
                        str(args.capture_dir.resolve()) if args.capture_dir else ""]
-            os.execv(exe, command)
+            launch_native(exe, command)
         if deferred:
             kind, number = ("bonus", args.bonus) if args.bonus else ("story", args.mission or 1)
             if load_path:
                 frontend += ["--load-save", str(load_path)]
             mode = "menu" if menu_page else "brief" if args.briefing or load_path else "direct"
-            os.execv(exe, [str(exe), *display, *frontend, "--save-route", f"{kind}:{number}",
+            launch_native(exe, [str(exe), *display, *frontend, "--save-route", f"{kind}:{number}",
                            str(menu_assets), "prepare-" + mode, "", ""])
         from mission_loading import mission_cache
         assets = prepare_world(cue, mission_cache(),
@@ -369,7 +398,7 @@ def main():
         command = [str(exe), *video_display(args, display), *frontend, *save_options, str(assets), "flight" if direct else "briefing",
                    str(args.replay.resolve()) if args.replay else "",
                    str(args.capture_dir.resolve()) if args.capture_dir else ""]
-        os.execv(exe, command)
+        launch_native(exe, command)
     if args.replay and (args.first_mission or args.mission or args.bonus):
         parser.error("A retail replay supplies the complete cold-boot selection sequence")
     exe = ROOT / "build/woj-recommissioned"

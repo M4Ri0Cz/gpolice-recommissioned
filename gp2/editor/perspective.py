@@ -19,7 +19,8 @@ from world_assets import instance_lamps, placements, rotate
 from terrain import preview_grid
 from types import SimpleNamespace
 from graphics import ANIMATION
-from preview_graphics import Preview, view_rect, projection, flight_range
+import preview_scene
+from preview_graphics import Preview, view_rect, projection, flight_range, furthest_footprint, flight_far_plane
 
 UNIT=16384.
 VERT='''#version 150
@@ -27,6 +28,7 @@ in vec3 position;
 in vec2 uv;
 in vec3 tint;
 uniform mat4 camera;
+uniform vec2 starCanvas;
 uniform vec4 pose;
 uniform vec2 turn;
 out vec2 texCoord;
@@ -38,15 +40,32 @@ void main() {
                 -turn.y*position.x+turn.x*position.z)+pose.xyz;
     gl_Position=camera*vec4(p,1.0);
     texCoord=uv; color=tint; depth=gl_Position.w; scenePosition=p;
+    if(starCanvas.x>0.0 && gl_Position.w>0.0){
+        vec2 halfSize=starCanvas*vec2(0.5,-0.5);
+        vec2 centre=vec2(256.0,126.0);
+        vec2 corner=floor(centre+gl_Position.xy/gl_Position.w*halfSize)+uv;
+        gl_Position=vec4((corner-centre)/halfSize,0.0,1.0);
+        texCoord=vec2(0.5);
+    }
 }
 '''
 FRAG='''#version 150
 uniform sampler2D material;
 uniform vec3 haze;
 uniform bool background;
+uniform vec3 gradientTint;
+uniform vec2 coverage;
 uniform vec2 fogRange;
 uniform vec4 atmosphere;
 uniform vec3 eye;
+uniform vec4 walls;
+uniform float footprint;
+float planeExit(float gap,float d){return gap>0.0?gap/max(d,1e-6):1e30;}
+float domeExit(vec3 d){
+    return min(min(planeExit(d.x<0.0?-walls.x:walls.y,abs(d.x)),
+                   planeExit(d.z<0.0?-walls.z:walls.w,abs(d.z))),
+               d.y>0.0?planeExit(atmosphere.w/.4-eye.y,d.y):1e30);
+}
 uniform bool radial;
 in vec3 scenePosition;
 float integral(float y){
@@ -60,21 +79,43 @@ in float depth;
 uniform sampler2D emissionMask;
 out vec4 pixel;
 out vec4 emission;
+#ifdef SURFACE
+out vec4 provenance;
+uniform int drawNumber;
+uniform int frameNumber;
+#endif
 void main(){
+#ifdef SURFACE
+    provenance=vec4(0.0);
+#endif
     emission=vec4(0.0);
     vec4 tex=texture(material,texCoord);
-    if(tex.a<0.45) discard;
+    if(tex.a<coverage.x || tex.a<=coverage.y) discard;
     if(selectionColor.a>0.5){pixel=selectionColor;return;}
     if(selectionColor.a<0.0 && mod(floor(gl_FragCoord.x)+floor(gl_FragCoord.y),4.0)==0.0)discard;
-    if(background){pixel=vec4(tex.rgb*color,1.0);return;}
+    if(background){pixel=vec4(tex.rgb*color*gradientTint,1.0);return;}
     float len=length(scenePosition-eye);
     float dist=radial?len:depth;
     float fade=clamp((dist-fogRange.x)/(fogRange.y-fogRange.x),0.0,1.0);
+    if(footprint>0.0)fade=smoothstep(0.0,1.0,fade);
     vec3 lit=tex.rgb*color;
     float peak=max(tex.r,max(tex.g,tex.b));
     vec3 glow=lit*smoothstep(0.016,0.12,peak)*texture(emissionMask,texCoord).r*(1.0-fade);
     vec3 farColour=haze;
-    if(atmosphere.w>0.0){
+    if(atmosphere.w>0.0 && footprint>0.0){
+        vec3 ray=(scenePosition-eye)/max(len,0.0001);
+        float horizon=min(512.0,domeExit(ray));
+        vec2 path=vec2(min(len,horizon),horizon);
+        vec2 dy=ray.y*path;
+        vec2 mean=vec2(clamp((eye.y-atmosphere.w)/atmosphere.w,0.0,1.0));
+        for(int i=0;i<2;i++)if(abs(dy[i])>.0001)
+            mean[i]=(integral(eye.y+dy[i])-integral(eye.y))/dy[i];
+        vec2 transmission=exp(-clamp(mean,0.0,1.0)*path*min(1.0/16.0,2.25/footprint)
+                              -3.0*(path/footprint)*(path/footprint));
+        glow*=transmission.x;
+        lit=mix(atmosphere.rgb,lit,transmission.x);
+        farColour=atmosphere.rgb*(1.0-transmission.y);
+    }else if(atmosphere.w>0.0){
         float dy=scenePosition.y-eye.y;
         float mean=abs(dy)<0.0001?clamp((eye.y-atmosphere.w)/atmosphere.w,0.0,1.0):(integral(scenePosition.y)-integral(eye.y))/dy;
         float transmission=exp(-mean*len/16.0);
@@ -88,6 +129,12 @@ void main(){
     if(selectionColor.a<0.0)lit=mix(lit,vec3(.2,.8,1.),.46);
     pixel=vec4(mix(lit,farColour,fade),1.0);
     emission=vec4(glow,1.0);
+#ifdef SURFACE
+    int face=gl_PrimitiveID+1;
+    int stamp=1+((frameNumber*4099 ^ drawNumber*257 ^ face) & 8388607);
+    float reason=tex.a<0.99999 ? -1.0 : fade>=1.0 ? -2.0 : float(stamp);
+    provenance=vec4(float(drawNumber),float(face),gl_FragCoord.z,reason);
+#endif
 }
 '''
 
@@ -95,7 +142,9 @@ void main(){
 class GL:
     def __init__(self, lookup=None):
         self.lib=None if lookup else C.CDLL(find_library("GL"));u=C.c_uint;i=C.c_int;v=C.c_void_p;f=C.c_float
-        specs={"BindFragDataLocation":(None,u,u,C.c_char_p),"ActiveTexture":(None,u),
+        specs={"GetError":(u,), "DepthMask":(None,C.c_ubyte),"BlendFuncSeparate":(None,u,u,u,u),
+               "Enablei":(None,u,u),"Disablei":(None,u,u),"ColorMaski":(None,u,C.c_ubyte,C.c_ubyte,C.c_ubyte,C.c_ubyte), "TexSubImage2D":(None,u,i,i,i,i,i,u,u,v),
+               "BindFragDataLocation":(None,u,u,C.c_char_p),"ActiveTexture":(None,u),
                "GetIntegerv":(None,u,v),"GetStringi":(C.c_char_p,u,u),"PixelStorei":(None,u,i),
                "Scissor":(None,i,i,i,i),"ClearBufferfv":(None,u,i,v),
                "CreateShader":(u,u),"ShaderSource":(None,u,i,C.POINTER(C.c_char_p),v),
@@ -104,7 +153,7 @@ class GL:
                "GetProgramiv":(None,u,u,C.POINTER(i)),"GetProgramInfoLog":(None,u,i,v,v),"UseProgram":(None,u),
                "DeleteShader":(None,u),"DeleteProgram":(None,u),
                "GetAttribLocation":(i,u,C.c_char_p),"GetUniformLocation":(i,u,C.c_char_p),
-               "Uniform1i":(None,i,i),"UniformMatrix4fv":(None,i,i,C.c_ubyte,v),"Uniform4f":(None,i,f,f,f,f),"Uniform3f":(None,i,f,f,f),
+               "Uniform1i":(None,i,i),"Uniform1f":(None,i,f),"UniformMatrix4fv":(None,i,i,C.c_ubyte,v),"Uniform4f":(None,i,f,f,f,f),"Uniform3f":(None,i,f,f,f),
                "Uniform2f":(None,i,f,f),"GenBuffers":(None,i,C.POINTER(u)),"BindBuffer":(None,u,u),
                "BufferData":(None,u,C.c_ssize_t,v,u),"BindVertexArray":(None,u),"GenVertexArrays":(None,i,C.POINTER(u)),
                "VertexAttribPointer":(None,u,i,u,C.c_ubyte,i,v),"EnableVertexAttribArray":(None,u),
@@ -126,9 +175,9 @@ class GL:
             setattr(self, name, fn)
     def name(self,kind):
         v=C.c_uint();getattr(self,"Gen"+kind)(1,C.byref(v));return v.value
-    def program(self, fragment=FRAG):
+    def program(self, fragment=FRAG, *, surface=False, vertex=VERT):
         p=self.CreateProgram()
-        for kind,source in ((0x8b31,VERT),(0x8b30,fragment)):
+        for kind,source in ((0x8b31,vertex),(0x8b30,fragment)):
             s=self.CreateShader(kind);string=C.c_char_p(source.encode());self.ShaderSource(s,1,C.byref(string),None)
             self.CompileShader(s);ok=C.c_int();self.GetShaderiv(s,0x8b81,C.byref(ok))
             if not ok.value:
@@ -136,6 +185,7 @@ class GL:
             self.AttachShader(p,s);self.DeleteShader(s)
         self.BindFragDataLocation(p,0,b"pixel")
         self.BindFragDataLocation(p,1,b"emission")
+        if surface:self.BindFragDataLocation(p,2,b"provenance")
         self.LinkProgram(p);ok=C.c_int();self.GetProgramiv(p,0x8b82,C.byref(ok))
         if not ok.value:raise ValueError("OpenGL could not link the GPed viewport shader")
         return p
@@ -162,12 +212,18 @@ def batches(k,rid):
 def sky_batches(k, layer):
     from space_assets import bake_space_mesh
     from world_assets import mesh_faces
+    if layer == "gradient":
+        return {None:np.asarray([[x,y,0,0,0,t,t,t] for x,y,t in
+                ((-1,1,1),(-1,-1,0),(1,-1,0),(-1,1,1),(1,-1,0),(1,1,1))],dtype="f4")}
     scene = sky_scene(k)
-    if layer == "stars":
+    if layer in ("stars","pal-stars"):
         vertices = np.zeros((len(scene.stars),8),dtype="f4")
         values = np.array(scene.stars)
         vertices[:,:3] = values[:,:3]/UNIT
         vertices[:,5:] = values[:,3:]/255
+        if layer=="pal-stars":
+            vertices=vertices.repeat(6,axis=0)
+            vertices[:,3:5]=np.tile(((0,0),(1,0),(1,1),(0,0),(1,1),(0,1)),(len(values),1))
         return {None:vertices}
     pieces = [item for item in scene.background if item.mode == layer]
     models = {}
@@ -310,6 +366,7 @@ def clip_sides(matrix):
 
 class PerspectiveView:
     fragment = FRAG
+    surface_pass = None
 
     def init_camera(self, host):
         self.host=host
@@ -317,6 +374,8 @@ class PerspectiveView:
         self.eye=np.zeros(3);self.yaw=0.;self.pitch=-.12;self.gpu={};self.tex={};self.vertexarrays=[];self.buffers=[]
         self.started=self.last=time.monotonic();self.next_material_change=None
         self.block_boxes = {}
+        from native_view import Live
+        self.live = Live(self)
 
     def frame(self,key=None):
         h=self.host
@@ -336,7 +395,7 @@ class PerspectiveView:
         try:
             self.failure=None
             g=self.gl=GL(getattr(self,"lookup",None));self.preview=Preview(g);self.program=g.program(self.fragment);self.shader={k:g.GetAttribLocation(self.program,k.encode()) for k in ("position","uv","tint")}
-            self.shader.update({k:g.GetUniformLocation(self.program,k.encode()) for k in ("camera","turn","pose","haze","background","fogRange","atmosphere","eye","radial","selectionColor")})
+            self.shader.update({k:g.GetUniformLocation(self.program,k.encode()) for k in ("camera","turn","pose","haze","background","fogRange","atmosphere","footprint","walls","eye","radial","selectionColor","coverage","gradientTint","starCanvas")})
             g.UseProgram(self.program)
             g.Uniform1i(g.GetUniformLocation(self.program,b"emissionMask"),1)
             g.UseProgram(0)
@@ -360,8 +419,12 @@ class PerspectiveView:
         self.vertexarrays.clear()
 
     def cleanup(self,*_):
+        self.live.close()
         if not self.gl:return
         self.make_current()
+        if self.live.presenter and not self.get_error():
+            self.live.presenter.close()
+        self.live.presenter = None
         if not self.get_error():
             if self.preview:self.preview.close()
             if hasattr(self,"program"):self.gl.DeleteProgram(self.program)
@@ -402,13 +465,36 @@ class PerspectiveView:
                 w,h,rgba=k.texture(mat);indices=None
             self.tex[key]=self.preview.upload(mat,w,h,rgba,indices)
         return self.tex[key]
+    def project_texture(self,key):
+        cache_key = ("project",key)
+        if cache_key not in self.tex:
+            import paint,stills
+            try:
+                item,data=paint.original(self.host.p,key)
+                w,h,rgba,indices=stills.product(data,item["meta"]).pixels
+            except (OSError,ValueError) as exc:
+                self.host.notice(f"Project texture unavailable · {exc}")
+                w,h,rgba,indices=1,1,b"\xff\x00\xff\xff",None
+            self.tex[cache_key]=self.preview.upload(65535,w,h,rgba,indices)
+        return self.tex[cache_key]
+
     def upload(self,k,typ,rid):
         key=k,typ,rid
         if key not in self.gpu:
             g=self.gl;parts=[]
-            try:
-                src=lit_batches(k,*rid) if typ=="orbital" else {"block":lit_block,"sky":sky_batches,"shape":batches}[typ](k,rid)
-            except (KeyError,ValueError,struct.error,IndexError):src={}
+            if typ=="field":
+                src=preview_scene.field_data(k,rid)
+            elif typ=="paint":
+                import paint
+                asset,settings,yaw,city=rid
+                number=resolve(asset,"SHP")[1]
+                src=preview_scene.pc_prop(k,number,yaw,city) if k.game=="gp1" else batches(k,number)
+                if settings:
+                    src=paint.batches(asset,dict(settings),src)
+            else:
+                try:
+                    src=lit_batches(k,*rid) if typ=="orbital" else {"block":lit_block,"sky":sky_batches,"shape":batches}[typ](k,rid)
+                except (KeyError,ValueError,struct.error,IndexError):src={}
             for mat,data in src.items():
                 vao=g.name("VertexArrays");vbo=g.name("Buffers");self.vertexarrays.append(vao);self.buffers.append(vbo)
                 g.BindVertexArray(vao);g.BindBuffer(0x8892,vbo);g.BufferData(0x8892,data.nbytes,data.ctypes.data,0x88e4)
@@ -419,7 +505,7 @@ class PerspectiveView:
                 self.block_boxes[key] = block_bounds(src, rid[2])
             self.gpu[key]=parts
         return self.gpu[key]
-    def draw_mesh(self,k,typ,id,pos,angle, *, clip=None):
+    def draw_mesh(self,k,typ,id,pos,angle, *, clip=None, owner=None):
         g=self.gl;g.Uniform4f(self.shader["pose"],*pos,0);g.Uniform2f(self.shader["turn"],math.cos(angle),math.sin(angle))
         if typ == "block":
             # Nearby lamps may miss every stamp or lose both slots. In that
@@ -440,13 +526,23 @@ class PerspectiveView:
             outside = (boxes @ support + offset < -margin[:, None]).any(axis=1)
             parts = (part for part, skip in zip(parts, outside) if not skip)
         for mat,vao,n in parts:
-            material,mask=self.texture(k,mat)
+            project_id=None
+            mesh,kind=id,typ
+            if typ=="paint":
+                kind="shape"
+                mesh=resolve(id[0],"SHP")[1]
+                if isinstance(mat,tuple):
+                    mat,face,project_id=mat
+                    mesh=mesh,face
+            if self.surface_pass and typ!="field":
+                self.surface_pass.submit(owner,k,kind,mesh,mat,n)
+            material,mask=self.project_texture(project_id) if project_id else self.texture(k,mat)
             g.ActiveTexture(0x84c1);g.BindTexture(3553,mask)
             g.ActiveTexture(0x84c0);g.BindTexture(3553,material);g.BindVertexArray(vao);g.DrawArrays(0 if typ=="sky" and id=="stars" else 4,0,n)
     def camera_matrix(self,matrix):
         data=np.ascontiguousarray(matrix.T,dtype="f4")
         self.gl.UniformMatrix4fv(self.shader["camera"],1,0,data.ctypes.data)
-    def draw_compound(self,k,o):
+    def draw_compound(self,k,o,owner=None):
         raw=k.get(o["resource"])
         transform=np.eye(4);transform[:3,:3]=np.array(rotation(o["yaw"],o["pitch"],o["roll"])).reshape(3,3).T/16384.
         transform[:3,3]=[o[a]/UNIT for a in "xyz"]
@@ -463,7 +559,7 @@ class PerspectiveView:
                 level=0 if self.host.graphics["Graphics.FullDetail"]=="true" else orbital_level(chain,(anchor[:3]-self.eye)*UNIT)
             if level<len(chain):
                 pose=rotation(o["yaw"],o["pitch"],o["roll"])
-                self.draw_mesh(k,"orbital",(chain[level][0],pose),(x/UNIT,y/UNIT,z/UNIT),0)
+                self.draw_mesh(k,"orbital",(chain[level][0],pose),(x/UNIT,y/UNIT,z/UNIT),0,owner=owner)
         self.camera_matrix(self.matrix)
     def draw_sky(self,k,proj,view):
         """Draw the background and stars of the sector containing the camera."""
@@ -481,7 +577,12 @@ class PerspectiveView:
         g.Disable(0xb71)
         g.Uniform1i(self.shader["background"],1)
         try:
-            self.draw_mesh(stars,"sky","stars",(0,0,0),0)
+            if h.p["version"]>=2:
+                _,_,w,height=self.view_bounds
+                g.Uniform2f(self.shader["starCanvas"],512*max(1.,.75*w/height),252)
+                self.draw_mesh(stars,"sky","pal-stars",(0,0,0),0)
+                g.Uniform2f(self.shader["starCanvas"],0,0)
+            else:self.draw_mesh(stars,"sky","stars",(0,0,0),0)
             for layer in (1,0):
                 self.draw_mesh(donor,"sky",layer,(0,0,0),0)
         finally:
@@ -508,6 +609,15 @@ class PerspectiveView:
         if tool and getattr(self,"last_blocks",None)!=tool.ghosts:
             self.last_blocks=tool.ghosts
             if len(self.gpu)>160:self.release_meshes()
+        from paint import revision
+        signature=revision(h.p)
+        if signature != getattr(self,"artwork",None):
+            self.artwork=signature
+            for key in tuple(self.tex):
+                if key[0]=="project":
+                    pair=self.tex.pop(key)
+                    g.DeleteTextures(2,(C.c_uint*2)(*pair))
+            if sum(key[1]=="paint" for key in self.gpu)>32:self.release_meshes()
         combined=h.p["version"]>=2
         if self.preview.options!=(values,combined):
             ids_to_drop=self.texture_names()
@@ -516,15 +626,33 @@ class PerspectiveView:
             self.preview.configure(values,combined)
         scale=self.get_scale_factor()
         width=max(1,self.get_allocated_width());height=max(1,self.get_allocated_height())
+        if self.live.enabled:
+            drawn = self.live.paint(ids)
+            if ids is None and drawn:
+                self.next_material_change = self.clock_at(time.monotonic()) + 20
+            if drawn:return
         self.view_bounds=view_rect(values,width,height)
         rect=tuple(round(n*scale) for n in self.view_bounds)
         dest=self.preview.begin(round(width*scale),round(height*scale)) if ids is None else -1
-        try:self.scene_pass(ids,rect)
-        finally:self.preview.finish(dest,rect)
+        inspector = getattr(self, "inspection", None)
+        if inspector and not inspector.active:
+            inspector = getattr(self, "placement", None)
+        inspecting = inspector and inspector.active and ids is None
+        try:
+            if inspecting:
+                inspector.begin(dest)
+            self.scene_pass(ids,rect)
+        finally:
+            if inspecting:
+                inspector.finish(rect)
+            self.preview.finish(dest,rect)
+        if self.live.enabled and not self.live.error and self.live.status.startswith(("Editor · preparing","Editor · waiting")):
+            self.next_material_change = self.clock_at(time.monotonic()) + 32
 
     def scene_pass(self,ids,rect):
         h=self.host;g=self.gl;k=h.k;values=h.graphics
-        self.material_clock = self.clock_at(time.monotonic())
+        native = self.live.frame
+        self.material_clock = 11100+native.tick*1040//50 if native else self.clock_at(time.monotonic())
         self.next_material_change = None
         x0,y0,width,height=self.view_bounds
         g.Viewport(*rect)
@@ -538,8 +666,18 @@ class PerspectiveView:
         g.ClearBufferfv(0x1800,0,(C.c_float*4)(*sky_colour,1))
         g.Disable(0xc11);g.Enable(0xb71);g.Disable(0xb44);g.UseProgram(self.program)
         g.Uniform4f(self.shader["selectionColor"],0,0,0,float(ids is not None))
+        g.Uniform3f(self.shader["gradientTint"],1,1,1)
+        combined=h.p["version"]>=2
+        threshold=(0.,.2) if values["Graphics.TextureFilteringMode"]=="nearest" else (.5,0.)
+        g.Uniform2f(self.shader["coverage"],*(threshold if combined else (.45,0.)))
         pc=k.game=="gp1"
-        fade,black,radial=flight_range(values,pc,h.p["version"]>=2)
+        fade,black,radial=flight_range(values,pc,h.p["version"]>=2,h.region())
+        footprint=furthest_footprint(values,h.region()) if flight else 0
+        g.Uniform1f(self.shader["footprint"],footprint/UNIT)
+        if footprint:
+            r=h.region()
+            g.Uniform4f(self.shader["walls"],(r.x+CELL)/UNIT-self.eye[0],(r.x+(r.columns-1)*CELL)/UNIT-self.eye[0],
+                        (r.z+CELL)/UNIT-self.eye[2],(r.z+(r.rows-1)*CELL)/UNIT-self.eye[2])
         fog=(fade/UNIT,black/UNIT) if flight else (20,48) if h.region() else (20000000/UNIT,20000001/UNIT)
         ceiling=max(1,h.region().ceiling)*.4/UNIT if h.region() and mode=="atmospheric" else 0
         strength=213 if pc else values["Graphics.HazeStrength"]
@@ -551,13 +689,28 @@ class PerspectiveView:
         f=self.forward();right=np.array([math.cos(self.yaw),0,-math.sin(self.yaw)]);up=np.cross(f,right)
         view=np.eye(4);view[:3,:3]=[right,up,-f];view[:3,3]=-view[:3,:3]@self.eye
         cot=projection(values,bool(h.region()),pc)
-        near=.025;far=(black/UNIT*131072/110000 if flight else 56) if h.region() else 20000000/UNIT
+        near=.025;far=(flight_far_plane(black,footprint,pc)/UNIT if flight else 56) if h.region() else 20000000/UNIT
         proj=np.array([[cot*height/width,0,0,0],[0,cot,0,0],[0,0,-(far+near)/(far-near),-2*near*far/(far-near)],[0,0,-1,0]])
-        self.matrix=proj@view;gpu=np.ascontiguousarray(self.matrix.T,dtype='f4')
+        if combined and (flight or not h.region()):
+            proj,factor=preview_scene.frustum(values,bool(h.region()),width,height,black)
+        self.matrix=native.matrix if native else proj@view;gpu=np.ascontiguousarray(self.matrix.T,dtype='f4')
         g.UniformMatrix4fv(self.shader["camera"],1,0,gpu.ctypes.data)
         r=h.region()
         if not r and ids is None:
             self.draw_sky(k,proj,view)
+        if combined and flight and ids is None and mode=="original" and not native:
+            top,bottom,tint=preview_scene.gradient(self.pitch,self.eye[1]*UNIT,sky,factor)
+            gradient=np.eye(4)
+            gradient[1,1]=(top-bottom)/2
+            gradient[1,3]=(top+bottom)/2
+            self.camera_matrix(gradient)
+            g.Disable(0xb71)
+            g.Uniform1i(self.shader["background"],1)
+            g.Uniform3f(self.shader["gradientTint"],*tint)
+            self.draw_mesh(k,"sky","gradient",(0,0,0),0)
+            g.Uniform1i(self.shader["background"],0)
+            g.Enable(0xb71)
+            self.camera_matrix(self.matrix)
         if r and h.visible["Terrain"]:
             terrain_clip = clip_sides(self.matrix)
             for j in range(r.columns*r.rows):
@@ -593,10 +746,12 @@ class PerspectiveView:
                     if max(abs(dx),abs(dz))<=CELL/2+2*lamp["radius"]:
                         extras.append((int(dx+CELL/2),int(lamp["y"]-pos[1]*UNIT),int(dz+CELL/2),lamp["colour"],lamp["radius"]))
                 self.draw_mesh(src,"block",(tile,local,turn,tuple(extras)),pos,turn*math.pi/2,
-                               clip=terrain_clip)
+                               clip=terrain_clip,owner=(cell,h.locked["Terrain"]) if self.surface_pass else None)
                 if ghost:g.Uniform4f(self.shader["selectionColor"],0,0,0,0)
         self.marker_limit = 48 if r and not flight else far
         self.project_objects(ids)
+        if combined and flight and ids is None and not native and h.visible["Gates"]:
+            preview_scene.draw_fields(self,black,fade)
 
     def project_objects(self, ids=None, *, markers_only=False):
         h, g, k = self.host, self.gl, self.host.k
@@ -611,10 +766,11 @@ class PerspectiveView:
                 ids.append(key)
                 number=0 if h.locked[h.layer(o)] else len(ids)
                 g.Uniform4f(self.shader["selectionColor"],(number&255)/255,((number>>8)&255)/255,((number>>16)&255)/255,1)
+            owner = (key,h.locked[h.layer(o)]) if self.surface_pass else None
             if markers_only:
                 lib=None
             elif o.get("kind")=="compound":
-                self.draw_compound(k,o);lib=None
+                self.draw_compound(k,o,owner);lib=None
             elif "asset" in o:lib,rid=resolve(o["asset"],"SHP")
             elif o.get("kind") in ("actor","player"):
                 lib=k;index=o["template"]
@@ -631,17 +787,26 @@ class PerspectiveView:
                     if rid not in lib.binding or lib.kind(rid)!="SHP":lib=None
                 except (ValueError,KeyError,IndexError,OSError,struct.error):lib=None
             else:lib=None
-            if lib:self.draw_mesh(lib,"shape",rid,pos,o["yaw"]*math.tau/65536)
+            if lib:
+                typ="shape"
+                if o.get("paint") or (lib.game=="gp1" and "asset" in o and h.p["version"]>=2):
+                    typ="paint"
+                    rid=(o["asset"],tuple((f,tuple(b)) for f,b in o.get("paint",{}).items()),
+                         o["yaw"] if lib.game=="gp1" else 0,bool(h.region()))
+                self.draw_mesh(lib,typ,rid,pos,o["yaw"]*math.tau/65536,owner=owner)
             cp=self.matrix@[*pos,1.]
             if cp[3]>0:
                 screen=((cp[0]/cp[3]+1)*width/2,(1-cp[1]/cp[3])*height/2)
                 if 0<=screen[0]<width and 0<=screen[1]<height:
-                    self.pick.append((x0+screen[0],self.get_allocated_height()-y0-height+screen[1],key,cp[3]))
+                    sx,sy=x0+screen[0],self.get_allocated_height()-y0-height+screen[1]
+                    if self.live.marker(cp,sx,sy):
+                        self.pick.append((sx,sy,key,cp[3]))
         if not markers_only:
             g.BindVertexArray(0)
             if hasattr(h,"overlay"):h.overlay.queue_draw()
     def geometry_at(self,x,y):
         if not self.gl or self.failure:return None
+        if self.live.frame and not self.live.valid():return None
         self.make_current()
         if self.get_error():return None
         self.attach_buffers()
@@ -655,6 +820,11 @@ class PerspectiveView:
             scale=self.get_scale_factor()
             g.ReadPixels(int(x*scale),round(self.get_allocated_height()*scale)-1-int(y*scale),
                          1,1,0x1908,0x1401,C.addressof(pixel))
+            if self.live.frame:
+                px,py=int(x*scale),round(self.get_allocated_height()*scale)-1-int(y*scale)
+                z=C.c_float()
+                g.ReadPixels(px,py,1,1,0x1902,0x1406,C.byref(z))
+                if not self.live.check_depth(px,py,z.value):return None
         finally:
             for cap in enabled:g.Enable(cap)
             self.queue_render()
@@ -662,7 +832,7 @@ class PerspectiveView:
         return ids[number-1] if 0<number<=len(ids) else None
     def unfocus(self,*_):self.keys.clear();self.drag=None;return False
     def ray_plane(self,x,y,altitude):
-        if not hasattr(self,"matrix"):return None
+        if not hasattr(self,"matrix") or (self.live.frame and not self.live.valid()):return None
         inverse=np.linalg.inv(self.matrix)
         x0,y0,width,height=self.view_bounds
         x-=x0;y-=self.get_allocated_height()-y0-height
@@ -697,6 +867,9 @@ class PerspectiveView:
                 end=self.ray_plane(e.x,e.y,o["y"])
                 if end:h.move_selected(*h.snapped(o["x"]+end[0]-origin[0],o["z"]+end[1]-origin[1]))
             self.drag=None;self.movement=None;return True
+        if self.live.frame and not self.live.valid():
+            self.drag=None
+            return True
         if self.drag and e.button==1 and math.hypot(e.x-self.drag[0],e.y-self.drag[1])<4:
             if self.host.tool!="Select":
                 hit=self.ray_plane(e.x,e.y,getattr(self.host,"place_y",0) if self.host.tool!="Paint" else 0)

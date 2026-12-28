@@ -284,7 +284,7 @@ def main():
                 until(native_frame,45)
             (base/"native.log").write_bytes((host.run_dir/"play.log").read_bytes())
             if not host.child or host.child.poll() is not None:raise RuntimeError("PC or PAL player exited before returning to the editor")
-            key("key","ctrl+Escape");until(lambda:host.child is None,10)
+            key("key","shift+F5");until(lambda:host.child is None,10)
             assert host.root_stack.get_visible_child_name()=="editor" and (marker in host.scene)==(not args.exact_map)
             pump(.7);shot("return")
             if args.debug_event:

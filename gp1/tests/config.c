@@ -39,6 +39,11 @@ int main(int argc,char **argv) {
     {
         GPConfig c;char e[512];gp_config_defaults(&c);
         assert(!strcmp(gp_config_string(&c,"Native","OpenGLVersion"),"auto"));
+        assert(gp_config_int(&c,"Graphics","GroundLighting")==1);
+        assert(!gp_config_set(&c,"Graphics","GroundLighting","false",e,sizeof e));
+        assert(gp_config_int(&c,"Graphics","GroundLighting")==0);
+        assert(gp_config_set(&c,"Graphics","GroundLighting","smooth",e,sizeof e)<0);
+        assert(!gp_config_set(&c,"Graphics","GroundLighting","true",e,sizeof e));
         const char* versions[]={"auto","1.4","1.5","2.0","2.1","3.0","3.1","3.2","3.3","4.0","4.1","4.2","4.3","4.4","4.5","4.6"};
         for(unsigned i=0;i<sizeof versions/sizeof *versions;i++) {
             assert(!gp_config_set(&c,"Native","OpenGLVersion",versions[i],e,sizeof e));
@@ -100,6 +105,15 @@ int main(int argc,char **argv) {
     check_error(&config,"[Native]\nConfigVersion=1\n[Shadows]\nOpacityPercent=101\n","OpacityPercent");
     check_error(&config,"[Native]\nConfigVersion=1\n[Shadows]\nOpacityPercent=-1\n","OpacityPercent");
     check_error(&config,"[Native]\nConfigVersion=1\n[Shadows]\nOpacityPercent=70.5\n","OpacityPercent");
+    assert(!gp_config_int(&config,"Subtitles","Enabled"));
+    assert(!strcmp(gp_config_string(&config,"Subtitles","Size"),"medium"));
+    assert(gp_config_int(&config,"Subtitles","Background")==75);
+    assert(gp_config_int(&config,"Subtitles","Speakers"));
+    check_error(&config,"[Native]\nConfigVersion=2\n[Subtitles]\nEnabled=maybe\n","Enabled");
+    check_error(&config,"[Native]\nConfigVersion=1\n[Subtitles]\nSize=huge\n","Size");
+    check_error(&config,"[Native]\nConfigVersion=2\n[Subtitles]\nBackground=101\n","Background");
+    check_error(&config,"[Native]\nConfigVersion=2\n[Subtitles]\nBackground=25\n","Background");
+    check_error(&config,"[Native]\nConfigVersion=2\n[Subtitles]\nSpeakers=auto\n","Speakers");
     assert(gp_config_int(&config,"Gameplay","CivilianShipCollisions")==1);
     assert(!gp_config_set(&config,"Gameplay","CivilianShipCollisions","false",error,sizeof error));
     assert(!gp_config_int(&config,"Gameplay","CivilianShipCollisions"));

@@ -2,7 +2,8 @@
 #include "flight.hpp"
 #include "model_lighting.hpp"
 namespace woj::mission {
-struct ProjectileVisual {int model=0,scale=256;unsigned tint=0;};
+// plasma: the Corsair Plasma's ball (cannon 11), for its remastered form (Effects = low and medium).
+struct ProjectileVisual {int model=0,scale=256;unsigned tint=0;bool plasma=false;};
 // Missile constructor80094538..94728, profile table800b3a6c and
 // original SRT5037/5040. Exhaust attachments have their own lifecycle.
 inline ProjectileVisual missile_visual(int type) {
@@ -129,6 +130,7 @@ inline ProjectileVisual cannon_visual(int type,bool player) {
     if(player && (type==17 || type==18))return {};
     auto visual=laser_visual(type,false);
     visual.scale=player?(type==11?100:764):(type>=21 && type<=23?70:244);
+    visual.plasma=type==11;
     return visual;
 }
 

@@ -1,5 +1,11 @@
 # G-Police: Recommissioned documentation index
 
+- [Windows f9d396e integration and QA handoff](WINDOWS-UPSTREAM-F9D396E.md)
+
+[Private Windows installer](../../BUILDING.md): destination/media selection,
+selected-drive setup cache, standalone native launching and profile-preserving
+updates. Developer-validated candidate; independent installer QA remains separate.
+
 The accepted Windows upstream-1002 integration and its validation scope are
 [documented here](WINDOWS-UPSTREAM1002.md). Earlier Windows correction records
 retain their named checkpoint; use the upstream helper contract for new lifts.

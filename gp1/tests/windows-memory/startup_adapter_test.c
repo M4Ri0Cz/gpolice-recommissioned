@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "windows_startup.h"
+#include "host_path_io.h"
 
 static void append(wchar_t *out, size_t capacity, const wchar_t *part) {
     size_t n=wcslen(out),m=wcslen(part);
@@ -26,6 +27,18 @@ static int same_path(const char *a,const char *b) {
     int same=CompareStringOrdinal(aw,-1,bw,-1,TRUE)==CSTR_EQUAL;free(aw);free(bw);return same;
 }
 int main(void) {
+    wchar_t *args[]={L"G-Police.exe",L"D:\\Hry\\Žluťoučký kůň\\nastavení.ini",L"quotes \" and spaces",L""};
+    char **utf8_args=gp_windows_utf8_arguments(4,args);
+    char *expected=utf8(args[1]);
+    if(!utf8_args||strcmp(utf8_args[1],expected)||strcmp(utf8_args[2],"quotes \" and spaces")||*utf8_args[3]||utf8_args[4])abort();
+    free(expected);gp_windows_free_arguments(4,utf8_args);
+    if(!SetEnvironmentVariableW(L"GP_TEST_HOST_UTF8_PATH",args[1]))abort();
+    char *env_path=gp_host_getenv_path("GP_TEST_HOST_UTF8_PATH"),*env_expected=utf8(args[1]);
+    if(!env_path||strcmp(env_path,env_expected))abort();free(env_path);free(env_expected);
+    if(!SetEnvironmentVariableW(L"GP_TEST_HOST_UTF8_PATH",NULL)||gp_host_getenv_path("GP_TEST_HOST_UTF8_PATH"))abort();
+    wchar_t invalid[]={0xd800,0};wchar_t *bad[]={L"valid",invalid};
+    if(gp_windows_utf8_arguments(2,bad)||gp_windows_utf8_arguments(0,args)||gp_windows_utf8_arguments(1,NULL))abort();
+    if(gp_host_fopen("invalid-\xff","wb")||gp_host_access("invalid-\xff",0)==0)abort();
     wchar_t root[32768],temp[MAX_PATH],outer[32768],cwd[32768];
     DWORD n=GetTempPathW(MAX_PATH,temp);if(!n||n>=MAX_PATH)abort();
     if(!GetTempFileNameW(temp,L"gpa",0,outer))abort();
@@ -47,10 +60,15 @@ int main(void) {
         append(extended,32780,segment);if(!CreateDirectoryW(extended,NULL))abort();if(wcslen(extended)>=1024)abort();wcscpy(directories[i],extended);
     }
     append(extended,32780,L"\\launch.ini");
-    FILE *f=_wfopen(extended,L"wb");if(!f)abort();
+    char *long_utf8=utf8(extended);
+    FILE *f=gp_host_fopen(long_utf8,"wb");if(!f)abort();
     if(fwrite("durable",1,7,f)!=7||fflush(f)||gp_windows_flush_file(f))abort();
     intptr_t os=_get_osfhandle(_fileno(f));if(os==-1||GetFileType((HANDLE)os)==FILE_TYPE_UNKNOWN)abort();
     if(fclose(f))abort();
+    if(gp_host_access(long_utf8,0))abort();
+    f=gp_host_fopen(long_utf8,"rb");char bytes[8]={0};
+    if(!f||fread(bytes,1,7,f)!=7||strcmp(bytes,"durable")||fclose(f))abort();
+    free(long_utf8);
     if(!SetCurrentDirectoryW(outer))abort();
     char *relative_directory=utf8(L"G-Police-é-漢字\\segment-00-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
     char *absolute_directory=utf8(directories[0]);

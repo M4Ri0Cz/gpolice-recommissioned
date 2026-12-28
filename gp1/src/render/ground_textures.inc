@@ -108,6 +108,7 @@ static uint32_t ground_substitute(uint32_t texture){
     if(!composite){ground_failed[slot]=1;return texture;}
     ground_composite[slot]=composite;ground_sources[slot][0]=texture;ground_composite_epoch[slot]=ground_epoch;
     for(int q=0;q<4;q++)ground_sources[slot][q+1]=src[q];
+    surface_composite(composite,src);
     ground_built++;
     if(ground_built<=64||!(ground_built%64))fprintf(stderr,"[ground-textures] composite %u for %08x (%016llx)\n",ground_built,texture,(unsigned long long)ground_label[slot]);
     return composite;

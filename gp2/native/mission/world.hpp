@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace woj::mission {
@@ -21,14 +23,31 @@ struct WorldBatch {
     std::uint32_t first, count;
 };
 
+// The map light (docs/SURFACE-SHADING.md#lamps): one GRD lamp of a region,
+// from city-lamps.bin (WOJCLT3). owner: the coarse cell (x>>17, z>>17) whose
+// candidate lists hold it.
+struct MapLamp {
+    std::int32_t x=0,y=0,z=0;
+    std::uint16_t colour=0,radius=0; // radius & 255 is the flicker channel
+    std::int16_t owner_x=0,owner_z=0;
+};
+
 struct WorldMesh {
     struct LightGroup {
         steering::Vector origin{};
         std::uint32_t first=0,count=0;
         bool horizontal_distance=false;
         std::array<CityLamp,2> lamps{};
+        // The map light: 1 ground (every lamp in reach of a corner), 2 a placed
+        // piece (the lamps behind its two slots, -1 empty), 0 none. Its lamps
+        // are lamp_indices[lamp_first, lamp_first+lamp_count).
+        std::uint8_t lamp_kind=0;
+        std::uint32_t lamp_first=0,lamp_count=0;
     };
     bool has_city_lamps=false;
+    bool has_map_lamps=false; // a group lists a lamp in city-lamps.bin
+    std::shared_ptr<const std::vector<MapLamp>> map_lamps; // the region's table
+    std::vector<std::int32_t> lamp_indices;
     int source_model=0;
     std::vector<std::uint8_t> prelit_shades; // Orbital variant's original modulation before local lights.
     std::vector<LightGroup> light_groups; // Original GRD placed-model selection origins.
@@ -40,6 +59,12 @@ struct WorldMesh {
     std::vector<WorldVertex> vertices;
     std::vector<WorldBatch> batches;
 };
+// Whether the blended faces of a shape are drawn from their front only. The
+// original tests a model's faces against their authored planes (GP3DGR 800d26cc)
+// but draws every face of a camera-facing shape, whichever way it is wound
+// (800fb6d8; 800e0f44 in space): SHP 4976, 4978 and 5092 are wound away from the
+// camera, and 3041 has a face each way. Without model-shapes.bin the header is 0.
+inline bool blended_front_only(std::uint16_t shape_flags) {return !(shape_flags&0x20);}
 struct FragmentGeometry {
     int group=0;
     steering::Vector centre{};
@@ -118,6 +143,11 @@ struct CockpitPart {
 
 struct WorldData {
     bool has_grd_lighting=false;
+    // The map light's cache (city-lamps.bin, WOJCLT3): none when the world has
+    // no city light groups, missing when only WOJCLT2 is present, invalid with
+    // the reason in map_light_error.
+    enum class MapLight { none, ready, missing, invalid } map_light=MapLight::none;
+    std::string map_light_error;
     CollisionData collision;
     SpaceSky sky;
     std::vector<WorldRegion> regions;

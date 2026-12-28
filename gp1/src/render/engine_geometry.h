@@ -2,6 +2,14 @@
 #define GP_ENGINE_GEOMETRY_H
 #include "native_render.h"
 
+/* A contiguous interval borrowed for a single decode. Both addresses
+ * are in guest space, end exclusive. Out-of-range reads fail unchanged. */
+typedef struct {
+    const uint8_t *bytes;
+    uint32_t first,end;
+} gp_engine_scratch;
+int gp_engine_scratch_read(void *context,uint32_t address,void *out,size_t size);
+
 /* A checked reader of engine data, not an instruction/API decoder. Return 0
  * for absent/unmapped data. The fixture uses bounded byte arrays; the game
  * binding must supply the original resource/arena lifetime checks. */
@@ -33,6 +41,8 @@ int gp_engine_decode_textured_face(const gp_engine_view *view,uint32_t face_addr
                                   char *error,size_t error_size);
 /* Native GPU variant: preserve projected XY so clipping interpolates UV/depth.
  * The original decoder above retains the OEM output for differential tests. */
+/* Optional clip UV identities, in exactly the submitted vertex order. */
+int gp_engine_decode_lit_edges(const gp_engine_view *view,uint32_t address,const uint8_t tint[4],uint32_t *uv_keys,gp_engine_face *out,char *message,size_t size);
 int gp_engine_decode_textured_face_for_gpu(const gp_engine_view *view,uint32_t face_address,
                                   const uint8_t tint[4],gp_engine_face *out,
                                   char *error,size_t error_size);
@@ -62,6 +72,9 @@ int gp_native_textured_variant_entry(uint32_t entry,uint32_t address);
 void gp_native_engine_require_primitive(uint32_t entry);
 int gp_native_engine_active(void);
 int gp_native_engine_view(gp_engine_view *out);
+/* A hook that may write a decoded textured face's corner colours before it is
+ * drawn (surface shading's map light, src/render/surface_lamps.c). */
+void gp_native_engine_face_colours(int (*hook)(uint32_t polygon,gp_render_vertex *vertices,unsigned count,const uint32_t *uv_keys));
 float gp_native_engine_depth_scale(void);
 int gp_native_engine_phase(gp_render_phase *out);
 

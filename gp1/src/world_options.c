@@ -6,6 +6,7 @@
 #include "win32hle.h"
 #include "world_options.h"
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 #include <signal.h>
 #include <stdio.h>
@@ -18,11 +19,21 @@ static GPWorldDiagnostics diagnostics;
 static GPWorldAtmosphere atmosphere;
 static int extended,atmosphere_active,traffic_active,traffic_ready,tiles_valid,merge_passes;
 static uint32_t tiles_address,panels_address,traffic_address,traffic_far,traffic_search;
+/* A demo recorded at Furthest has the expanded traffic grid from the
+ * first mission step. Keep that population even for a V. Far film render.
+ * The camera, haze, tile grid and culling still follow the display INI. */
+static int film_traffic;
 static int dome_active;
 static int32_t dome_x,dome_z,dome_cx,dome_cy,dome_cz,dome_ceiling;
 static unsigned dome_width,dome_depth;
 static const uint32_t dome_scope[]={0x53dff0,0x53dff4,0x53dff8,0x53dffc,0x541d5c,0x800648,0x53dfec};
 static uint32_t dome_saved[7];
+/* Lattice reveal (per frame) and Furthest range (docs/DOME-REVEAL-20261219.md). */
+static uint32_t reveal_limit,match_far,range_far,range_fade;
+static int range_applied;
+static int32_t reveal_player[3];
+static double reveal_stretch=1;
+void gp_render_dome_scope(int enabled);
 static int64_t floor_shift(int64_t n,unsigned bits) {
     int64_t d=(int64_t)1<<bits;return n/d-(n<0 && n%d!=0);
 }
@@ -37,12 +48,18 @@ int gp_world_options_configure(const GPWorldOptions *requested) {
        value.draw_percent<100 || value.draw_percent>400 ||
        value.draw_units<1048576 || value.draw_units>8388608 || value.atmosphere_scale>100)return 0;
     if(dome_active)return 0; /* Never replace a live scoped render transaction. */
-    value.extend_civilian_range=!!value.extend_civilian_range;value.full_detail=!!value.full_detail;
+    /* A Furthest radius in the raw camera range goes back to the camera
+     * setup's values; the next camera setup applies the new settings. */
+    if(range_applied){MEM32(0x53dfd4)=range_far;MEM32(0x53dfe8)=range_fade;range_applied=0;}
+    match_far=0;diagnostics.haze_matched_far=0;
+    value.extend_civilian_range=!!value.extend_civilian_range;value.full_detail=!!value.full_detail;value.haze_matched=!!value.haze_matched;
     options=value;atmosphere=gp_world_atmosphere_range(value.atmosphere_scale);
     extended=atmosphere_active=traffic_active=tiles_valid=merge_passes=0;
-    traffic_ready=value.draw_mode==GP_WORLD_ATMOSPHERE || (value.extend_civilian_range &&
+    const char *table=getenv("GP_DEMO_FILM"),*traffic=getenv("GP_DEMO_FILM_TRAFFIC");
+    film_traffic=table&&*table&&traffic&&!strcmp(traffic,"furthest");
+    traffic_ready=film_traffic || value.draw_mode==GP_WORLD_ATMOSPHERE || (value.extend_civilian_range &&
         (value.draw_mode==GP_WORLD_UNLIMITED || (value.draw_mode==GP_WORLD_PERCENT && value.draw_percent>100)));
-    if(value.draw_mode!=GP_WORLD_ORIGINAL) {
+    if(film_traffic || value.draw_mode!=GP_WORLD_ORIGINAL) {
         if(!tiles_address)tiles_address=scratch(CAP*sizeof(GPWorldTile));
         if(!panels_address)panels_address=scratch(CAP*sizeof(GPWorldTile));
         if(!traffic_address)traffic_address=scratch(256);
@@ -105,7 +122,13 @@ GPWorldDivision gp_world_fade(int32_t delta) {
 }
 uint32_t gp_world_camera(uint32_t stack,uint32_t original_far) {
     extended=atmosphere_active=traffic_active=tiles_valid=merge_passes=0;
+    match_far=range_far=range_fade=0;range_applied=0;diagnostics.haze_matched_far=0;
     diagnostics.selected_far=original_far;diagnostics.selected_fade=MEM32(stack);
+    if(film_traffic && MEM8(0x504fde)==4 && original_far==195000){
+        traffic_active=1;
+        traffic_far=8388608;
+        traffic_search=2082151;
+    }
     if(options.draw_mode==GP_WORLD_ORIGINAL || MEM8(0x504fde)!=4 ||
        MEM32(stack)!=175000 || MEM32(stack+4)!=195000 || original_far!=195000)return original_far;
     uint32_t width=MEM32(0x531938),height=MEM32(0x53193c),dimension=width>height?width:height;
@@ -120,7 +143,26 @@ uint32_t gp_world_camera(uint32_t stack,uint32_t original_far) {
     traffic_active=atmosphere_active || (options.extend_civilian_range && far>195000);
     traffic_far=far;traffic_search=far>2082151?2082151:far;
     diagnostics.selected_far=far;diagnostics.selected_fade=fade;
+    if(options.draw_mode==GP_WORLD_UNLIMITED){range_far=far;range_fade=fade;}
     ++diagnostics.cameras;return far;
+}
+void gp_world_haze_match(uint32_t far){
+    match_far=options.draw_mode==GP_WORLD_UNLIMITED&&options.haze_matched&&range_far&&
+        far>=296736&&far<range_far?far:0;
+}
+/* Entry of 0x49279C, which derives every per-frame cull and fade value from
+ * the raw far 0x53DFD4 and fade 0x53DFE8 that camera setup stored. Furthest
+ * replaces those two with its radius (and Unlocked's 20,000 band); otherwise
+ * the camera setup's Unlocked values are put back. Nothing else is written. */
+void gp_world_range_frame(void){
+    const int want=extended&&range_far&&match_far&&options.draw_mode==GP_WORLD_UNLIMITED&&options.haze_matched;
+    if(!want&&!range_applied)return;
+    MEM32(0x53dfd4)=want?match_far:range_far;MEM32(0x53dfe8)=want?match_far-20000:range_fade;
+    range_applied=want;diagnostics.haze_matched_far=want?match_far:0;
+}
+void gp_world_dome_reveal(uint32_t limit,const int32_t player[3],double stretch){
+    reveal_limit=player&&stretch>0&&isfinite(stretch)?limit:0;
+    if(reveal_limit){memcpy(reveal_player,player,sizeof reveal_player);reveal_stretch=stretch;}
 }
 uint32_t gp_world_traffic_far(int search){return traffic_active?(search?traffic_search:traffic_far):MEM32(0x50a780);}
 /* Keep the expanded byte table stable across camera setup/fallback. A live
@@ -273,12 +315,26 @@ static unsigned dome_dimensions(unsigned capacity,unsigned plane,unsigned w,unsi
     const unsigned n=*cols * *rows;
     return n<=capacity && n<=CAP?n:0;
 }
+/* Squared distance from p to the interval [lo,hi]. */
+static double gap2(double p,double lo,double hi){double g=p<lo?lo-p:p>hi?p-hi:0;return g*g;}
 unsigned gp_world_dome_build(GPWorldTile *out,unsigned capacity,unsigned plane,
     unsigned w,unsigned d,int32_t x,int32_t z,int32_t top,
     int32_t camera_x,int32_t camera_y,int32_t camera_z) {
+    return gp_world_dome_build_near(out,capacity,plane,w,d,x,z,top,camera_x,camera_y,camera_z,0,0,0,0,1);
+}
+/* Planes as gp_world_dome_begin's mask: 0 the z-max wall, 1 x-max, 2 z-min,
+ * 3 x-min, 4 the roof. A panel (a,b) spans one cell along its wall (or one
+ * cell in x and z on the roof) and, on a wall, rows b*cell..(b+1)*cell up to
+ * the ceiling. Distances to (px,py,pz) stretch the vertical part by stretch,
+ * as the lattice reveal does (docs/DOME-REVEAL-20261219.md#panels); the
+ * rectangles are axis-aligned, so the per-axis clamp is still the nearest point. */
+unsigned gp_world_dome_build_near(GPWorldTile *out,unsigned capacity,unsigned plane,
+    unsigned w,unsigned d,int32_t x,int32_t z,int32_t top,
+    int32_t camera_x,int32_t camera_y,int32_t camera_z,uint32_t limit,int32_t px,int32_t py,int32_t pz,double stretch) {
     unsigned cols,rows;
     unsigned n=dome_dimensions(capacity,plane,w,d,x,z,top,&cols,&rows);
     if(!out || !n)return 0;
+    const double reach=(double)limit*limit,s2=stretch*stretch;
     int32_t base_a=cell_of((plane&1)&&plane!=4?z:x);
     int32_t camera_a=cell_of((plane&1)&&plane!=4?camera_z:camera_x);
     int32_t base_b=plane==4?cell_of(z)+1:0;
@@ -286,11 +342,22 @@ unsigned gp_world_dome_build(GPWorldTile *out,unsigned capacity,unsigned plane,
     unsigned at=0;
     for(unsigned b=0;b<rows;++b)
       for(unsigned a=0;a<cols;++a) {
+        if(limit) {
+            double lo=((double)base_a+1+a)*CELL,g;
+            if(plane==4)g=gap2(px,lo,lo+CELL)+gap2(pz,((double)base_b+b)*CELL,((double)base_b+b+1)*CELL)+s2*gap2(py,top,top);
+            else {
+                double wall=plane==0?(double)z+(d-1)*(double)CELL:plane==2?(double)z+CELL:
+                    plane==1?(double)x+(w-1)*(double)CELL:(double)x+CELL;
+                double ylo=(double)b*CELL,yhi=fmin(ylo+CELL,top);
+                g=s2*gap2(py,ylo,yhi)+((plane&1)?gap2(px,wall,wall)+gap2(pz,lo,lo+CELL):gap2(pz,wall,wall)+gap2(px,lo,lo+CELL));
+            }
+            if(g>reach)continue;
+        }
         int32_t da=base_a+1+(int32_t)a-camera_a;
         out[at].x=plane==2?-da:da;
         out[at++].z=base_b+(int32_t)b-camera_b;
       }
-    return n;
+    return at;
 }
 void gp_world_grid_frame(int32_t height) {
     uint32_t view=MEM32(0x541d60);if(!view){++diagnostics.fallbacks;return;}
@@ -333,16 +400,24 @@ unsigned gp_world_dome_begin(void) {
     MEM32(0x53dfec)=MEM32(0x53dff8)-MEM32(0x53dffc);
     dome_active=1;++diagnostics.dome_frames;
     memcpy(diagnostics.dome_panels,counts,sizeof counts);
+    /* Lattice reveal: a plane whose panels all lie beyond the reveal limit adds
+     * nothing; leave it out of the mask, since gp_world_dome_list cannot
+     * return an empty list (docs/DOME-REVEAL-20261219.md#panels). */
+    unsigned kept[5];
+    for(unsigned i=0;i<5;++i)kept[i]=reveal_limit?gp_world_dome_build_near(hle_ptr(panels_address),CAP,i,dome_width,dome_depth,
+        dome_x,dome_z,dome_ceiling,dome_cx,dome_cy,dome_cz,reveal_limit,reveal_player[0],reveal_player[1],reveal_player[2],reveal_stretch):counts[i];
+    memcpy(diagnostics.dome_kept,kept,sizeof kept);
+    gp_render_dome_scope(1);
     int64_t xmin=(int64_t)dome_x+CELL,xmax=(int64_t)dome_x+(dome_width-1)*CELL;
     int64_t zmin=(int64_t)dome_z+CELL,zmax=(int64_t)dome_z+(dome_depth-1)*CELL;
     /* High bit distinguishes successful setup with zero inward-facing planes. */
-    return 0x100u|(dome_cz<zmax?1u:0u)|(dome_cx<xmax?2u:0u)|(dome_cz>zmin?4u:0u)|
-        (dome_cx>xmin?8u:0u)|(dome_cy<dome_ceiling?16u:0u);
+    return 0x100u|(dome_cz<zmax&&kept[0]?1u:0u)|(dome_cx<xmax&&kept[1]?2u:0u)|(dome_cz>zmin&&kept[2]?4u:0u)|
+        (dome_cx>xmin&&kept[3]?8u:0u)|(dome_cy<dome_ceiling&&kept[4]?16u:0u);
 }
 uint32_t gp_world_dome_list(uint32_t frame,unsigned plane,uint32_t original) {
     if(!dome_active)return original;
-    unsigned n=gp_world_dome_build(hle_ptr(panels_address),CAP,plane,dome_width,dome_depth,dome_x,dome_z,
-        dome_ceiling,dome_cx,dome_cy,dome_cz);
+    unsigned n=gp_world_dome_build_near(hle_ptr(panels_address),CAP,plane,dome_width,dome_depth,dome_x,dome_z,
+        dome_ceiling,dome_cx,dome_cy,dome_cz,reveal_limit,reveal_player[0],reveal_player[1],reveal_player[2],reveal_stretch);
     if(!n)hle_fatal("Invalid active native dome surface");
     unsigned offset=plane==4?0x5a:((plane&1)?0x46:0x5e);
     MEM32(frame+offset)=n;return panels_address;
@@ -350,7 +425,7 @@ uint32_t gp_world_dome_list(uint32_t frame,unsigned plane,uint32_t original) {
 void gp_world_dome_end(void) {
     if(!dome_active)return;
     for(unsigned i=0;i<7;++i)MEM32(dome_scope[i])=dome_saved[i];
-    dome_active=0;
+    dome_active=0;gp_render_dome_scope(0);reveal_limit=0;
 }
 
 /* Distant ground (GroundDetail, 3 December 2026). Under Full detail the original

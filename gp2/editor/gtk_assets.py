@@ -339,6 +339,8 @@ class Browser:
             elif self.mode == "Replace":
                 if h.locked["Scenery"] or self.target not in h.p["props"] or self.target != h.selected:
                     raise ValueError("Select the original prop and unlock Scenery first.")
+                if h.p["props"][self.target].get("paint"):
+                    raise ValueError("Restore original mapping on this object before replacing its model")
                 if not h.change(lambda p: p["props"][self.target].update(asset=r.key)):
                     return
                 self.hide()

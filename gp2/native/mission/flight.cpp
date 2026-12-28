@@ -299,6 +299,7 @@ void Flight::step(double seconds, const FlightInput& input, const FlightWorld& w
     hits.clear();
     impacts.clear();
     emissions.clear();
+    launches.clear();
     contacts.clear();
     civilian_contacts.clear();
     contact_damage=0;

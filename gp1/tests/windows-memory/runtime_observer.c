@@ -6,10 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include "win32hle.h"
 #include "render/native_render.h"
 
-int gp_observer_game_main(int,char **);
+int gp_observer_game_main(int,wchar_t **);
 void __real_SDL_GL_SwapWindow(SDL_Window *);
 SDL_AudioDeviceID __real_SDL_OpenAudioDevice(const char *,int,const SDL_AudioSpec *,SDL_AudioSpec *,int);
 static FILE *frames,*audio,*offsets;
@@ -70,7 +71,7 @@ static int audio_self_test(void){
  SDL_CloseAudioDevice(a);SDL_CloseAudioDevice(b);SDL_QuitSubSystem(SDL_INIT_AUDIO);
  puts("observer audio self-test: two separate stereo disk devices queued/drained without hardware");return 0;
 }
-int main(int argc,char **argv){
+int wmain(int argc,wchar_t **argv){
  const char *dir=getenv("GP_OBSERVE_DIR"),*mode=getenv("GP_OBSERVE_MODE");
  if(!dir||!mode||strlen(dir)>=sizeof directory){fprintf(stderr,"Observer requires private GP_OBSERVE_DIR and GP_OBSERVE_MODE=perf|audio\n");return 64;}
  disk_mode=!strcmp(mode,"audio");if(!disk_mode&&strcmp(mode,"perf"))return 64;
@@ -81,6 +82,6 @@ int main(int argc,char **argv){
  fprintf(frames,"seconds,interval_ms,swap_ms,phase,valid,mission,continuation,demo,pause\n");
  fprintf(audio,"seconds,device,rate,format,channels,callback,driver,mission,continuation,demo,pause\n");
  fprintf(offsets,"seconds,device,bytes,valid,mission,continuation,demo,pause\n");
- if(argc==2&&!strcmp(argv[1],"--observer-audio-self-test"))return audio_self_test();
+ if(argc==2&&!wcscmp(argv[1],L"--observer-audio-self-test"))return audio_self_test();
  return gp_observer_game_main(argc,argv);
 }

@@ -3,7 +3,7 @@
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSignalBlocker
+from PySide6.QtCore import QEvent, QSignalBlocker, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
 )
 
-import graphics, map_library, recovery
+import graphics, map_library, recovery, players
 from authoring import Authoring, LAYERS, TOOLS, VIEWS
 from precision import EDIT
 from placement import PLACE
@@ -34,10 +34,13 @@ from qt_commands import Commands, BLOCK_IDS
 from qt_panels import Panels
 from qt_dialogs import Dialogs, configure
 from qt_play import Player
+from qt_projects import ProjectPanel, resolve
+from project_storage import MANIFEST, PENDING
+from portable import Folder
 
 
 class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindow):
-    def __init__(self, p, path=None):
+    def __init__(self, p, path=None, folder=None, mission=None):
         super().__init__()
         self.graphics = graphics.read()
         self.snap = 2048
@@ -55,10 +58,14 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         self.registry = {}
         self.precision = Precision(self)
         self.rapid = Rapid(self)
+        self.diagnostic = players.Diagnostic()
         self.build_shell()
+        self.script.textChanged.connect(self.diagnostic.clear)
         QApplication.instance().focusChanged.connect(self.watch_input)
-        self.add_document(p, path)
+        self.add_document(p, path, folder, mission)
         self.restore_layout("last")
+        if folder:
+            self.panel('Project')
         self.set_playing(False)
         self.setAcceptDrops(True)
         if self.camera.conflicts:
@@ -69,7 +76,8 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
     def event(self, event):
         # A modal can block the window without the compositor moving keyboard focus.
         if event.type() in (QEvent.WindowBlocked, QEvent.WindowDeactivate) and hasattr(self, "views"):
-            self.cancel_inputs()
+            if not self.perspective.placement.reviewing:
+                self.cancel_inputs()
         if (event.type() in (QEvent.DevicePixelRatioChange, QEvent.FontChange, QEvent.ScreenChangeInternal)
                 and hasattr(self, "rail_spec")):
             self.relayout.start()
@@ -80,7 +88,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             not self.process
             and event.mimeData().hasUrls()
             and all(
-                u.isLocalFile() and u.toLocalFile().lower().endswith(".gped")
+                u.isLocalFile() and u.toLocalFile().lower().endswith((".gped", ".gpedproject",".png",".jpg",".jpeg",".bmp",".tga"))
                 for u in event.mimeData().urls()
             )
         ):
@@ -91,11 +99,14 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             return
         for url in event.mimeData().urls():
             path = Path(url.toLocalFile())
-            if url.isLocalFile() and path.suffix.lower() == ".gped":
-                self.invoke(lambda: self.add_document(load(path), path))
+            if url.isLocalFile() and path.suffix.lower() in (".gped", ".gpedproject"):
+                self.invoke(lambda: self.open_path(path))
+            elif url.isLocalFile() and path.suffix.lower() in (".png",".bmp",".tga",".jpg",".jpeg"):
+                self.invoke(lambda: self.projects.import_image(path))
         event.acceptProposedAction()
 
     def create_menus(self):
+        self.projects = ProjectPanel(self)
         menus = {
             n: self.menuBar().addMenu("&" + n)
             for n in ("File", "Edit", "View", "Map", "Mission", "Tools", "Window", "Settings", "Help")
@@ -105,11 +116,14 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             return self.register(menus[menu], uid, name, fn, key)
 
         action("File", "file.new", "New", self.new, "Ctrl+N")
+        action("File", "file.project-new", "New project…", self.projects.create)
         action("File", "file.open", "Open…", self.open_file, "Ctrl+O")
         action("File", "file.library", "Custom maps…", self.library)
         action("File", "file.recover", "Recover…", self.recover)
         action("File", "file.save", "Save", self.save_map, "Ctrl+S")
         action("File", "file.save-as", "Save as…", lambda: self.save_map(True), "Ctrl+Shift+S")
+        action("File", "file.project-copy", "Save a copy as project…", lambda: self.projects.create(True))
+        action("File", "file.project-source", "Add project source…", self.projects.add_source)
         action("File", "file.restore", "Restore retail mission…", self.restore_retail)
         action("File", "file.close", "Close map", lambda: self.close_document(self.current), "Ctrl+W")
         action("File", "file.exit", "Exit", self.close, "Ctrl+Q")
@@ -162,23 +176,54 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             self.panel_actions[name] = self.register(
                 menus["Window"], "panel." + n.lower().replace(" ", "-"), name, None, dock=dock)
         menus["Assets"] = menus["Window"].addMenu("Assets")
+        action("Assets","browse.project","Project textures",self.projects.project_assets)
         for name, mode in (("Scenery browser", "SHP"), ("Actor browser", "actor"),
                            ("Terrain blocks", "Block"), ("Materials", "Target")):
-            action("Assets", "browse." + mode.lower(), name, lambda m=mode: self.browse(m))
+            action("Assets", "browse." + mode.lower(), name, lambda m=mode: self.browse_library(m))
         action("Window", "window.toggle", "Hide or restore panels", self.toggle_panels, "F6")
         action("Window", "window.save", "Save workspace…", lambda: self.preset(True))
         action("Window", "window.restore", "Restore workspace…", lambda: self.preset(False))
         action("Window", "window.reset", "Reset workspace", self.default_layout)
+        renderer = menus["Settings"].addMenu("3D renderer")
+        renderer.setToolTipsVisible(True)
+        def refresh_renderer():
+            renderer.clear()
+            live = self.perspective.live
+            for name, enabled in (("Editor", False), ("Native · Custom Player", True)):
+                item = renderer.addAction(name)
+                item.setCheckable(True)
+                item.setChecked(live.enabled == enabled)
+                item.setEnabled(not self.running and (not enabled or self.p["version"] >= 2))
+                item.triggered.connect(lambda checked=False, choice=enabled: live.choose(choice))
+            retry = renderer.addAction("Retry native")
+            retry.setEnabled(live.enabled and not self.running and self.p["version"] >= 2)
+            retry.triggered.connect(live.retry)
+            review = renderer.addAction(live.review_action())
+            review.setEnabled(live.can_review())
+            review.triggered.connect(live.toggle_review)
+            renderer.addSeparator()
+            status = renderer.addAction(live.status)
+            status.setToolTip(live.info or "Custom City and Orbital maps only")
+            status.setEnabled(False)
+            if live.info:
+                renderer.addAction("Renderer details…",lambda: QMessageBox.information(self,"3D renderer",live.status+"\n"+live.info))
+        renderer.aboutToShow.connect(refresh_renderer)
+        self.renderer_menu = renderer
+        action("Settings", "settings.native", "Toggle native renderer",
+               lambda: self.perspective.live.choose(not self.perspective.live.enabled))
         action("Settings", "settings.graphics", "Graphics…", self.graphics_settings)
         action("Settings", "settings.display", "Editor display…", self.appearance)
         action("Settings", "settings.keys", "Keyboard shortcuts…", self.shortcut_editor)
         action("Settings", "settings.libraries", "Game libraries…", lambda: configure(self))
+        self.player_menu = menus["Settings"].addMenu("Debug").addMenu("Test player")
+        self.player_menu.setToolTipsVisible(True)
+        self.player_menu.aboutToShow.connect(self.player_choices)
         action("Help", "help.controls", "Viewport controls", self.camera.settings)
         action("Mission", "mission.script", "Mission script", self.show_script, "")
         action("Mission", "mission.check", "Check", self.check, "F7")
         self.play_action = action("Mission", "mission.play", "Play map", self.play, "F5")
         action("Mission", "mission.restart", "Restart test", self.restart)
-        action("Mission", "mission.stop", "Stop and edit", self.stop, "Ctrl+Esc")
+        action("Mission", "mission.stop", "Stop and edit", self.stop, "Shift+F5")
         action("Mission", "mission.debugger", "Mission debugger", lambda: self.panel("Debugger"))
 
         action("Mission", "mission.here", "Play from here", lambda: self.construction.play_here())
@@ -194,6 +239,14 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
                 self.camera.conflicts.append(seq.toString()+" · "+tool)
                 a.setShortcut("")
         self.camera.menus(menus)
+        inspect = action("View", "view.surface", "Inspect surface", self.perspective.inspection.toggle,
+                         "Ctrl+Shift+I")
+        inspect.setCheckable(True)
+        key = inspect.shortcut()
+        if key.count() and any(a != inspect and a.shortcut().count() and a.shortcut()[0] == key[0]
+                               for a in self.commands.values()):
+            self.camera.conflicts.append(key.toString()+" · Inspect surface")
+            inspect.setShortcut("")
         for menu in (*menus.values(), self.camera.selector.menu()):
             menu.aboutToShow.connect(self.cancel_inputs)
         self.toolbar.populate()
@@ -217,10 +270,39 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         except Exception as exc:
             self.error(exc)
 
+    def player_choices(self):
+        menu = self.player_menu
+        menu.clear()
+        choices = self.diagnostic.choices(self.p, self.opened, self.running or self.script.document().isModified())
+        menu.addAction(players.NAMES[players.target(self.p)] + " · " + self.p["title"]).setEnabled(False)
+        chosen = self.diagnostic.pin[0] if self.diagnostic.pin else None
+        for role, name, enabled, tip in choices:
+            action = menu.addAction(name)
+            action.setToolTip(tip)
+            action.setEnabled(enabled)
+            action.setCheckable(True)
+            action.setChecked(chosen == role)
+            action.triggered.connect(lambda checked=False, key=role: self.choose_player(key))
+        menu.addSeparator()
+        menu.addAction("Next attempt only" if any(row[2] for row in choices[1:]) else choices[1][3]).setEnabled(False)
+
+    def browse_library(self, mode):
+        ui = self.browse(mode)
+        if mode=="Block" and ui and ui is self.construction:
+            ui.tabs.setCurrentIndex(0)
+            if ui.pending:ui.dismiss()
+            ui.browsing = True
+            ui.scope.setCurrentText("All")
+            ui.scale.setCurrentIndex(0)
+
     def set_playing(self, running):
         if self.link and running:
             self.link.reject()
         self.running = running
+        if running:
+            self.perspective.live.pause()
+        else:
+            self.perspective.update()
         self.cancel_inputs()
         self.play_action.setText("Stop test" if running else "Play map")
         self.play_action.setIconText("Stop" if running else "Play")
@@ -228,11 +310,13 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         self.toolbar.timer.start()
         self.update_commands()
         ui=getattr(self,"construction",None)
+        if ui and running:ui.street.stop()
         if ui:ui.setEnabled(not running)
         if running:
             for browser in self.browsers.values():browser.dispose()
             self.browsers.clear()
         self.camera.selector.setEnabled(not running)
+        self.camera.show_play_hints(running and not self.external)
         self.tabs.setEnabled(not running)
         for widget in self.full_buttons:
             widget.setEnabled(not running)
@@ -252,6 +336,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         self.pane_drag.refresh()
 
     def cancel_inputs(self, *, markers_only=False):
+        self.perspective.inspection.stop()
         self.pane_drag.cancel()
         self.rapid.cancel()
         self.precision.cancel()
@@ -267,12 +352,18 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             self.browse("Block")
             return
         ui = self.browse("Block")
+        ui.browsing = False
         ui.mode = "Block"
         ui.tabs.setCurrentIndex(1 if scope == "Contents" else 0)
         self.set_scope(scope)
-        self.notice("Pick a cell in Plan or 3D. Select returns to objects.")
+        if scope=="Cells" and not ui.pending:
+            QTimer.singleShot(0,ui,lambda:ui.widget().ensureWidgetVisible(ui.tree,2,2)
+                              if ui.tree.isVisible() else None)
+        self.notice("Drag Library blocks to Plan · drag a placed block to move · drag an exit to draw a street"
+                    if scope=="Cells" else "Pick a part in Plan or 3D. Select returns to objects.")
 
     def set_scope(self, scope):
+        if self.construction and scope!="Cells" and (self.construction.street.active or self.construction.street.routes.active):self.construction.street.stop()
         if self.scope != scope:
             if self.link:
                 self.link.reject()
@@ -332,6 +423,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
                 and all(a[k].get("kind") == "point" and "asset" not in a[k] for k in keys))
 
     def undo(self, redo):
+        if self.construction and self.construction.street.routes.active:self.construction.street.stop()
         previous = self.p
         context = self.history_context(redo)
         direct = context and self.scope == "Objects"
@@ -352,6 +444,8 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         # preview targets and textures only for a changed material mapping.
         if self.p.get("textures") != previous.get("textures"):
             self.perspective.apply_graphics()
+        ui = self.construction
+        if ui:ui.street.restore_selection(previous)
         if self.p is not previous and context:
             name, keys, region, *prior = context
             if not direct:
@@ -421,15 +515,35 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
                         if ui and self.scope != "Objects" else None)
         doc["camera"] = self.camera.snapshot()
 
-    def add_document(self, p, path=None):
+    def open_path(self, path):
+        resolved = resolve(self, path)
+        if resolved:
+            self.add_document(*resolved)
+            return True
+        return False
+
+    def add_document(self, p, path=None, folder=None, mission=None):
         if self.process:
             return
         if path:
             path = Path(path).absolute()
             map_library.slot(path)
+            if folder:
+                for doc in self.documents:
+                    existing = doc.get("folder")
+                    if existing and existing.root.resolve() == folder.root.resolve():
+                        if existing.raw != folder.raw:
+                            raise ValueError("Project changed · refresh its open tab before continuing")
+                        folder = existing
+                        if hasattr(p,"folder"):p.folder = existing
+                        break
             for i, doc in enumerate(self.documents):
                 if doc["path"] and doc["path"].resolve() == path.resolve():
                     self.tabs.setCurrentIndex(i)
+                    if folder:
+                        doc.update(folder=folder, mission=mission)
+                        self.projects.attach()
+                        self.panel("Project")
                     return
         validate(p)
         obj = entities(p)["player"]
@@ -437,7 +551,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         self.documents.append(
             dict(
                 p=p,
-                saved=deepcopy(p),
+                saved=deepcopy(p), folder=folder, mission=mission, opened=players.origin(path),
                 path=path,
                 history=[],
                 precision=Options(),
@@ -456,6 +570,8 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
                 self.title_glyphs.watch(self.tabs.tabButton(i, side), "close")
             self.tabs.setCurrentIndex(i)
         self.switch_document(i)
+        if folder:
+            self.panel("Project")
 
     def switch_document(self, index):
         if index < 0 or index == self.current or self.process:
@@ -466,7 +582,9 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         self.remember()
         self.switching = True
         self.current = index
+        self.diagnostic.clear()
         doc = self.documents[index]
+        self.opened = doc["opened"]
         for key in (
             "p",
             "saved",
@@ -515,6 +633,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         self.perspective.markers.update()
         self.map.drag = self.map.hover = None
         self.camera.open(doc)
+        self.projects.attach()
         self.results.refresh()
         self.update_debug()
         self.redraw()
@@ -597,7 +716,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         custom = custom_folder()
         custom.mkdir(parents=True, exist_ok=True)
         directory = custom if self.p["version"] >= 2 else root
-        dialog = QFileDialog(self, "Open map", str(directory), "GPed maps (*.gped)")
+        dialog = QFileDialog(self, "Open map or project", str(directory), "GPed (*.gped *.gpedproject)")
         dialog.setOption(QFileDialog.DontResolveSymlinks)
         dialog.setFileMode(QFileDialog.ExistingFile)
         dialog.setSidebarUrls(
@@ -605,7 +724,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         )
         if dialog.exec():
             path = Path(dialog.selectedFiles()[0])
-            self.add_document(load(path), path)
+            self.open_path(path)
 
     def library(self):
         from PySide6.QtWidgets import QDialogButtonBox
@@ -628,6 +747,16 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             try:
                 if i < 0:
                     return
+                if paths[i].name == MANIFEST:
+                    path = paths[i]
+                    if (path.parent / PENDING).exists():
+                        details.setText("Interrupted save · choose Open to recover the previous revision")
+                    else:
+                        doc = Folder(path).doc
+                        details.setText(doc["title"] + " · " + doc["release"] + "\n" + "\n".join(
+                            ("★ " if m["id"] == doc["start"] else "") + m["path"] for m in doc["missions"]))
+                        valid = True
+                    return
                 p = load(paths[i])
                 details.setText(p["title"] + "\n\n" + describe(p))
                 valid = True
@@ -635,14 +764,16 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
                 details.setText(str(exc))
             finally:
                 play.setEnabled(valid)
-                d.buttons.button(QDialogButtonBox.Ok).setEnabled(valid)
+                d.buttons.button(QDialogButtonBox.Ok).setEnabled(valid or (i >= 0 and paths[i].name == MANIFEST))
 
         def refresh():
-            paths[:] = sorted(folder.glob("*.gped")) + [
+            paths[:] = sorted(p for p in folder.glob("*/" + MANIFEST)
+                              if not p.parent.is_symlink() and not p.is_symlink()) + sorted(folder.glob("*.gped")) + [
                 examples / n for n in ("relay-shift.gped", "outer-beacon.gped", "motorway-workshop.gped", "blackout-run.gped")
             ]
             maps.clear()
-            maps.addItems([("Example · " if p.parent == examples else "") + p.stem for p in paths])
+            maps.addItems(["Project · " + p.parent.name if p.name == MANIFEST else
+                           ("Example · " if p.parent == examples else "Map · ") + p.stem for p in paths])
 
         maps.currentIndexChanged.connect(inspect)
         d.add("", button("Refresh", refresh))
@@ -651,14 +782,14 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         answer = d.exec()
         if answer:
             path = paths[maps.currentIndex()]
-            self.add_document(load(path), path)
-            if answer == 2:
+            if self.open_path(path) and answer == 2:
                 self.play()
 
     def save_map(self, as_new=False):
         if not self.commit_script():
             return False
         path = self.path
+        folder_doc = self.projects.folder
         upgrade = self.p["version"]==3 and self.saved and self.saved["version"]<3
         choose = upgrade or as_new or not path or path.parent == ROOT / "examples/gped"
         try:
@@ -666,7 +797,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
                 folder = (
                     custom_folder() if self.p["version"] >= 2 else map_library.library_root() / "Custom"
                 )
-                if path and not map_library.slot(path) and path.parent != ROOT / "examples/gped":
+                if path and not folder_doc and not map_library.slot(path) and path.parent != ROOT / "examples/gped":
                     folder = path.parent
                 folder.mkdir(parents=True, exist_ok=True)
                 filename, _ = QFileDialog.getSaveFileName(
@@ -692,7 +823,12 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
                     raise ValueError("Save this v3 City under a new name to keep the original.")
                 if map_library.slot(path):
                     raise ValueError("Open the campaign mission and use Save to publish it.")
-            if map_library.slot(path):
+                target = path.resolve()
+                if target.parent.name == "Maps" and (target.parent.parent / MANIFEST).exists():
+                    raise ValueError("Use Add map in the Project panel, or save a loose map outside Maps.")
+            if folder_doc and not choose:
+                folder_doc.save_map(self.projects.active, self.p, self.saved)
+            elif map_library.slot(path):
                 map_library.publish(path, self.p, self.saved)
             else:
                 save(path, self.p)
@@ -701,6 +837,11 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             return False
         self.path = path
         self.documents[self.current]["path"] = path
+        self.diagnostic.clear()
+        self.opened = self.documents[self.current]["opened"] = players.origin(path)
+        if choose and folder_doc:
+            self.documents[self.current].update(folder=None, mission=None)
+            self.projects.attach()
         self.saved = deepcopy(self.p)
         self.title_changed()
         try:
@@ -725,6 +866,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         ):
             p = map_library.publish(self.path, self.p, self.saved, restore=True)
             self.p = p
+            self.opened = self.documents[self.current]["opened"] = players.origin(self.path)
             self.saved = deepcopy(p)
             self.history.clear()
             self.future.clear()
@@ -764,7 +906,8 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             self.saved = doc["saved"] = None
             self.recovery = doc["recovery"] = claim
             self.title_changed()
-            self.notice("Recovered " + p["title"] + " · Save As to keep this map")
+            self.notice("Recovered " + p["title"] + (" · Save a copy as project to keep textures" if
+                        any(o.get("paint") for o in p["props"].values()) else " · Save As to keep this map"))
         finally:
             if self.recovery is not claim:
                 claim.lock.close()
@@ -782,6 +925,7 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             self.regions_box.setCurrentIndex(self.region_id)
 
     def set_region(self, index):
+        if self.construction:self.construction.street.stop()
         if index < 0:
             return
         self.region_id = index
@@ -792,6 +936,8 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
             view.pending_fit = True
 
     def refresh(self, *, markers_only=False, repeat_panel=False, previous=None, history_selection=None, script_edit=False):
+        self.diagnostic.clear()
+        self.perspective.inspection.stop()
         self.rapid.cancel()
         self.precision.cancel()
         revisions = {id(p) for p in [self.p, *self.history, *self.future]}
@@ -892,9 +1038,13 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
         result=self.results.start()
         try:
             validate(self.p)
+            self.projects.check()
             result.advance(1)
             self.results.require_current_libraries()
-            require_games(editor=True)
+            require_games(editor=True, project=self.p)
+            selected = players.select(self.p, self.opened)
+            result.player_id = selected.build.digest[:12]
+            result.player = selected
             bank = linked_assets(self.p)
             result.advance(2)
             self.results.checked(result)
@@ -911,7 +1061,15 @@ class Studio(Commands, Workspace, Panels, Dialogs, Player, Authoring, QMainWindo
 
 
 def main(options, path):
-    app = QApplication.instance() or QApplication(["GPed"])
+    # XWayland permits restoring the pointer after camera navigation.
+    # Keep an explicit backend choice and leave child processes alone.
+    import os
+    argv = ["GPed"]
+    if os.environ.get("DISPLAY") and os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("QT_QPA_PLATFORM"):
+        argv += ["-platform", "xcb;wayland"]
+    app = QApplication.instance() or QApplication(argv)
+    from qt_cursor import scaled_unlock_required
+    app.gped_scaled_unlock = scaled_unlock_required(app)
     app.setApplicationName("GPed")
     app.setDesktopFileName("gpolice-editor")
     icon = ROOT / "assets/icons/gped.png"
@@ -927,8 +1085,11 @@ def main(options, path):
         configure(None)
         return
     try:
-        require_games(editor=True)
-        window = Studio(load(path) if path else new_map(), path)
+        require_games(editor=True, editing=True)
+        resolved = resolve(None, path) if path else (new_map(), None)
+        if not resolved:
+            return
+        window = Studio(*resolved)
     except (ValueError, OSError, KeyError) as exc:
         startup_style()
         if not path and isinstance(exc, FileNotFoundError):

@@ -8,8 +8,12 @@ typedef struct {
     GPWorldDrawMode draw_mode;
     unsigned draw_percent, draw_units, atmosphere_scale;
     int extend_civilian_range, full_detail;
+    /* Furthest (19 December 2026, docs/DOME-REVEAL-20261219.md): with
+     * GP_WORLD_UNLIMITED, fade and cull the distant skyline by dome size
+     * (radius published each frame by native_haze through gp_world_haze_match). */
+    int haze_matched;
 } GPWorldOptions;
-#define GP_WORLD_OPTIONS_DEFAULT { GP_WORLD_ORIGINAL,100,8388608,100,0,0 }
+#define GP_WORLD_OPTIONS_DEFAULT { GP_WORLD_ORIGINAL,100,8388608,100,0,0,0 }
 typedef struct { uint32_t cull,black,fade,gap; } GPWorldAtmosphere;
 typedef struct { uint32_t quotient,remainder; } GPWorldDivision;
 typedef struct { int32_t x,z; } GPWorldTile;
@@ -19,7 +23,8 @@ typedef struct {
     uint64_t fallbacks, coordinate_clamps, projection_overflows, invalid_divisors;
     uint64_t ratio_saturations, atmosphere_calls, atmosphere_invalid, merged_cells;
     uint64_t detail_decisions;
-    uint32_t tiles, dome_panels[5];
+    uint32_t tiles, dome_panels[5], dome_kept[5];
+    uint32_t haze_matched_far; /* Applied Furthest cull radius; 0 when the full range is drawn. */
     uint32_t selected_far, selected_fade, atmosphere_black;
     unsigned extended_active, atmosphere_active, civilian_active;
 } GPWorldDiagnostics;
@@ -59,6 +64,23 @@ uint32_t gp_world_object_frame(uint32_t position,uint32_t frame);
 unsigned gp_world_dome_build(GPWorldTile *,unsigned capacity,unsigned plane,
     unsigned width,unsigned depth,int32_t x,int32_t z,int32_t ceiling,
     int32_t camera_x,int32_t camera_y,int32_t camera_z);
+/* As gp_world_dome_build, leaving out panels whose nearest point is farther
+ * than limit from (px,py,pz), the vertical part of the distance multiplied by
+ * stretch (1 for plain distance); limit 0 keeps every panel. */
+unsigned gp_world_dome_build_near(GPWorldTile *,unsigned capacity,unsigned plane,
+    unsigned width,unsigned depth,int32_t x,int32_t z,int32_t ceiling,
+    int32_t camera_x,int32_t camera_y,int32_t camera_z,uint32_t limit,int32_t px,int32_t py,int32_t pz,double stretch);
+/* Lattice reveal for this frame (native_haze, before the dome is drawn):
+ * panels beyond limit from the player, with the vertical part of the distance
+ * multiplied by stretch, contribute nothing and are skipped. Cleared at the
+ * end of each dome scope; limit 0, no player or a stretch that is not
+ * positive and finite skips nothing. */
+void gp_world_dome_reveal(uint32_t limit,const int32_t player[3],double stretch);
+/* Furthest cull radius for the next camera range update; 0 draws the full
+ * Unlocked range. gp_world_range_frame applies it at the start of the
+ * original per-frame range routine (0x49279C). */
+void gp_world_haze_match(uint32_t far);
+void gp_world_range_frame(void);
 unsigned gp_world_dome_begin(void);
 uint32_t gp_world_dome_list(uint32_t frame,unsigned plane,uint32_t original);
 void gp_world_dome_end(void);

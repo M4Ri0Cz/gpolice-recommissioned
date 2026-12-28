@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 /* Native C036 port: no patches, relocated pointers or borrowed allocations. */
 #include "resource_overrides.h"
 #include <stdio.h>
@@ -31,7 +32,7 @@ int gp_resource_overrides_load(const void *data,size_t size){
 }
 int gp_resource_overrides_configure(int enabled,const char *path){
     memset(present,0,sizeof present);if(!enabled)return 1;
-    FILE *f=path?fopen(path,"rb"):NULL;
+    FILE *f=path?gp_host_fopen(path,"rb"):NULL;
     if(!f){fprintf(stderr,"[resources] Optional override pack unavailable; using original resources\n");return 0;}
     uint8_t bytes[PACK_LIMIT+1];size_t size=fread(bytes,1,sizeof bytes,f);int valid=!ferror(f)&&size<=PACK_LIMIT;
     if(fclose(f))valid=0;

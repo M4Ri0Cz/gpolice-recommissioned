@@ -1,3 +1,4 @@
+import os
 """Import Back on Patrol's instruments, briefing, radio and Havoc samples."""
 import mmap
 from pathlib import Path
@@ -33,6 +34,15 @@ def iso_files(image, entries, prefix=""):
 
 def decode_texture(disc, rid, group=4864, *, with_indices=False):
     descriptor = disc.resource(group, rid)
+    if getattr(disc, "project_stills", False) and descriptor[16:20] == bytes(4) and len(descriptor)==32:
+        image = disc.resource(group, struct.unpack_from("<I", descriptor, 20)[0])
+        if image[:4] == b"RGBA":
+            w,h,version = struct.unpack_from("<HHI",image,4)
+            if (version != 1 or not 0<w<=2048 or not 0<h<=2048 or len(image)!=12+4*w*h
+                    or (w,h)!=struct.unpack_from("<HH",descriptor)):
+                raise ValueError("Invalid Recommissioned still texture")
+            result = w,h,image[12:]
+            return (*result,b"\1"*(w*h)) if with_indices else result
     palette, image = [disc.resource(group, i) for i in struct.unpack_from("<II", descriptor, 16)]
     # The image header controls the uploaded texel page. Some 32x16
     # materials reference the same complete 32x32 4-bit page in nine CLUTs.
@@ -53,10 +63,19 @@ def decode_texture(disc, rid, group=4864, *, with_indices=False):
     return (*result, bytes(indices)) if with_indices else result
 
 
+def ffmpeg_executable():
+    if os.name != "nt":
+        return "ffmpeg"
+    path = Path(os.environ.get("WOJ_FFMPEG", ""))
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("WOJ_FFMPEG must point to a private absolute FFmpeg executable")
+    return str(path)
+
+
 def decode_audio(data, format_name, rate, channels, sample_frames):
     # FFmpeg's psxstr demuxer signals EIO at end of a raw sector stream.
     # Check the decoded length in addition to the subprocess status.
-    proc = subprocess.run(["ffmpeg", "-nostdin", "-v", "quiet", "-f", format_name,
+    proc = subprocess.run([ffmpeg_executable(), "-nostdin", "-v", "quiet", "-f", format_name,
                            "-i", "pipe:0", "-map", "0:a:0", "-c:a", "pcm_s16le",
                            "-f", "s16le", "pipe:1"], input=data, stdout=subprocess.PIPE, check=True)
     if len(proc.stdout) != sample_frames * channels * 2:

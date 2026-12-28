@@ -1,12 +1,16 @@
+#include "platform/gl_proc.hpp"
 #include "shutter_shader.hpp"
 #define GL_GLEXT_PROTOTYPES
 #include "graphics.hpp"
+#include "windows_gl.hpp"
 #include "crash_log.hpp"
 #include "../../../shared/opengl_version.h"
+#include "surface.hpp" // first route to shared/surface_shading.h (WOJ_SURFACE_MAP_LIGHT)
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <stdexcept>
 
@@ -40,6 +44,7 @@ Sampling sampling_for(TextureFiltering f) {
     return {};
 }
 
+#ifndef GPED_QT_WGL
 int set_vsync(bool on) {
     const int failed=SDL_GL_SetSwapInterval(on?1:0);
     const int interval=SDL_GL_GetSwapInterval();
@@ -67,7 +72,7 @@ ColourDepth prepare_colour_output() {
 namespace {
 bool has_extension(const char* name) {
     GLint count=0;glGetIntegerv(GL_NUM_EXTENSIONS,&count);
-    auto get_stringi=reinterpret_cast<PFNGLGETSTRINGIPROC>(SDL_GL_GetProcAddress("glGetStringi"));
+    auto get_stringi=reinterpret_cast<PFNGLGETSTRINGIPROC>(gp::gl_proc("glGetStringi"));
     if(get_stringi && count>0) {
         for(GLint i=0;i<count;++i)
             if(const auto* e=reinterpret_cast<const char*>(get_stringi(GL_EXTENSIONS,GLuint(i))); e && !std::strcmp(e,name))return true;
@@ -173,7 +178,7 @@ GraphicsCaps query_caps() {
     // (docs/GRAPHICS-SETUP.md#shader-limits).
     if(c.scene_shaders && has_extension("GL_ARB_fragment_program")) {
         using ProgramIv=void (APIENTRY*)(GLenum,GLenum,GLint*);
-        if(const auto program_iv=reinterpret_cast<ProgramIv>(SDL_GL_GetProcAddress("glGetProgramivARB")))
+        if(const auto program_iv=reinterpret_cast<ProgramIv>(gp::gl_proc("glGetProgramivARB")))
             program_iv(0x8804 /* GL_FRAGMENT_PROGRAM_ARB */,0x880E /* native ALU instructions */,&c.fragment_alu);
         while(glGetError()!=GL_NO_ERROR) {}
     }
@@ -188,6 +193,8 @@ GraphicsCaps query_caps() {
     while(glGetError()!=GL_NO_ERROR) {}
     return c;
 }
+
+#endif
 
 #define WOJ_GL_FUNCTIONS(X) \
     X(PFNGLGENFRAMEBUFFERSPROC,GenFramebuffers) X(PFNGLBINDFRAMEBUFFERPROC,BindFramebuffer) \
@@ -248,19 +255,20 @@ struct SceneTarget::Impl {
     int interface_region[4]{};   // the interface pass's region, x0 y0 x1 y1
     // [Graphics] Effects = medium (docs/WEAPON-EFFECTS.md#medium): the glare's
     // tap bounds, and the cast-light program with its copy of the scene depth.
-    GLint blur_bounds=-1;
+    GLint blur_bounds=-1,blur_cut=-1;
     PFNGLUNIFORM4FVPROC Uniform4fv=nullptr;
     PFNGLUNIFORM3FVPROC Uniform3fv=nullptr;
     GLuint light=0, light_depth=0, light_depth_fbo=0;
     int light_w=0, light_h=0;
+    bool depth_texture(int w,int h,GLuint back);
     GLint light_lens=-1, light_planes=-1, light_viewport=-1, light_count=-1, light_limit=-1, light_position=-1, light_colour=-1;
 
     bool load(bool with_shaders) {
         bool ok=true;
-#ifdef GPED_CORE
+#if defined(GPED_CORE) && !defined(GPED_QT_WGL)
 #define LOAD(type,name) name=&gl##name;
 #else
-#define LOAD(type,name) name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));ok=ok && name;
+#define LOAD(type,name) name=reinterpret_cast<type>(gp::gl_proc("gl" #name));ok=ok && name;
 #endif
         WOJ_GL_FUNCTIONS(LOAD)
         if(with_shaders) {WOJ_SMAA_FUNCTIONS(LOAD) WOJ_BLOOM_FUNCTIONS(LOAD)}
@@ -417,15 +425,20 @@ struct SceneTarget::Impl {
         // read only inside the hot layers' rectangle. Modes 4 and 5 are the
         // glare's composite and threshold blur (Effects = medium).
         static const char* fragment="#version 130\nin vec2 uv;out vec4 colour;uniform sampler2D source;"
-            "uniform vec2 step_size;uniform int mode;uniform float gain,near_limit;uniform vec4 bounds;\n"
+            "uniform vec2 step_size;uniform int mode;uniform float gain,near_limit;uniform vec4 bounds,cut;\n"
             "vec3 tap(vec2 p){return texture(source,clamp(p,bounds.xy,bounds.zw)).rgb;}\n"
             "vec3 hot(vec2 p){vec3 e=tap(p);float k=max(e.r,max(e.g,e.b));return e*max(1.0-gain/max(k,1e-4),0.0);}\n"
+            "vec3 hot6(vec2 p){if(any(lessThan(p,bounds.xy))||any(greaterThan(p,bounds.zw))||(all(greaterThan(p,cut.xy))&&all(lessThan(p,cut.zw))))return vec3(0.0);return hot(p);}\n"
             "void main(){vec3 c;\n"
             " if(mode==1){c=tap(uv)*0.227027;c+=(tap(uv+step_size*1.384615)+tap(uv-step_size*1.384615))*0.316216;"
             "c+=(tap(uv+step_size*3.230769)+tap(uv-step_size*3.230769))*0.070270;}\n"
             " else if(mode==4){c=tap(uv)*gain;float k=max(c.r,max(c.g,c.b));if(k>near_limit)c*=near_limit/k;}\n"
             " else if(mode==5){c=hot(uv)*0.227027;c+=(hot(uv+step_size*1.384615)+hot(uv-step_size*1.384615))*0.316216;"
             "c+=(hot(uv+step_size*3.230769)+hot(uv-step_size*3.230769))*0.070270;}\n"
+            // Mode 6: the engine jets' threshold blur (21 December 2026): only inside their hot layers'
+            // own extent (bounds), leaving out the weapons' glare rectangle (cut) when the frame has one.
+            " else if(mode==6){c=hot6(uv)*0.227027;c+=(hot6(uv+step_size*1.384615)+hot6(uv-step_size*1.384615))*0.316216;"
+            "c+=(hot6(uv+step_size*3.230769)+hot6(uv-step_size*3.230769))*0.070270;}\n"
             // Reflections across the optical centre, sourced only from visible
             // emissive world texels. The separate HUD composite never uses mode 3.
             " else if(mode==3){vec2 r=uv-0.5;"
@@ -451,6 +464,7 @@ struct SceneTarget::Impl {
         UseProgram(blur);Uniform1i(GetUniformLocation(blur,"source"),0);
         blur_step=GetUniformLocation(blur,"step_size");blur_mode=GetUniformLocation(blur,"mode");blur_gain=GetUniformLocation(blur,"gain");
         blur_bounds=GetUniformLocation(blur,"bounds");Uniform4f(blur_bounds,0,0,1,1);
+        blur_cut=GetUniformLocation(blur,"cut");Uniform4f(blur_cut,2.f,2.f,-1.f,-1.f);
         Uniform1f(GetUniformLocation(blur,"near_limit"),glare_cap);
         UseProgram(0);
         if(!vao)GenVertexArrays(1,&vao);
@@ -495,7 +509,7 @@ struct SceneTarget::Impl {
     }
     // Resolves the emission, blurs it at half resolution and adds the capped
     // halo to the resolved scene colour (the first game's bloom_composite).
-    void bloom_composite(int strength,bool flare,const int* rect,const int* glare_rect=nullptr) {
+    void bloom_composite(int strength,bool flare,const int* rect,const int* glare_rect=nullptr,const int* engine_rect=nullptr,float engine_cut=1.25f) {
         const int w=width,h=height;
         if(samples_of_scene()) {
             BindFramebuffer(GL_READ_FRAMEBUFFER,scene.framebuffer);glReadBuffer(GL_COLOR_ATTACHMENT1);
@@ -511,7 +525,11 @@ struct SceneTarget::Impl {
             if(rect)glDisable(GL_SCISSOR_TEST);
             glBindTexture(GL_TEXTURE_2D,0);UseProgram(0);BindVertexArray(0);
         }
-        if(glare_rect && strength>0)glare(strength,rect,glare_rect);
+        // The weapons' pass makes exactly the calls it made before the engine jets; the jets' own pass leaves
+        // out the weapons' rectangle when the frame has one, so no pixel feeds both passes.
+        int weapons[4]{-1,-1,-1,-1};bool have=false;
+        if(glare_rect && strength>0)have=glare(strength,rect,glare_rect,weapons);
+        if(engine_rect && strength>0)glare(strength,rect,engine_rect,nullptr,true,engine_cut,have?weapons:nullptr);
         glDisable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     }
     // Effects = medium: the first game's glare (bloom_pass.inc bloom_glare()).
@@ -522,8 +540,15 @@ struct SceneTarget::Impl {
     // strength, each pixel capped at glare_cap. The margin holds the whole
     // reach, so the blur is zero at the rectangle's edge. scene: x, y, w, h
     // of the 3D view; hot: x0, y0, x1, y1 of the hot layers, in drawable pixels.
+    //
+    // The craft engine jets have a pass of their own (engine, 21 December 2026; the first game's bloom_glare()
+    // with engine==1): its threshold is their own cut, and it reads only their hot layers' own extent (hot, one
+    // pixel wider), which lies a whole margin inside its rectangle, and it leaves out the weapons' rectangle
+    // (cut, drawable pixels) when the frame has one, so no pixel feeds both passes. The weapons' pass is
+    // run exactly as before the jets in every frame; a jet inside a weapon's rectangle gets less glare,
+    // which is accepted (verdict 6, 21 December 2026). Returns whether it ran, with its rectangle in out.
     static constexpr float glare_threshold=1.25f,glare_gain=.4f,glare_cap=.32f;
-    void glare(int strength,const int* scene,const int* hot) {
+    bool glare(int strength,const int* scene,const int* hot,int out[4],bool engine=false,float engine_cut=1.25f,const int* cut=nullptr) {
         const int w=width,h=height,hw=(w+1)/2,hh=(h+1)/2;
         const float radius=1.4f*std::max(.5f,h/1080.f),steps[3]={radius,radius*2.4f,radius*6.f};
         float reach=4.f;for(float s:steps)reach+=3.231f*s;
@@ -531,7 +556,8 @@ struct SceneTarget::Impl {
         const int view[4]={scene?scene[0]:0,scene?scene[1]:0,scene?scene[0]+scene[2]:w,scene?scene[1]+scene[3]:h};
         const int r[4]={std::max(std::max(0,view[0]),hot[0]-margin),std::max(std::max(0,view[1]),hot[1]-margin),
                         std::min(std::min(w,view[2]),hot[2]+margin),std::min(std::min(h,view[3]),hot[3]+margin)};
-        if(r[2]-r[0]<4 || r[3]-r[1]<4)return;
+        if(r[2]-r[0]<4 || r[3]-r[1]<4)return false;
+        if(out)for(int i=0;i<4;++i)out[i]=r[i];
         GLfloat clear[4];glGetFloatv(GL_COLOR_CLEAR_VALUE,clear);
         UseProgram(blur);BindVertexArray(vao);glDisable(GL_BLEND);
         const int x0=r[0]/2,y0=r[1]/2,x1=(r[2]+1)/2,y1=(r[3]+1)/2;
@@ -547,8 +573,17 @@ struct SceneTarget::Impl {
             Uniform1i(blur_mode,mode);Uniform2f(blur_step,dx,dy);glDrawArrays(GL_TRIANGLES,0,3);
         };
         // The emission is whole; the work targets hold this frame only inside the rectangle.
-        Uniform1f(blur_gain,glare_threshold);
-        pass(work_fbo[0],emission,5,steps[0]/w,0);
+        if(!engine) {
+            Uniform1f(blur_gain,glare_threshold);
+            pass(work_fbo[0],emission,5,steps[0]/w,0);
+        } else {
+            Uniform4f(blur_bounds,(hot[0]-1.f)/w,(hot[1]-1.f)/h,(hot[2]+1.f)/w,(hot[3]+1.f)/h);
+            // The cut, in the half-resolution pixels the threshold pass writes (pass()'s scissor).
+            if(cut)Uniform4f(blur_cut,float(cut[0]/2)/hw,float(cut[1]/2)/hh,float((cut[2]+1)/2)/hw,float((cut[3]+1)/2)/hh);
+            Uniform1f(blur_gain,engine_cut);
+            pass(work_fbo[0],emission,6,steps[0]/w,0);
+            if(cut)Uniform4f(blur_cut,2.f,2.f,-1.f,-1.f);
+        }
         Uniform4f(blur_bounds,(r[0]+1.f)/w,(r[1]+1.f)/h,(r[2]-1.f)/w,(r[3]-1.f)/h);
         pass(work_fbo[1],work[0],1,0,steps[0]/h);
         for(int i=1;i<3;++i){pass(work_fbo[0],work[1],1,steps[i]/w,0);pass(work_fbo[1],work[0],1,0,steps[i]/h);}
@@ -563,6 +598,7 @@ struct SceneTarget::Impl {
         Uniform4f(blur_bounds,0,0,1,1);
         glDisable(GL_SCISSOR_TEST);glClearColor(clear[0],clear[1],clear[2],clear[3]);
         glBindTexture(GL_TEXTURE_2D,0);UseProgram(0);BindVertexArray(0);
+        return true;
     }
     // Blurs the single-sample emission texture at half resolution and adds
     // min(blur x strength / 100, 0.20) to `destination` (0: the window).
@@ -676,15 +712,34 @@ const char* scene_fragment_haze=
     "uniform int crisp;uniform int radial;uniform vec3 anchor;\n"
     "uniform int haze;uniform int sky;uniform int additive;uniform vec3 haze_colour;uniform vec3 haze_up;\n"
     "uniform float haze_camera_y;uniform float haze_base;uniform float haze_span;uniform float haze_density;uniform float haze_radius;\n"
+    "#ifdef FURTHEST\n"
+    "uniform vec3 axis_x,axis_z,reveal; uniform vec4 walls; uniform float roof,veil;\n"
+    "float plane_exit(float gap,float d){return gap>0.0?gap/max(d,1e-6):1e30;}\n"
+    "vec3 world_vector(vec3 v){return vec3(dot(axis_x,v),dot(haze_up,v),dot(axis_z,v));}\n"
+    "float dome_exit(vec3 d){vec3 w=world_vector(d);\n"
+    " return min(min(plane_exit(w.x<0.0?-walls.x:walls.y,abs(w.x)),plane_exit(w.z<0.0?-walls.z:walls.w,abs(w.z))),\n"
+    "            w.y>0.0?plane_exit(roof,w.y):1e30);}\n"
+    "#endif\n"
     "in vec3 eye_position;\n"
     "float address(float c,int edge){return edge!=0?clamp(c,0.0,1.0):fract(c);}\n"
     // Integral of the height profile clamp((y-base)/span,0,1).
     "float profile(float y){float t=y-haze_base;if(t<=0.0)return 0.0;if(t<haze_span)return t*t/(2.0*haze_span);return 0.5*haze_span+t-haze_span;}\n"
     // Optical depth from the camera along unit direction d for length len.
     "float optical(vec3 d,float len){float y0=haze_camera_y,y1=y0+dot(haze_up,d)*len,dy=y1-y0;\n"
-    " float mean=abs(dy)<1.0?clamp((y0-haze_base)/haze_span,0.0,1.0):(profile(y1)-profile(y0))/dy;return haze_density*len*mean;}\n"
+    " float mean=abs(dy)<1.0?clamp((y0-haze_base)/haze_span,0.0,1.0):(profile(y1)-profile(y0))/dy;\n"
+    "#ifdef FURTHEST\n"
+    " float u=veil*len;return haze_density*len*clamp(mean,0.0,1.0)+u*u;}\n"
+    "#else\n"
+    " return haze_density*len*mean;}\n"
+    "#endif\n"
     // Where the ray leaves the sphere of the view range around the anchor.
-    "float horizon(vec3 d){float b=dot(d,anchor),c=dot(anchor,anchor)-haze_radius*haze_radius,q=b*b-c;return q<0.0?0.0:max(0.0,b+sqrt(q));}\n"
+    "float horizon(vec3 d){float b=dot(d,anchor),c=dot(anchor,anchor)-haze_radius*haze_radius,q=b*b-c;\n"
+    " float h=q<0.0?0.0:max(0.0,b+sqrt(q));\n"
+    "#ifdef FURTHEST\n"
+    " return min(h,dome_exit(d));}\n"
+    "#else\n"
+    " return h;}\n"
+    "#endif\n"
     // Static sub-code-value dither against RGB8 banding (as the first game).
     "float dither(){return (fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0;}\n"
     "void main(){\n"
@@ -710,8 +765,17 @@ const char* scene_fragment_haze=
     // Radial: straight-line distance from the anchor (the player's craft).
     " if(fog!=0){float d=radial!=0?length(eye_position-anchor):gl_FogFragCoord;\n"
     "  float f=clamp((gl_Fog.end-d)*gl_Fog.scale,0.0,1.0);\n"
+    "#ifdef FURTHEST\n"
+    "  f=1.0-smoothstep(gl_Fog.start,gl_Fog.end,d);\n"
+    "  if(reveal.x>0.0){vec3 delta=world_vector(eye_position-anchor);delta.y*=reveal.z;\n"
+    "   f=min(f,1.0-smoothstep(0.0,1.0,length(delta)*reveal.x+reveal.y));}\n"
+    "#endif\n"
     "  if(haze!=0){float len=length(eye_position);vec3 r=eye_position/max(len,0.001);\n"
+    "#ifdef FURTHEST\n"
+    "   float end_ray=horizon(r);float t=exp(-optical(r,min(len,end_ray))),back=1.0-exp(-optical(r,end_ray));\n"
+    "#else\n"
     "   float t=exp(-optical(r,len)),back=1.0-exp(-optical(r,max(len,horizon(r))));\n"
+    "#endif\n"
     "   vec3 seen=additive!=0?c.rgb*t:c.rgb*t+haze_colour*(1.0-t);\n"
     "   c.rgb=mix(additive!=0?vec3(0.0):haze_colour*back,seen,f)+dither();}\n"
     "  else c.rgb=mix(gl_Fog.color.rgb,c.rgb,f);}\n"
@@ -737,8 +801,7 @@ static std::string bloom_fragment() {
         "  peak=max(t.r,max(t.g,t.b));texel_alpha=t.a;c=vec4(clamp(c.rgb*t.rgb*rgb_scale,0.0,1.0),c.a*t.a);\n");
     // The lit colour before fog; visibility through the fog and haze.
     rep(" if(fog!=0){float d=radial"," vec3 lit=c.rgb;float visible=1.0;\n if(fog!=0){float d=radial");
-    rep("   float t=exp(-optical(r,len)),back=1.0-exp(-optical(r,max(len,horizon(r))));\n",
-        "   float t=exp(-optical(r,len)),back=1.0-exp(-optical(r,max(len,horizon(r))));visible=f*t;\n");
+    rep("   vec3 seen=additive","   visible=f*t;vec3 seen=additive");
     rep("  else c.rgb=mix(gl_Fog.color.rgb,c.rgb,f);}\n","  else {c.rgb=mix(gl_Fog.color.rgb,c.rgb,f);visible=f;}}\n");
     // The first game's emission: gate the texel's black floor (0.016..0.12),
     // then lit colour x gain x mask x visibility; alpha for the blending.
@@ -750,6 +813,134 @@ static std::string bloom_fragment() {
         " gl_FragData[1]=vec4(e,c.a);\n}\n");
     return text;
 }
+// Soft smoke edges (stage 5, 22 December 2026): an additive smoke draw
+// fades with its distance in front of the opaque scene (SceneTarget::
+// copy_depth). The colour is scaled, not the alpha: the sum is the same,
+// and the alpha test (0.2) would cut a faded alpha off with a step.
+static const char* const surface_soft=
+    " if(surface_fade>0.0){float behind=1.0/mix(surface_planes.x,surface_planes.y,texelFetch(surface_depth,ivec2(gl_FragCoord.xy),0).r);"
+    "c.rgb*=clamp((behind+eye_position.z)/surface_fade,0.0,1.0);}\n";
+// Surface shading (docs/SURFACE-SHADING.md#program): the GLSL 1.30 scene
+// source with the surface stage, by checked insertions as the bloom program is
+// built from the haze source. Every point must occur exactly once in each of
+// the three sources, or the program is not built (std::logic_error).
+//  1. After the version line: the uniforms and the shared view and hold
+//     functions (GP_SURFACE_VIEW_GLSL, GP_SURFACE_HOLD_GLSL).
+//  2. Before main: the values the stage reads and surface_stage() itself.
+//  3. At the start of main, in uniform control flow before any discard or
+//     return: the derivatives of the sampling coordinate and of the tint
+//     (stage 2's hold), then the layer views draw nothing outside the world.
+//  4. The texel in a variable (white for untextured draws), and the stage on
+//     the lit colour before fog and haze; the bloom emission keeps today's
+//     colour from before the stage, as G-Police's does.
+//  5. Before the colour is written: the views, on the finished colour.
+// The stage (stage 2, 22 December 2026): with the hold element, a matte,
+// metal or panes texel's tint is moved to the texel's centre and stepped
+// (surface_hold); where the tint does not vary across the face, or under
+// Bilinear (Original) (surface_stepped 0), the colour is left exactly as it
+// was. The light view (4) shows the tint that multiplies the texel, before fog,
+// as t/(t+1) per channel: a neutral light (x1, the texel unchanged) is mid grey
+// (0.5), the sequel's brightest light (x2, vertex colour 1 times rgb_scale 2)
+// is 0.67, so its over-bright range stays visible instead of clipping to white.
+// Stage 3 (22 December 2026): metal texels gain a glint and a faint edge light
+// (GP_SURFACE_METAL_GLSL, shared with G-Police), added after hold and before
+// fog and haze, never where the texture's bloom mask marks a lit texel.
+// surface_metal holds the elements this draw takes (sync()), surface_from the
+// direction the light comes from in eye space: straight above, or the sun in
+// orbit (Renderer::surface_from).
+// This is the general program: the views and WOJ_SURFACE=none. The elements
+// themselves draw through surface_set_fragment's programs.
+static std::string surface_fragment(std::string text,bool bloom) {
+    auto rep=[&](const std::string& a,const std::string& b) {
+        const auto at=text.find(a);
+        if(at==std::string::npos || text.find(a,at+1)!=std::string::npos)throw std::logic_error("surface shader source: "+a);
+        text.replace(at,a.size(),b);
+    };
+    rep("#version 130\n","#version 130\nuniform int surface_class;uniform int surface_view;uniform int surface_elements;uniform int surface_stepped;\n"
+        "uniform sampler2D surface_depth;uniform vec4 surface_planes;uniform float surface_fade;\n"
+        "uniform int surface_metal;uniform int surface_lit;uniform sampler2D surface_lit_mask;uniform vec3 surface_from;\n"
+        GP_SURFACE_VIEW_GLSL GP_SURFACE_HOLD_GLSL GP_SURFACE_METAL_GLSL);
+    rep("void main(){\n",
+        "vec2 surface_uv,surface_udx,surface_udy;vec3 surface_tdx,surface_tdy,surface_light,surface_pdx,surface_pdy;\n"
+        "vec3 surface_stage(vec3 lit,vec4 texel,float scale,int textured_draw){\n"
+        " surface_light=gl_Color.rgb*scale;\n"
+        " if((surface_elements&2)!=0&&textured_draw!=0&&surface_class>=1&&surface_class<=3){\n"
+        "  vec3 held=surface_hold(surface_light,surface_tdx*scale,surface_tdy*scale,surface_uv,surface_udx,surface_udy,vec2(textureSize(image,0)),surface_stepped);\n"
+        "  if(held!=surface_light){surface_light=held;lit=clamp(texel.rgb*held,0.0,1.0);}}\n"
+        " if(surface_metal!=0&&(surface_lit==0||texture(surface_lit_mask,surface_uv).r==0.0)){\n"
+        "  float near;vec2 at=texel_step(surface_uv,surface_udx,surface_udy,vec2(textureSize(image,0)),near);\n"
+        "  vec3 sn=surface_normal(surface_pdx,surface_pdy,eye_position),sv=-normalize(eye_position+surface_pdx*at.x+surface_pdy*at.y);\n"
+        "  if((surface_metal&4)!=0)lit+=surface_glint(texel.rgb,sn,sv,surface_from);\n"
+        "  if((surface_metal&8)!=0)lit+=surface_edge(sn,sv,.0175);}\n"
+        " return lit;}\n"
+        "void main(){\n"
+        " surface_uv=gl_TexCoord[0].xy;surface_udx=dFdx(surface_uv);surface_udy=dFdy(surface_uv);\n"
+        " surface_tdx=dFdx(gl_Color.rgb);surface_tdy=dFdy(gl_Color.rgb);surface_light=gl_Color.rgb;\n"
+        " surface_pdx=dFdx(eye_position);surface_pdy=dFdy(eye_position);\n"
+        " if(surface_view>=2&&surface_class<0)discard;\n");
+    rep("vec4 c=gl_Color;vec2 uv=gl_TexCoord[0].xy;","vec4 c=gl_Color;vec2 uv=gl_TexCoord[0].xy;vec4 texel=vec4(1.0);");
+    rep("c=vec4(clamp(c.rgb*t.rgb*rgb_scale,0.0,1.0),c.a*t.a);","c=vec4(clamp(c.rgb*t.rgb*rgb_scale,0.0,1.0),c.a*t.a);texel=t;");
+    rep(" if(fog!=0){float d=radial"," c.rgb=surface_stage(c.rgb,texel,textured!=0?rgb_scale:1.0,textured);\n if(fog!=0){float d=radial");
+    // Layer views keep the fragment's alpha, so the fixed-function alpha test
+    // still rejects cut-out texels and only drawn fragments are counted.
+    const char* views=" if(surface_view!=0&&surface_class>=0){if(surface_view==1)c.rgb=surface_class_view(surface_class,texel.rgb);"
+                      "else if(surface_view==4)c.rgb=surface_light/(surface_light+1.0);"
+                      "else c=vec4(surface_layer_view(surface_class,surface_view==3),c.a);}\n";
+    if(bloom)rep(" gl_FragData[0]=c;\n vec3 e=vec3(0.0);\n",std::string(surface_soft)+views+" gl_FragData[0]=c;\n vec3 e=vec3(0.0);\n");
+    else rep(" gl_FragColor=c;\n}\n",std::string(surface_soft)+views+" gl_FragColor=c;\n}\n");
+    return text;
+}
+// The scene source for one set of elements (22 December 2026): the same stage
+// with only that set's code, derivatives and uniforms, so an absent element
+// costs nothing. The arithmetic is surface_fragment's, line for line, and the
+// pictures are the same. main() already takes the derivatives of the sampling
+// coordinate in uniform flow (dx, dy); those of the tint and of the position are
+// taken before any branch that differs between pixels, in branches on a
+// uniform. Nothing here discards.
+static std::string surface_set_fragment(std::string text,bool bloom,unsigned elements) {
+    auto rep=[&](const std::string& a,const std::string& b) {
+        const auto at=text.find(a);
+        if(at==std::string::npos || text.find(a,at+1)!=std::string::npos)throw std::logic_error("surface shader source: "+a);
+        text.replace(at,a.size(),b);
+    };
+    const bool hold=elements&SURFACE_HOLD,smoke=elements&SURFACE_SMOKE;
+    const unsigned metal=elements&(SURFACE_METAL|SURFACE_EDGE);
+    std::string head="#version 130\n",stage;
+    if(hold)head+="uniform int surface_class;\n";
+    if(metal)head+="uniform int surface_metal;uniform int surface_lit;uniform sampler2D surface_lit_mask;uniform vec3 surface_from;\n";
+    if(smoke)head+="uniform sampler2D surface_depth;uniform vec4 surface_planes;uniform float surface_fade;\n";
+    if(hold || metal)head+=GP_SURFACE_HOLD_GLSL;
+    if(metal)head+=GP_SURFACE_METAL_GLSL;
+    rep("#version 130\n",head);
+    if(hold || metal) {
+        rep("vec4 c=gl_Color;vec2 uv=gl_TexCoord[0].xy;","vec4 c=gl_Color;vec2 uv=gl_TexCoord[0].xy;vec4 texel=vec4(1.0);");
+        rep("c=vec4(clamp(c.rgb*t.rgb*rgb_scale,0.0,1.0),c.a*t.a);","c=vec4(clamp(c.rgb*t.rgb*rgb_scale,0.0,1.0),c.a*t.a);texel=t;");
+    }
+    // sync() writes a class above 0 only for a textured world draw that holds.
+    // A pixel whose tint is flat, or that holds to the same tint, keeps the bits
+    // it had.
+    if(hold)stage+=" if(surface_class>0){vec3 tint_dx=dFdx(gl_Color.rgb),tint_dy=dFdy(gl_Color.rgb);\n"
+                   "  if(any(notEqual(tint_dx,vec3(0)))||any(notEqual(tint_dy,vec3(0)))){\n"
+                   "   vec3 tint=gl_Color.rgb*rgb_scale,held=surface_hold(tint,tint_dx*rgb_scale,tint_dy*rgb_scale,uv,dx,dy,vec2(textureSize(image,0)),1);\n"
+                   "   if(held!=tint)c.rgb=clamp(texel.rgb*held,0.0,1.0);}}\n";
+    if(metal) {
+        stage+=" if(surface_metal!=0){vec3 px=dFdx(eye_position),py=dFdy(eye_position);\n"
+               "  if(surface_lit==0||texture(surface_lit_mask,uv).r==0.0){\n"
+               "   float near;vec2 at=texel_step(uv,dx,dy,vec2(textureSize(image,0)),near);\n"
+               "   vec3 sn=surface_normal(px,py,eye_position),sv=-normalize(eye_position+px*at.x+py*at.y);\n";
+        if(metal&SURFACE_METAL)stage+="   c.rgb+=surface_glint(texel.rgb,sn,sv,surface_from);\n";
+        if(metal&SURFACE_EDGE)stage+="   c.rgb+=surface_edge(sn,sv,.0175);\n";
+        stage+="  }}\n";
+    }
+    if(!stage.empty())rep(" if(fog!=0){float d=radial",stage+" if(fog!=0){float d=radial");
+    if(smoke) {
+        const std::string at=bloom?" gl_FragData[0]=c;\n vec3 e=vec3(0.0);\n":" gl_FragColor=c;\n}\n";
+        rep(at,std::string(surface_soft)+at);
+    }
+    return text;
+}
+// The scene depth copy for soft smoke edges; 0 is the image, 1 the bloom mask.
+static constexpr int SURFACE_DEPTH_UNIT=4;
 struct SceneShader::Impl {
 #define DECLARE(type,name) type name=nullptr;
     WOJ_SMAA_FUNCTIONS(DECLARE)
@@ -765,15 +956,28 @@ struct SceneShader::Impl {
     std::array<float,16> last_motion{};
     GLuint program=0;
     GLint textured=-1, scale=-1, fog=-1, clamp_uv=-1, anchor=-1, additive=-1;
+    GLint axis_x=-1,axis_z=-1,walls=-1,roof=-1,veil=-1,reveal=-1;
     GLint haze=-1, sky=-1, haze_colour=-1, haze_up=-1, haze_camera_y=-1, haze_base=-1, haze_span=-1, haze_density=-1, haze_radius=-1;
     GLint emission_gain=-1, emission_masked=-1, ui_emission=-1;
     bool ui=false, ui_emitted=false; float ui_gain=0;   // interface bloom pass
-    struct Emission { float gain=0; GLuint mask=0; };
-    std::map<GLuint,Emission> emission;   // by GL texture name
+    // By GL texture name. A record made only for a surface class keeps the
+    // bloom rule for unregistered textures (glows=false).
+    struct Emission { float gain=0; GLuint mask=0; bool glows=false; int surface_class=SURFACE_CLASS_NONE; };
+    std::map<GLuint,Emission> emission;
     float emission_override=-1;
-    struct State {int textured=-1, fog=-1, clamp_s=-1, clamp_t=-1, additive=-1; float scale=-1, gain=-1; GLuint mask=0;
+    GLint crisp=-1;bool smooth=false;   // smooth_sampling()
+    GLint surface_class=-1;   // uniform locations, with Features::surface
+    int surface_view=SURFACE_VIEW_NONE;
+    bool surface_world=true;
+    int surface_written=-2;   // the class last written to the uniform
+    GLint surface_metal=-1,surface_lit=-1,surface_from=-1;
+    int metal_elements=0;     // SURFACE_METAL | SURFACE_EDGE of the drawn elements
+    int metal_written=-1,lit_written=-1;
+    GLint surface_fade=-1,surface_planes=-1;
+    bool depth_bound=false;   // the scene depth copy is on its unit
+    struct State {int textured=-1, fog=-1, clamp_s=-1, clamp_t=-1, additive=-1, crisp=-1; float scale=-1, gain=-1; GLuint mask=0, unit1=0;
         bool operator==(const State& o) const {return textured==o.textured && fog==o.fog && clamp_s==o.clamp_s && clamp_t==o.clamp_t &&
-                                                      additive==o.additive && scale==o.scale && gain==o.gain && mask==o.mask;}};
+                                                      additive==o.additive && crisp==o.crisp && scale==o.scale && gain==o.gain && mask==o.mask && unit1==o.unit1;}};
     State state;
 };
 SceneShader::SceneShader() : impl_(std::make_unique<Impl>()) {}
@@ -807,7 +1011,7 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
     s->features_=features;
     auto& m=*s->impl_;
     bool ok=true;
-#define LOAD(type,name) m.name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));ok=ok && m.name;
+#define LOAD(type,name) m.name=reinterpret_cast<type>(gp::gl_proc("gl" #name));ok=ok && m.name;
     WOJ_SHADER_FUNCTIONS(LOAD)
     LOAD(PFNGLUNIFORM1FPROC,Uniform1f)
     LOAD(PFNGLUNIFORM2IPROC,Uniform2i)
@@ -823,12 +1027,11 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
     };
     const bool gl120=!caps.crisp_sampling;
     std::string vertex_source=gl120?scene_legacy_glsl(scene_vertex):scene_vertex;
-    const std::string bloom_source=features.bloom?bloom_fragment():std::string();
-    const char* fragment=features.bloom?bloom_source.c_str():features.haze?scene_fragment_haze:scene_fragment;
-    std::string fragment_source=gl120?scene_legacy_glsl(fragment):fragment;
+    std::string fragment_source=SceneShader::fragment_source(features,gl120,why);
+    if(fragment_source.empty())return nullptr;
     if(features.motion) {
-        m.UniformMatrix4fv=reinterpret_cast<PFNGLUNIFORMMATRIX4FVPROC>(SDL_GL_GetProcAddress("glUniformMatrix4fv"));
-        m.Disablei=reinterpret_cast<PFNGLDISABLEIPROC>(SDL_GL_GetProcAddress("glDisablei"));
+        m.UniformMatrix4fv=reinterpret_cast<PFNGLUNIFORMMATRIX4FVPROC>(gp::gl_proc("glUniformMatrix4fv"));
+        m.Disablei=reinterpret_cast<PFNGLDISABLEIPROC>(gp::gl_proc("glDisablei"));
         if(!m.UniformMatrix4fv || !m.Disablei){why="motion vector functions unavailable";return nullptr;}
         vertex_source.insert(vertex_source.find("void main"),"uniform mat4 pastEye;uniform vec4 skyFrustum;uniform int motionMode;out vec3 currentClip,pastClip;\n");
         vertex_source.insert(vertex_source.rfind('}'),R"GLSL(
@@ -839,15 +1042,6 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
                vec3 past=mat3(pastEye)*ray;
                pastClip=vec3(skyFrustum.xy*past.xy+skyFrustum.zw*past.z,-past.z);
            }
-        )GLSL");
-        fragment_source.insert(fragment_source.find("void main"),"uniform int motionMode;in vec3 currentClip,pastClip;\n");
-        if(!features.bloom)for(size_t i=0;(i=fragment_source.find("gl_FragColor",i))!=std::string::npos;)
-            fragment_source.replace(i,12,"gl_FragData[0]");
-        fragment_source.insert(fragment_source.find('{',fragment_source.find("void main"))+1,R"GLSL(
-            vec2 velocity=vec2(0);
-            if((motionMode==1 || motionMode==3) && pastClip.z>0.01 && currentClip.z>0.01)
-                velocity=clamp(0.5*(currentClip.xy/currentClip.z-pastClip.xy/pastClip.z),vec2(-0.5),vec2(0.5));
-            gl_FragData[2]=vec4(velocity,motionMode==1?log2(max(2.0,currentClip.z)):32.0,motionMode==2?0.0:1.0);
         )GLSL");
     }
     const GLuint vs=compile(GL_VERTEX_SHADER,vertex_source.c_str());
@@ -864,7 +1058,7 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
         m.sky_projection=m.GetUniformLocation(m.program,"skyFrustum");
     }
     m.Uniform1i(m.GetUniformLocation(m.program,"image"),0);
-    m.Uniform1i(m.GetUniformLocation(m.program,"crisp"),features.crisp?1:0);
+    m.crisp=m.GetUniformLocation(m.program,"crisp");m.Uniform1i(m.crisp,features.crisp?1:0);
     m.Uniform1i(m.GetUniformLocation(m.program,"radial"),features.radial?1:0);
     m.textured=m.GetUniformLocation(m.program,"textured");m.scale=m.GetUniformLocation(m.program,"rgb_scale");
     m.fog=m.GetUniformLocation(m.program,"fog");m.clamp_uv=m.GetUniformLocation(m.program,"clamp_uv");
@@ -872,6 +1066,7 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
     m.Uniform3f(m.anchor,0,0,0);
     m.additive=m.GetUniformLocation(m.program,"additive");
 #define FIND(name) m.name=m.GetUniformLocation(m.program,#name);
+    FIND(axis_x) FIND(axis_z) FIND(walls) FIND(roof) FIND(veil) FIND(reveal)
     FIND(haze) FIND(sky) FIND(haze_colour) FIND(haze_up) FIND(haze_camera_y) FIND(haze_base) FIND(haze_span) FIND(haze_density) FIND(haze_radius)
 #undef FIND
     m.Uniform1i(m.haze,0);m.Uniform1i(m.sky,0);
@@ -879,13 +1074,54 @@ std::unique_ptr<SceneShader> SceneShader::create(const GraphicsCaps& caps,Featur
     m.Uniform1i(m.GetUniformLocation(m.program,"emission_mask"),1);
     m.ui_emission=m.GetUniformLocation(m.program,"ui_emission");
     if(features.bloom)m.Uniform1i(m.ui_emission,0);
+    if(features.surface) {
+        m.surface_class=m.GetUniformLocation(m.program,"surface_class");
+        m.Uniform1i(m.surface_class,-1);m.surface_written=-1;
+        m.Uniform1i(m.GetUniformLocation(m.program,"surface_view"),SURFACE_VIEW_NONE);
+        m.Uniform1i(m.GetUniformLocation(m.program,"surface_elements"),0);
+        m.Uniform1i(m.GetUniformLocation(m.program,"surface_stepped"),1);
+        m.surface_metal=m.GetUniformLocation(m.program,"surface_metal");m.surface_lit=m.GetUniformLocation(m.program,"surface_lit");
+        m.surface_from=m.GetUniformLocation(m.program,"surface_from");
+        m.Uniform1i(m.surface_metal,0);m.Uniform1i(m.surface_lit,0);m.metal_written=m.lit_written=0;
+        m.Uniform1i(m.GetUniformLocation(m.program,"surface_lit_mask"),1);   // the bloom mask's unit
+        m.Uniform3f(m.surface_from,0,1,0);
+        m.surface_fade=m.GetUniformLocation(m.program,"surface_fade");m.surface_planes=m.GetUniformLocation(m.program,"surface_planes");
+        m.Uniform1f(m.surface_fade,0);m.Uniform1i(m.GetUniformLocation(m.program,"surface_depth"),SURFACE_DEPTH_UNIT);
+    }
     m.UseProgram(0);
     if(glGetError()!=GL_NO_ERROR) {why="scene shader setup raised an OpenGL error";return nullptr;}
     return s;
 }
+// Today's fragment source for these features; with Features::surface the
+// GLSL 1.30 source gains the surface stage first, then the same FURTHEST and
+// motion insertions follow as without it.
+std::string SceneShader::fragment_source(Features features,bool gl120,std::string& why) {
+    const std::string bloom_source=features.bloom?bloom_fragment():std::string();
+    const char* fragment=features.bloom?bloom_source.c_str():(features.haze||features.furthest)?scene_fragment_haze:scene_fragment;
+    std::string fragment_source;
+    if(features.surface) {
+        if(gl120) {why="the surface stage needs GLSL 1.30";return {};}
+        try {fragment_source=features.surface_elements?surface_set_fragment(fragment,features.bloom,features.surface_elements):surface_fragment(fragment,features.bloom);}
+        catch(const std::logic_error& e) {why=std::string("the scene source no longer has the expected insertion points (")+e.what()+")";return {};}
+    } else fragment_source=gl120?scene_legacy_glsl(fragment):fragment;
+    if(features.furthest)fragment_source.insert(fragment_source.find('\n')+1,"#define FURTHEST\n");
+    if(features.motion) {
+        fragment_source.insert(fragment_source.find("void main"),"uniform int motionMode;in vec3 currentClip,pastClip;\n");
+        if(!features.bloom)for(size_t i=0;(i=fragment_source.find("gl_FragColor",i))!=std::string::npos;)
+            fragment_source.replace(i,12,"gl_FragData[0]");
+        fragment_source.insert(fragment_source.find('{',fragment_source.find("void main"))+1,R"GLSL(
+            vec2 velocity=vec2(0);
+            if((motionMode==1 || motionMode==3) && pastClip.z>0.01 && currentClip.z>0.01)
+                velocity=clamp(0.5*(currentClip.xy/currentClip.z-pastClip.xy/pastClip.z),vec2(-0.5),vec2(0.5));
+            gl_FragData[2]=vec4(velocity,motionMode==1?log2(max(2.0,currentClip.z)):32.0,motionMode==2?0.0:1.0);
+        )GLSL");
+    }
+    return fragment_source;
+}
 void SceneShader::begin(bool interface) {
     impl_->UseProgram(impl_->program);
     impl_->state=Impl::State{};
+    if(features_.surface)impl_->surface_world=!interface;
     active_scene=this;
     if(features_.haze || features_.bloom) {impl_->Uniform1i(impl_->haze,0);impl_->Uniform1i(impl_->sky,0);}
     impl_->emission_override=-1;
@@ -896,7 +1132,11 @@ void SceneShader::begin(bool interface) {
 void SceneShader::end() {
     if(active_scene!=this)return;
     if(impl_->motion)motion_view(nullptr,0);
-    if(features_.bloom && impl_->state.mask) {
+    if(impl_->depth_bound) {
+        impl_->ActiveTexture(GL_TEXTURE0+SURFACE_DEPTH_UNIT);glBindTexture(GL_TEXTURE_2D,0);impl_->ActiveTexture(GL_TEXTURE0);
+        impl_->depth_bound=false;
+    }
+    if(impl_->state.unit1) {
         impl_->ActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,0);impl_->ActiveTexture(GL_TEXTURE0);
     }
     if(features_.bloom && impl_->ui) {impl_->Uniform1i(impl_->ui_emission,0);impl_->ui=false;}
@@ -934,10 +1174,69 @@ void SceneShader::haze(const Haze* h) {
     m.Uniform1f(m.haze_camera_y,h->camera_y);m.Uniform1f(m.haze_base,h->base);m.Uniform1f(m.haze_span,h->span);
     m.Uniform1f(m.haze_density,h->density);m.Uniform1f(m.haze_radius,h->radius);
 }
+void SceneShader::dome(const double view[16],const float walls[4],float roof,float veil) {
+    if(active_scene!=this || !features_.furthest)return;
+    auto& m=*impl_;
+    m.Uniform3f(m.axis_x,view[0],view[1],view[2]);
+    m.Uniform3f(m.haze_up,view[4],view[5],view[6]);
+    m.Uniform3f(m.axis_z,view[8],view[9],view[10]);
+    m.Uniform4f(m.walls,walls[0],walls[1],walls[2],walls[3]);
+    m.Uniform1f(m.roof,roof);m.Uniform1f(m.veil,veil);
+}
+void SceneShader::lattice(const float reveal[3]) {
+    if(active_scene==this && features_.furthest)
+        impl_->Uniform3f(impl_->reveal,reveal[0],reveal[1],reveal[2]);
+}
 void SceneShader::sky(bool on) {
     if(active_scene==this && features_.haze)impl_->Uniform1i(impl_->sky,on?1:0);
 }
-void SceneShader::emission(GLuint texture,float gain,GLuint mask) {impl_->emission[texture]={gain,mask};}
+void SceneShader::emission(GLuint texture,float gain,GLuint mask) {
+    auto& e=impl_->emission[texture];e.gain=gain;e.mask=mask;e.glows=true;
+}
+void SceneShader::surface_class(GLuint texture,int surface_class) {
+    if(features_.surface && surface_class>=0 && surface_class<SURFACE_CLASS_COUNT)impl_->emission[texture].surface_class=surface_class;
+}
+void SceneShader::surface_world(bool world) {
+    if(!features_.surface || impl_->surface_world==world)return;
+    impl_->surface_world=world;
+    if(active_scene==this)sync();
+}
+void SceneShader::surface_setup(int view,unsigned elements,bool stepped) {
+    auto& m=*impl_;
+    if(!features_.surface)return;
+    m.surface_view=view>=SURFACE_VIEW_NONE && view<=surface::view_light?view:SURFACE_VIEW_NONE;
+    m.UseProgram(m.program);
+    m.Uniform1i(m.GetUniformLocation(m.program,"surface_view"),m.surface_view);
+    m.Uniform1i(m.GetUniformLocation(m.program,"surface_elements"),GLint(elements));
+    m.Uniform1i(m.GetUniformLocation(m.program,"surface_stepped"),stepped?1:0);
+    m.metal_elements=int(elements&(SURFACE_METAL|SURFACE_EDGE));
+    m.UseProgram(active_scene?active_scene->impl_->program:0);
+}
+void SceneShader::surface_depth(GLuint depth,const float planes[2]) {
+    auto& m=*impl_;
+    if(active_scene!=this || !features_.surface)return;
+    m.ActiveTexture(GL_TEXTURE0+SURFACE_DEPTH_UNIT);glBindTexture(GL_TEXTURE_2D,depth);m.ActiveTexture(GL_TEXTURE0);
+    m.depth_bound=true;
+    m.Uniform4f(m.surface_planes,1.f/planes[0],1.f/planes[1],0,0);
+}
+void SceneShader::surface_fade(float distance) {
+    auto& m=*impl_;
+    if(active_scene==this && features_.surface)m.Uniform1f(m.surface_fade,m.depth_bound?distance:0.f);
+}
+void SceneShader::surface_from(const float direction[3]) {
+    auto& m=*impl_;
+    if(!features_.surface || !m.metal_elements)return;
+    if(active_scene!=this)m.UseProgram(m.program);
+    m.Uniform3f(m.surface_from,direction[0],direction[1],direction[2]);
+    if(active_scene!=this)m.UseProgram(active_scene?active_scene->impl_->program:0);
+}
+int SceneShader::surface_view() const {return features_.surface?impl_->surface_view:SURFACE_VIEW_NONE;}
+void SceneShader::invalidate() {
+    auto& m=*impl_;
+    m.state=Impl::State{};
+    m.last_motion.fill(std::numeric_limits<float>::quiet_NaN());
+    if(features_.surface)m.surface_written=-2,m.metal_written=m.lit_written=-1;
+}
 void SceneShader::clear_emission() {impl_->emission.clear();}
 void SceneShader::emission_override(float gain) {
     if(impl_->emission_override==gain)return;
@@ -949,6 +1248,11 @@ void SceneShader::interface_emission(float gain) {
     impl_->ui_gain=gain;
     if(active_scene==this && impl_->ui)sync();
 }
+void SceneShader::smooth_sampling(bool on) {
+    if(impl_->smooth==on)return;
+    impl_->smooth=on;
+    if(active_scene==this)sync();
+}
 bool SceneShader::interface_emitted() const {return impl_->ui_emitted;}
 void SceneShader::sync() {
     auto& m=*impl_;
@@ -959,8 +1263,8 @@ void SceneShader::sync() {
     s.scale=1;
     if(mode==GL_COMBINE)glGetTexEnvfv(GL_TEXTURE_ENV,GL_RGB_SCALE,&s.scale);
     GLint bound=0;
-    if(s.textured && (features_.crisp || features_.bloom))glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
-    s.clamp_s=s.clamp_t=0;
+    if(s.textured && (features_.crisp || features_.bloom || features_.surface))glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
+    s.clamp_s=s.clamp_t=0;s.crisp=features_.crisp && !m.smooth?1:0;
     if(features_.crisp && bound) {
         GLint wrap=GL_REPEAT;
         glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,&wrap);s.clamp_s=wrap!=GL_REPEAT;
@@ -978,17 +1282,46 @@ void SceneShader::sync() {
         const auto found=s.textured && bound ? m.emission.find(GLuint(bound)) : m.emission.end();
         if(m.ui) {s.gain=m.ui_gain;if(s.gain>0)m.ui_emitted=true;}
         else if(m.emission_override>=0)s.gain=m.emission_override;
-        else if(found!=m.emission.end()) {s.gain=found->second.gain;s.mask=found->second.mask;}
+        else if(found!=m.emission.end() && found->second.glows) {s.gain=found->second.gain;s.mask=found->second.mask;}
         else if(s.additive)s.gain=additive_gain;
     }
+    if(features_.surface) {
+        // The class of this draw: -1 outside the world (the cockpit and the
+        // interface pass), the texture's class, 0 untextured or unlisted.
+        int k=-1;
+        if(m.surface_world && !m.ui) {
+            const auto found=s.textured && bound ? m.emission.find(GLuint(bound)) : m.emission.end();
+            k=found!=m.emission.end()?found->second.surface_class:SURFACE_CLASS_NONE;
+        }
+        // The metal rows wait for the user: without metal or edge named, and
+        // outside the views, they are class 0, so hold leaves craft alone.
+        if(k==SURFACE_CLASS_METAL && !m.metal_elements && m.surface_view==SURFACE_VIEW_NONE)k=SURFACE_CLASS_NONE;
+        if(k!=m.surface_written) {if(m.surface_class>=0)m.Uniform1i(m.surface_class,k);m.surface_written=k;}
+        if(m.metal_elements) {
+            // Painted metal: opaque draws only, and not a texture that glows as
+            // a whole. Its bloom mask goes to the bloom mask's unit.
+            int metal=0;
+            if(k==SURFACE_CLASS_METAL && !glIsEnabled(GL_BLEND)) {
+                const auto& record=m.emission.at(GLuint(bound));
+                if(!record.glows || record.gain<=0 || record.mask) {metal=m.metal_elements;s.unit1=record.mask;}
+            }
+            const int lit=metal && s.unit1?1:0;
+            if(metal!=m.metal_written) {m.Uniform1i(m.surface_metal,metal);m.metal_written=metal;}
+            if(lit!=m.lit_written) {m.Uniform1i(m.surface_lit,lit);m.lit_written=lit;}
+        }
+        // Layer views count fragments: every one adds, whatever its material.
+        if(m.surface_view>=SURFACE_VIEW_LAYERS) {glEnable(GL_BLEND);if(m.motion)m.Disablei(GL_BLEND,2);glBlendFunc(GL_ONE,GL_ONE);}
+    }
+    if(s.mask)s.unit1=s.mask;
     if(s==m.state)return;
-    if(features_.bloom && (s.mask!=m.state.mask || m.state.gain<0)) {
-        m.ActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,s.mask);m.ActiveTexture(GL_TEXTURE0);
+    if((features_.bloom || m.metal_elements) && (s.unit1!=m.state.unit1 || m.state.gain<0)) {
+        m.ActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,s.unit1);m.ActiveTexture(GL_TEXTURE0);
     }
     if(features_.bloom && (s.gain!=m.state.gain || s.mask!=m.state.mask)) {
         m.Uniform1f(m.emission_gain,s.gain);m.Uniform1i(m.emission_masked,s.mask?1:0);
     }
     if(s.additive!=m.state.additive)m.Uniform1i(m.additive,s.additive);
+    if(features_.crisp && s.crisp!=m.state.crisp)m.Uniform1i(m.crisp,s.crisp);
     if(s.textured!=m.state.textured)m.Uniform1i(m.textured,s.textured);
     if(s.fog!=m.state.fog)m.Uniform1i(m.fog,s.fog);
     if(s.scale!=m.state.scale)m.Uniform1f(m.scale,s.scale);
@@ -1014,7 +1347,9 @@ void blend_func(GLenum source,GLenum destination) {
 }
 void haze(const SceneShader::Haze* h) {if(active_scene)active_scene->haze(h);}
 void haze_sky(bool on) {if(active_scene)active_scene->sky(on);}
+void surface_world(bool world) {if(active_scene)active_scene->surface_world(world);}
 void emission_override(float gain) {if(active_scene)active_scene->emission_override(gain);}
+void smooth_sampling(bool on) {if(active_scene)active_scene->smooth_sampling(on);}
 void interface_emission(float gain) {
     interface_emission(gain,gain==SceneShader::hud_gain);
 }
@@ -1316,8 +1651,8 @@ void SceneTarget::finish(const int* rect,const int* scene_rect,GLuint output) {
     }
     // Submit the world while the CPU prepares the postprocess and instruments.
     if(expose)glFlush();
-    if(m.bloom_on) {m.bloom_composite(bloom_strength_,lens_flare_,scene_rect,glare_on_?glare_:nullptr);glViewport(0,0,w,h);}
-    glare_on_=false;
+    if(m.bloom_on) {m.bloom_composite(bloom_strength_,lens_flare_,scene_rect,glare_on_?glare_:nullptr,engine_glare_on_?engine_glare_:nullptr,engine_cut_);glViewport(0,0,w,h);}
+    glare_on_=false;engine_glare_on_=false;
     if(m.smaa) {
         glViewport(0,0,w,h);
         m.BindVertexArray(m.vao);
@@ -1419,15 +1754,38 @@ static const char* cast_light_fragment=
     "    }\n"
     "    colour=vec4(min(sum,vec3(limit)),1.);\n"
     "}\n";
+// A copy of the scene's depth to read while the scene is drawn: the cast light
+// and the soft smoke edges share it. False when the driver refuses it.
+bool SceneTarget::Impl::depth_texture(int w,int h,GLuint back) {
+    auto& m=*this;
+    if(m.light_w==w && m.light_h==h)return true;
+    if(m.light_depth)glDeleteTextures(1,&m.light_depth);
+    if(m.light_depth_fbo)m.DeleteFramebuffers(1,&m.light_depth_fbo);
+    m.light_depth=m.light_depth_fbo=0;m.light_w=m.light_h=0;
+    glGenTextures(1,&m.light_depth);glBindTexture(GL_TEXTURE_2D,m.light_depth);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH24_STENCIL8,w,h,0,GL_DEPTH_STENCIL,GL_UNSIGNED_INT_24_8,nullptr);
+    glBindTexture(GL_TEXTURE_2D,0);
+    m.GenFramebuffers(1,&m.light_depth_fbo);m.BindFramebuffer(GL_FRAMEBUFFER,m.light_depth_fbo);
+    m.FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,m.light_depth,0);
+    // Depth alone: a framebuffer with no colour draws and reads nothing.
+    const GLenum none=GL_NONE;m.DrawBuffers(1,&none);glReadBuffer(GL_NONE);
+    const bool complete=m.CheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+    m.BindFramebuffer(GL_FRAMEBUFFER,back);
+    if(!complete || glGetError()!=GL_NO_ERROR)return false;
+    m.light_w=w;m.light_h=h;
+    return true;
+}
 std::string SceneTarget::set_cast_light(bool on) {
     if(!on) {cast_light_=false;return {};}
     auto& m=*impl_;
     if(!m.load(true))return "a required OpenGL function is missing";
-#ifdef GPED_CORE
+#if defined(GPED_CORE) && !defined(GPED_QT_WGL)
     m.Uniform4fv=&glUniform4fv;m.Uniform3fv=&glUniform3fv;
 #else
-    m.Uniform4fv=reinterpret_cast<PFNGLUNIFORM4FVPROC>(SDL_GL_GetProcAddress("glUniform4fv"));
-    m.Uniform3fv=reinterpret_cast<PFNGLUNIFORM3FVPROC>(SDL_GL_GetProcAddress("glUniform3fv"));
+    m.Uniform4fv=reinterpret_cast<PFNGLUNIFORM4FVPROC>(gp::gl_proc("glUniform4fv"));
+    m.Uniform3fv=reinterpret_cast<PFNGLUNIFORM3FVPROC>(gp::gl_proc("glUniform3fv"));
 #endif
     if(!m.Uniform4fv || !m.Uniform3fv)return "a required OpenGL function is missing";
     if(!m.light) {
@@ -1451,6 +1809,31 @@ std::string SceneTarget::set_cast_light(bool on) {
     cast_light_=true;
     return {};
 }
+GLuint SceneTarget::copy_depth(const int rect[4]) {
+    auto& m=*impl_;
+    const GLuint scene=samples_?m.scene.framebuffer:m.resolved.framebuffer;
+    GLint bound=0,read=0,active=0,texture=0;glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&bound);
+    if(depth_refused_ || !m.resolved.framebuffer || GLuint(bound)!=scene || !m.BlitFramebuffer)return 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    m.ActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    const GLboolean scissor=glIsEnabled(GL_SCISSOR_TEST);
+    const bool ready=m.depth_texture(m.width,m.height,scene);
+    if(ready) {
+        const int x0=std::max(0,rect[0]),y0=std::max(0,rect[1]),x1=std::min(m.width,rect[2]),y1=std::min(m.height,rect[3]);
+        glDisable(GL_SCISSOR_TEST);
+        m.BindFramebuffer(GL_READ_FRAMEBUFFER,scene);m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,m.light_depth_fbo);
+        m.BlitFramebuffer(x0,y0,x1,y1,x0,y0,x1,y1,GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+        if(scissor)glEnable(GL_SCISSOR_TEST);
+    }
+    m.BindFramebuffer(GL_DRAW_FRAMEBUFFER,scene);m.BindFramebuffer(GL_READ_FRAMEBUFFER,GLuint(read));
+    glBindTexture(GL_TEXTURE_2D,GLuint(texture));m.ActiveTexture(GLenum(active));
+    if(const GLenum e=glGetError();!ready || e!=GL_NO_ERROR) {
+        std::fprintf(stderr,"[effects] Smoke edges are off: the scene's depth cannot be copied (%dx%d, %d samples, OpenGL error 0x%04x)\n",m.width,m.height,samples_,e);
+        depth_refused_=true;return 0;
+    }
+    if(!depth_reported_) {depth_reported_=true;std::fprintf(stderr,"[effects] Smoke edges: depth copy %dx%d samples=%d\n",m.width,m.height,samples_);}
+    return m.light_depth;
+}
 void SceneTarget::cast_light(const float lens[4],const float planes[2],const GLint viewport[4],const int rect[4],
                              const float (*position)[4],const float (*colour)[3],unsigned n) {
     auto& m=*impl_;
@@ -1468,24 +1851,7 @@ void SceneTarget::cast_light(const float lens[4],const float planes[2],const GLi
         cast_light_=false;
         while(glGetError()!=GL_NO_ERROR) {}
     };
-    if(m.light_w!=w || m.light_h!=h) {
-        if(m.light_depth)glDeleteTextures(1,&m.light_depth);
-        if(m.light_depth_fbo)m.DeleteFramebuffers(1,&m.light_depth_fbo);
-        m.light_depth=m.light_depth_fbo=0;m.light_w=m.light_h=0;
-        glGenTextures(1,&m.light_depth);glBindTexture(GL_TEXTURE_2D,m.light_depth);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH24_STENCIL8,w,h,0,GL_DEPTH_STENCIL,GL_UNSIGNED_INT_24_8,nullptr);
-        glBindTexture(GL_TEXTURE_2D,0);
-        m.GenFramebuffers(1,&m.light_depth_fbo);m.BindFramebuffer(GL_FRAMEBUFFER,m.light_depth_fbo);
-        m.FramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_STENCIL_ATTACHMENT,GL_TEXTURE_2D,m.light_depth,0);
-        // Depth alone: a framebuffer with no colour draws and reads nothing.
-        const GLenum none=GL_NONE;m.DrawBuffers(1,&none);glReadBuffer(GL_NONE);
-        const bool complete=m.CheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
-        m.BindFramebuffer(GL_FRAMEBUFFER,scene);
-        if(!complete || glGetError()!=GL_NO_ERROR) {fail("its depth copy is incomplete at "+std::to_string(w)+"x"+std::to_string(h));return;}
-        m.light_w=w;m.light_h=h;
-    }
+    if(!m.depth_texture(w,h,scene)) {fail("its depth copy is incomplete at "+std::to_string(w)+"x"+std::to_string(h));return;}
     // Everything the scene's draws rely on is put back afterwards.
     GLint program=0,read=0,active=0,texture=0,vao=0,box[4],port[4],buffers[3],src_rgb=0,dst_rgb=0;
     glGetIntegerv(GL_CURRENT_PROGRAM,&program);glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);

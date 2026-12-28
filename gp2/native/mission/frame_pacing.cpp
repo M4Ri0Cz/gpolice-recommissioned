@@ -1,5 +1,6 @@
 // Frame pacing and frame-time records. See frame_pacing.hpp and docs/FRAME-RATE.md.
 #include "frame_pacing.hpp"
+#include "surface.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -82,6 +83,10 @@ FrameLog::FrameLog(const std::string& path):out_(path) {
                   "shadow_casters,shadow_groups,shadow_receivers,shadow_draws,shadow_culled";
     parts_=frame_parts::enabled();
     if(out_ && parts_)for(std::size_t i=0;i<frame_parts::part_count;++i)out_<<",part_"<<frame_parts::name(frame_parts::Part(i))<<"_ms";
+    world_gpu_=surface::switches().timers;alternate_=surface::switches().alternate>0;
+    if(out_ && world_gpu_)out_<<",world_gpu_ms";
+    if(out_ && world_gpu_ && alternate_)out_<<",world_gpu_state";
+    if(out_ && alternate_)out_<<",surface_state";
     if(out_)out_<<'\n';
 }
 
@@ -104,6 +109,13 @@ void FrameLog::write(const Row& r) {
         for(const double t:r.parts)out_<<','<<t*1000;
         out_.unsetf(std::ios::floatfield);
     }
+    if(world_gpu_) {
+        out_<<',';
+        if(r.world_gpu_ms>=0)out_<<std::fixed<<std::setprecision(4)<<r.world_gpu_ms;
+        out_.unsetf(std::ios::floatfield);
+        if(alternate_) {out_<<',';if(r.world_gpu_ms>=0)out_<<r.world_gpu_state;}
+    }
+    if(alternate_)out_<<','<<r.surface_state;
     out_<<'\n';
     out_.unsetf(std::ios::floatfield);
     previous_=r.present;

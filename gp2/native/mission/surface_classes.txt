@@ -1,0 +1,1014 @@
+# Surface classes of the sequel's textures (docs/SURFACE-SHADING.md#catalogue).
+#
+# One row gives a class to one PAL TEX resource. The PAL disc keeps no
+# resource names, so a texture is named by its TEX number, as the bloom
+# catalogue names it:
+#   TEX  CLASS  REVIEW  [first-game:NAME]
+# CLASS is none, matte, metal, panes or dome (shared/surface_shading.h).
+# REVIEW is the date the user confirmed the row (YYYY-MM-DD), or
+# proposed-YYYY-MM-DD while it awaits review; proposed rows are used only
+# behind the developer switch WOJ_SURFACE. first-game:NAME says the texture is
+# the same image as G-Police's texture NAME (same palette indices and 6-bit
+# colours) and inherits its class and review date; the generator checks this
+# against G-Police's own list and evidence when they are present.
+# native/mission/surface_catalog.py resolves the rows on the disc and writes
+# native/mission/surface_catalog.inc; every texture not listed is class 0.
+# A malformed row, a repeated TEX, a TEX the disc lacks or that differs between
+# worlds, and two textures with the same image and different classes are errors.
+#
+# Stage 0 (20 December 2026) lists only the ground: the materials of the
+# compact pavement models (shape flags 0x8581, "near pavement", which the city
+# renderer draws) and of their far versions (0x8481, "far pavement", which the
+# renderer does not draw today). The sequel's dome field (TEX 2272 and its
+# frames) and its copies of G-Police's iforce grids stay class 0
+# (docs/SHADERS-DESIGN.md#brief-woj0).
+
+# Ground that is the same image as a G-Police ground tile: G-Police's class and
+# the user's date of 20 December 2026 (gp1/scripts/surface_classes.txt).
+5981   matte  2026-12-20           first-game:road0001   # 32x32, near pavement in 40 worlds
+5982   matte  2026-12-20           first-game:road0002   # 32x32, near pavement in 40 worlds
+5983   matte  2026-12-20           first-game:road0006   # 32x32, near pavement in 40 worlds
+6039   matte  2026-12-20           first-game:smal0001   # 32x32, far pavement only
+6043   matte  2026-12-20           first-game:road0013   # 32x32, near pavement in 19 worlds
+6044   matte  2026-12-20           first-game:road0000   # 32x32, near pavement in 37 worlds
+6045   matte  2026-12-20           first-game:road0008   # 32x32, near pavement in 19 worlds
+6046   matte  2026-12-20           first-game:road0011   # 32x32, near pavement in 19 worlds
+6047   matte  2026-12-20           first-game:road0007   # 32x32, near pavement in 19 worlds
+6048   matte  2026-12-20           first-game:road0010   # 32x32, near pavement in 37 worlds
+6049   matte  2026-12-20           first-game:road0009   # 32x32, near pavement in 37 worlds
+6050   matte  2026-12-20           first-game:road0012   # 32x32, near pavement in 37 worlds
+6051   matte  2026-12-20           first-game:smal0004   # 32x32, far pavement only
+6052   matte  2026-12-20           first-game:smal0003   # 32x32, far pavement only
+6053   matte  2026-12-20           first-game:smal0005   # 32x32, far pavement only
+6077   matte  2026-12-20           first-game:road0018   # 32x32, near pavement in 37 worlds
+6078   matte  2026-12-20           first-game:road0023   # 32x32, near pavement in 37 worlds
+6079   matte  2026-12-20           first-game:smal0011   # 32x32, far pavement only
+6080   matte  2026-12-20           first-game:smal0012   # 32x32, far pavement only
+6090   matte  2026-12-20           first-game:road0022   # 32x32, near pavement in 37 worlds
+6091   matte  2026-12-20           first-game:smal0013   # 32x32, far pavement only
+6097   matte  2026-12-20           first-game:smal0002   # 32x32, far pavement only
+6102   matte  2026-12-20           first-game:smal0014   # 32x32, far pavement only
+6103   matte  2026-12-20           first-game:smal0015   # 32x32, far pavement only
+6109   matte  2026-12-20           first-game:smal0017   # 32x32, far pavement only
+6114   matte  2026-12-20           first-game:road0016   # 32x32, near pavement in 37 worlds
+6115   matte  2026-12-20           first-game:road0039   # 32x32, near pavement in 37 worlds
+6116   matte  2026-12-20           first-game:smal0000   # 32x32, far pavement only
+6117   matte  2026-12-20           first-game:smal0024   # 32x32, far pavement only
+6127   matte  2026-12-20           first-game:road0033   # 32x32, near pavement in 37 worlds
+6128   matte  2026-12-20           first-game:road0032   # 32x32, near pavement in 37 worlds
+6129   matte  2026-12-20           first-game:road0024   # 32x32, near pavement in 37 worlds
+6130   matte  2026-12-20           first-game:road0025   # 32x32, near pavement in 37 worlds
+6131   matte  2026-12-20           first-game:road0028   # 32x32, near pavement in 37 worlds
+6132   matte  2026-12-20           first-game:road0027   # 32x32, near pavement in 37 worlds
+6133   matte  2026-12-20           first-game:road0026   # 32x32, near pavement in 37 worlds
+6134   matte  2026-12-20           first-game:road0036   # 32x32, near pavement in 37 worlds
+6135   matte  2026-12-20           first-game:road0035   # 32x32, near pavement in 37 worlds
+6136   matte  2026-12-20           first-game:road0034   # 32x32, near pavement in 37 worlds
+6137   matte  2026-12-20           first-game:road0005   # 32x32, near pavement in 37 worlds
+6138   matte  2026-12-20           first-game:smal0022   # 32x32, far pavement only
+6139   matte  2026-12-20           first-game:smal0021   # 32x32, far pavement only
+6140   matte  2026-12-20           first-game:smal0018   # 32x32, far pavement only
+6141   matte  2026-12-20           first-game:smal0019   # 32x32, far pavement only
+6174   matte  2026-12-20           first-game:road0038   # 32x32, near pavement in 37 worlds
+6175   matte  2026-12-20           first-game:road0037   # 32x32, near pavement in 37 worlds
+6176   matte  2026-12-20           first-game:road0017   # 32x32, near pavement in 37 worlds
+6177   matte  2026-12-20           first-game:road0030   # 32x32, near pavement in 37 worlds
+6178   matte  2026-12-20           first-game:road0029   # 32x32, near pavement in 37 worlds
+6179   matte  2026-12-20           first-game:road0031   # 32x32, near pavement in 37 worlds
+6180   matte  2026-12-20           first-game:smal0020   # 32x32, far pavement only
+6181   matte  2026-12-20           first-game:smal0023   # 32x32, far pavement only
+7704   matte  2026-12-20           first-game:roadr008   # 32x32, near pavement in 1 worlds
+7750   matte  2026-12-20           first-game:roadr006   # 32x32, near pavement in 13 worlds
+7751   matte  2026-12-20           first-game:smalr002   # 32x32, far pavement only
+7758   matte  2026-12-20           first-game:roadr022   # 32x32, near pavement in 12 worlds
+7759   matte  2026-12-20           first-game:roadr023   # 32x32, near pavement in 13 worlds
+7760   matte  2026-12-20           first-game:smalr014   # 32x32, far pavement only
+7761   matte  2026-12-20           first-game:smalr015   # 32x32, far pavement only
+7792   matte  2026-12-20           first-game:roadr036   # 32x32, near pavement in 13 worlds
+7793   matte  2026-12-20           first-game:roadr035   # 32x32, near pavement in 13 worlds
+7794   matte  2026-12-20           first-game:roadr034   # 32x32, near pavement in 13 worlds
+7799   matte  2026-12-20           first-game:roadr028   # 32x32, near pavement in 13 worlds
+7800   matte  2026-12-20           first-game:roadr027   # 32x32, near pavement in 13 worlds
+7801   matte  2026-12-20           first-game:roadr026   # 32x32, near pavement in 13 worlds
+7803   matte  2026-12-20           first-game:smalr022   # 32x32, far pavement only
+7836   matte  2026-12-20           first-game:roadr038   # 32x32, near pavement in 13 worlds
+7837   matte  2026-12-20           first-game:roadr037   # 32x32, near pavement in 13 worlds
+7838   matte  2026-12-20           first-game:roadr017   # 32x32, near pavement in 13 worlds
+7839   matte  2026-12-20           first-game:roadr030   # 32x32, near pavement in 13 worlds
+7840   matte  2026-12-20           first-game:roadr029   # 32x32, near pavement in 13 worlds
+7841   matte  2026-12-20           first-game:roadr031   # 32x32, near pavement in 13 worlds
+7842   matte  2026-12-20           first-game:smalr020   # 32x32, far pavement only
+7843   matte  2026-12-20           first-game:smalr023   # 32x32, far pavement only
+
+# The sequel's own ground textures, proposed as matte on 20 December 2026 from
+# the contact sheet (surface_catalog.py --sheet); the user has not reviewed them.
+6035   matte  proposed-2026-12-20                        # 64x64, near pavement in 39 worlds
+6199   matte  proposed-2026-12-20                        # 64x64, near pavement in 34 worlds
+6200   matte  proposed-2026-12-20                        # 64x64, near pavement in 34 worlds
+6201   matte  proposed-2026-12-20                        # 64x64, near pavement in 34 worlds
+6202   matte  proposed-2026-12-20                        # 64x64, near pavement in 34 worlds
+6741   matte  proposed-2026-12-20                        # 64x64, near pavement in 6 worlds
+6745   matte  proposed-2026-12-20                        # 64x64, near pavement in 6 worlds
+7085   matte  proposed-2026-12-20                        # 64x64, near pavement in 3 worlds
+7086   matte  proposed-2026-12-20                        # 64x64, near pavement in 3 worlds
+7087   matte  proposed-2026-12-20                        # 64x64, near pavement in 3 worlds
+7088   matte  proposed-2026-12-20                        # 64x64, near pavement in 3 worlds
+7693   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7694   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7695   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7703   matte  proposed-2026-12-20                        # 32x32, near pavement in 1 worlds
+7705   matte  proposed-2026-12-20                        # 32x32, near pavement in 1 worlds
+7706   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7707   matte  proposed-2026-12-20                        # 32x32, near pavement in 1 worlds
+7708   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7709   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7710   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7711   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7712   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7713   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7737   matte  proposed-2026-12-20                        # 32x32, near pavement in 1 worlds
+7738   matte  proposed-2026-12-20                        # 32x32, near pavement in 12 worlds
+7739   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7740   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7762   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7774   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7779   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7780   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7781   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7782   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7795   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7796   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7797   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7798   matte  proposed-2026-12-20                        # 32x32, near pavement in 13 worlds
+7802   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7804   matte  proposed-2026-12-20                        # 32x32, far pavement only
+7805   matte  proposed-2026-12-20                        # 32x32, far pavement only
+9587   matte  proposed-2026-12-20                        # 16x16, near pavement in 2 worlds
+9588   matte  proposed-2026-12-20                        # 16x16, far pavement only
+
+# Stage 2 (22 December 2026): the textures of the city's placed models, which the
+# hold element of the map light steps (docs/SURFACE-SHADING.md#hold). Read from
+# every urban world's placed models (not pavement), ordered by face count; the
+# 216 most used cover 95 per cent of city model faces. Those that are the same
+# image as a confirmed G-Police row inherit it:
+7196   matte  2026-12-20           first-game:cwallb0    # 64x32, 66 faces on 5 city models in 2 worlds
+# The sequel's own, proposed from a contact sheet (stills under the root
+# .local/surface-review-20261220/woj-classes/): walls, roofs, rock and
+# hazard markings as matte, tower and office facades with windows as panes.
+# Signs, lights, glass, emblems and lettering stay class 0 and are not listed,
+# as is the rest of the tail (305 textures, under 5 per cent of faces).
+5995   matte  proposed-2026-12-22                       # 64x64, 2984 faces on 58 city models in 35 worlds
+5993   matte  proposed-2026-12-22                       # 64x64, 2071 faces on 54 city models in 35 worlds
+5994   matte  proposed-2026-12-22                       # 64x64, 1814 faces on 25 city models in 32 worlds
+5967   matte  proposed-2026-12-22                       # 32x32, 1692 faces on 17 city models in 27 worlds
+6532   matte  proposed-2026-12-22                       # 64x64, 1615 faces on 17 city models in 32 worlds
+5990   matte  proposed-2026-12-22                       # 64x64, 1608 faces on 37 city models in 32 worlds
+6212   matte  proposed-2026-12-22                       # 64x64, 1529 faces on 10 city models in 26 worlds
+6362   matte  proposed-2026-12-22                       # 32x32, 1526 faces on 54 city models in 31 worlds
+7101   matte  proposed-2026-12-22                       # 64x64, 1513 faces on 54 city models in 14 worlds
+5991   matte  proposed-2026-12-22                       # 64x64, 1302 faces on 27 city models in 32 worlds
+6358   matte  proposed-2026-12-22                       # 64x64, 1213 faces on 40 city models in 32 worlds
+7099   matte  proposed-2026-12-22                       # 64x64, 1116 faces on 52 city models in 14 worlds
+6354   matte  proposed-2026-12-22                       # 64x64, 1076 faces on 24 city models in 34 worlds
+6218   matte  proposed-2026-12-22                       # 64x64, 1062 faces on 30 city models in 31 worlds
+5968   matte  proposed-2026-12-22                       # 64x32, 1046 faces on 17 city models in 27 worlds
+5966   matte  proposed-2026-12-22                       # 64x32, 982 faces on 18 city models in 27 worlds
+6673   matte  proposed-2026-12-22                       # 64x64, 947 faces on 19 city models in 31 worlds
+7097   matte  proposed-2026-12-22                       # 64x64, 900 faces on 49 city models in 14 worlds
+7860   matte  proposed-2026-12-22                       # 64x64, 868 faces on 44 city models in 12 worlds
+5954   matte  proposed-2026-12-22                       # 64x32, 836 faces on 10 city models in 27 worlds
+6236   matte  proposed-2026-12-22                       # 64x64, 836 faces on 8 city models in 28 worlds
+7098   matte  proposed-2026-12-22                       # 64x64, 818 faces on 47 city models in 14 worlds
+4086   matte  proposed-2026-12-22                       # 64x64, 815 faces on 14 city models in 20 worlds
+6577   panes  proposed-2026-12-22                       # 64x64, 810 faces on 8 city models in 14 worlds
+6359   matte  proposed-2026-12-22                       # 64x64, 794 faces on 40 city models in 31 worlds
+7147   matte  proposed-2026-12-22                       # 64x64, 794 faces on 45 city models in 14 worlds
+6671   matte  proposed-2026-12-22                       # 64x64, 778 faces on 19 city models in 31 worlds
+6847   matte  proposed-2026-12-22                       # 64x64, 766 faces on 6 city models in 13 worlds
+6211   matte  proposed-2026-12-22                       # 64x64, 761 faces on 25 city models in 33 worlds
+7100   matte  proposed-2026-12-22                       # 64x64, 753 faces on 43 city models in 14 worlds
+7102   matte  proposed-2026-12-22                       # 64x64, 694 faces on 49 city models in 14 worlds
+6390   matte  proposed-2026-12-22                       # 64x64, 672 faces on 28 city models in 32 worlds
+6234   matte  proposed-2026-12-22                       # 64x64, 667 faces on 6 city models in 25 worlds
+6389   matte  proposed-2026-12-22                       # 64x64, 651 faces on 28 city models in 24 worlds
+6670   matte  proposed-2026-12-22                       # 64x64, 630 faces on 10 city models in 31 worlds
+7144   matte  proposed-2026-12-22                       # 64x64, 622 faces on 47 city models in 13 worlds
+6672   matte  proposed-2026-12-22                       # 64x64, 621 faces on 16 city models in 31 worlds
+6353   panes  proposed-2026-12-22                       # 64x64, 617 faces on 22 city models in 27 worlds
+6216   matte  proposed-2026-12-22                       # 64x64, 604 faces on 21 city models in 22 worlds
+7145   matte  proposed-2026-12-22                       # 64x64, 601 faces on 47 city models in 11 worlds
+7103   matte  proposed-2026-12-22                       # 64x64, 595 faces on 46 city models in 14 worlds
+6248   matte  proposed-2026-12-22                       # 64x64, 593 faces on 25 city models in 27 worlds
+5992   matte  proposed-2026-12-22                       # 64x64, 591 faces on 23 city models in 31 worlds
+7157   matte  proposed-2026-12-22                       # 64x64, 563 faces on 38 city models in 11 worlds
+6530   matte  proposed-2026-12-22                       # 64x64, 560 faces on 23 city models in 34 worlds
+8140   matte  proposed-2026-12-22                       # 64x64, 550 faces on 8 city models in 5 worlds
+6357   matte  proposed-2026-12-22                       # 64x64, 544 faces on 28 city models in 30 worlds
+6667   matte  proposed-2026-12-22                       # 64x64, 531 faces on 12 city models in 31 worlds
+7151   matte  proposed-2026-12-22                       # 64x64, 531 faces on 41 city models in 11 worlds
+5953   matte  proposed-2026-12-22                       # 64x32, 528 faces on 7 city models in 27 worlds
+6703   matte  proposed-2026-12-22                       # 64x64, 522 faces on 6 city models in 9 worlds
+7577   matte  proposed-2026-12-22                       # 64x64, 522 faces on 16 city models in 12 worlds
+6232   matte  proposed-2026-12-22                       # 64x64, 511 faces on 8 city models in 28 worlds
+7143   matte  proposed-2026-12-22                       # 64x64, 508 faces on 43 city models in 13 worlds
+6531   matte  proposed-2026-12-22                       # 64x64, 466 faces on 21 city models in 34 worlds
+6388   panes  proposed-2026-12-22                       # 64x64, 463 faces on 24 city models in 28 worlds
+5952   matte  proposed-2026-12-22                       # 64x32, 448 faces on 4 city models in 26 worlds
+5996   panes  proposed-2026-12-22                       # 64x64, 448 faces on 22 city models in 32 worlds
+6861   matte  proposed-2026-12-22                       # 64x64, 444 faces on 3 city models in 7 worlds
+6235   matte  proposed-2026-12-22                       # 64x64, 439 faces on 6 city models in 25 worlds
+4050   matte  proposed-2026-12-22                       # 64x64, 427 faces on 13 city models in 12 worlds
+5768   matte  proposed-2026-12-22                       # 64x64, 426 faces on 26 city models in 23 worlds
+6669   matte  proposed-2026-12-22                       # 64x64, 425 faces on 8 city models in 31 worlds
+6668   matte  proposed-2026-12-22                       # 64x64, 405 faces on 13 city models in 31 worlds
+6848   matte  proposed-2026-12-22                       # 64x64, 399 faces on 5 city models in 13 worlds
+7568   matte  proposed-2026-12-22                       # 64x64, 396 faces on 4 city models in 3 worlds
+6213   matte  proposed-2026-12-22                       # 64x64, 394 faces on 10 city models in 24 worlds
+7152   matte  proposed-2026-12-22                       # 64x64, 363 faces on 38 city models in 13 worlds
+7154   matte  proposed-2026-12-22                       # 64x64, 350 faces on 40 city models in 13 worlds
+6644   matte  proposed-2026-12-22                       # 64x64, 348 faces on 11 city models in 24 worlds
+7146   matte  proposed-2026-12-22                       # 64x64, 346 faces on 34 city models in 11 worlds
+7149   matte  proposed-2026-12-22                       # 64x64, 344 faces on 36 city models in 13 worlds
+7155   matte  proposed-2026-12-22                       # 64x64, 322 faces on 39 city models in 11 worlds
+5770   matte  proposed-2026-12-22                       # 64x64, 308 faces on 10 city models in 20 worlds
+6650   matte  proposed-2026-12-22                       # 64x64, 307 faces on 12 city models in 29 worlds
+7148   matte  proposed-2026-12-22                       # 64x64, 305 faces on 37 city models in 13 worlds
+6859   matte  proposed-2026-12-22                       # 64x64, 300 faces on 2 city models in 7 worlds
+7156   matte  proposed-2026-12-22                       # 64x64, 298 faces on 36 city models in 11 worlds
+5951   matte  proposed-2026-12-22                       # 64x32, 296 faces on 2 city models in 26 worlds
+6233   matte  proposed-2026-12-22                       # 64x64, 295 faces on 13 city models in 24 worlds
+7124   matte  proposed-2026-12-22                       # 64x64, 293 faces on 8 city models in 12 worlds
+4049   matte  proposed-2026-12-22                       # 64x64, 291 faces on 13 city models in 12 worlds
+7118   matte  proposed-2026-12-22                       # 64x64, 289 faces on 7 city models in 12 worlds
+6867   matte  proposed-2026-12-22                       # 64x64, 288 faces on 11 city models in 10 worlds
+7153   matte  proposed-2026-12-22                       # 64x64, 279 faces on 35 city models in 13 worlds
+7150   matte  proposed-2026-12-22                       # 64x64, 262 faces on 34 city models in 13 worlds
+6250   matte  proposed-2026-12-22                       # 64x64, 254 faces on 16 city models in 21 worlds
+7123   matte  proposed-2026-12-22                       # 64x64, 252 faces on 7 city models in 12 worlds
+4047   matte  proposed-2026-12-22                       # 64x64, 249 faces on 12 city models in 12 worlds
+6383   matte  proposed-2026-12-22                       # 64x64, 247 faces on 11 city models in 25 worlds
+7190   matte  proposed-2026-12-22                       # 64x64, 246 faces on 28 city models in 11 worlds
+7125   matte  proposed-2026-12-22                       # 64x64, 244 faces on 8 city models in 12 worlds
+4048   matte  proposed-2026-12-22                       # 64x64, 238 faces on 12 city models in 12 worlds
+6582   panes  proposed-2026-12-22                       # 64x64, 236 faces on 19 city models in 25 worlds
+7142   matte  proposed-2026-12-22                       # 64x64, 235 faces on 27 city models in 11 worlds
+6767   matte  proposed-2026-12-22                       # 64x64, 234 faces on 13 city models in 27 worlds
+6579   panes  proposed-2026-12-22                       # 64x64, 229 faces on 16 city models in 31 worlds
+7863   panes  proposed-2026-12-22                       # 64x64, 229 faces on 8 city models in 5 worlds
+7121   matte  proposed-2026-12-22                       # 64x64, 228 faces on 8 city models in 12 worlds
+7412   matte  proposed-2026-12-22                       # 64x32, 228 faces on 4 city models in 4 worlds
+6387   matte  proposed-2026-12-22                       # 64x64, 225 faces on 6 city models in 15 worlds
+6834   matte  proposed-2026-12-22                       # 64x64, 222 faces on 6 city models in 8 worlds
+7289   panes  proposed-2026-12-22                       # 64x64, 222 faces on 5 city models in 5 worlds
+6595   matte  proposed-2026-12-22                       # 64x64, 210 faces on 10 city models in 16 worlds
+6772   matte  proposed-2026-12-22                       # 64x64, 210 faces on 2 city models in 5 worlds
+6836   matte  proposed-2026-12-22                       # 64x64, 206 faces on 6 city models in 8 worlds
+5767   panes  proposed-2026-12-22                       # 64x64, 203 faces on 14 city models in 20 worlds
+6385   panes  proposed-2026-12-22                       # 64x64, 194 faces on 9 city models in 16 worlds
+6528   panes  proposed-2026-12-22                       # 64x64, 190 faces on 12 city models in 20 worlds
+6361   matte  proposed-2026-12-22                       # 64x64, 187 faces on 12 city models in 20 worlds
+6360   matte  proposed-2026-12-22                       # 64x64, 185 faces on 14 city models in 22 worlds
+6869   matte  proposed-2026-12-22                       # 32x32, 181 faces on 6 city models in 18 worlds
+6632   matte  proposed-2026-12-22                       # 64x64, 173 faces on 9 city models in 16 worlds
+6384   panes  proposed-2026-12-22                       # 64x64, 171 faces on 9 city models in 16 worlds
+7864   panes  proposed-2026-12-22                       # 64x64, 169 faces on 9 city models in 5 worlds
+7122   matte  proposed-2026-12-22                       # 64x64, 165 faces on 8 city models in 12 worlds
+7120   matte  proposed-2026-12-22                       # 64x64, 164 faces on 9 city models in 12 worlds
+6774   matte  proposed-2026-12-22                       # 64x64, 160 faces on 2 city models in 5 worlds
+6789   matte  proposed-2026-12-22                       # 64x64, 160 faces on 2 city models in 18 worlds
+7119   matte  proposed-2026-12-22                       # 64x64, 159 faces on 7 city models in 12 worlds
+5861   matte  proposed-2026-12-22                       # 32x32, 156 faces on 4 city models in 4 worlds
+6862   matte  proposed-2026-12-22                       # 64x64, 156 faces on 2 city models in 7 worlds
+7064   matte  proposed-2026-12-22                       # 64x32, 156 faces on 2 city models in 6 worlds
+6258   matte  proposed-2026-12-22                       # 64x64, 150 faces on 4 city models in 11 worlds
+5769   matte  proposed-2026-12-22                       # 64x64, 143 faces on 15 city models in 23 worlds
+6773   matte  proposed-2026-12-22                       # 64x64, 140 faces on 2 city models in 5 worlds
+6835   matte  proposed-2026-12-22                       # 64x32, 140 faces on 5 city models in 8 worlds
+7878   matte  proposed-2026-12-22                       # 64x32, 140 faces on 7 city models in 6 worlds
+7866   panes  proposed-2026-12-22                       # 64x64, 136 faces on 7 city models in 5 worlds
+6901   matte  proposed-2026-12-22                       # 64x64, 134 faces on 2 city models in 11 worlds
+6580   panes  proposed-2026-12-22                       # 64x64, 133 faces on 15 city models in 20 worlds
+6645   matte  proposed-2026-12-22                       # 64x64, 133 faces on 15 city models in 27 worlds
+5853   panes  proposed-2026-12-22                       # 64x64, 128 faces on 2 city models in 4 worlds
+5856   panes  proposed-2026-12-22                       # 64x64, 124 faces on 2 city models in 4 worlds
+6870   panes  proposed-2026-12-22                       # 64x64, 122 faces on 7 city models in 12 worlds
+6902   matte  proposed-2026-12-22                       # 64x64, 120 faces on 2 city models in 11 worlds
+6701   matte  proposed-2026-12-22                       # 64x64, 118 faces on 5 city models in 9 worlds
+6871   matte  proposed-2026-12-22                       # 64x64, 115 faces on 10 city models in 12 worlds
+6757   panes  proposed-2026-12-22                       # 64x64, 114 faces on 12 city models in 26 worlds
+6249   panes  proposed-2026-12-22                       # 64x64, 111 faces on 6 city models in 17 worlds
+6705   matte  proposed-2026-12-22                       # 64x64, 109 faces on 5 city models in 9 worlds
+6578   panes  proposed-2026-12-22                       # 64x64, 108 faces on 13 city models in 20 worlds
+6949   matte  proposed-2026-12-22                       # 64x32, 107 faces on 5 city models in 3 worlds
+6237   matte  proposed-2026-12-22                       # 64x64, 100 faces on 6 city models in 17 worlds
+5857   panes  proposed-2026-12-22                       # 64x64, 96 faces on 2 city models in 4 worlds
+5852   panes  proposed-2026-12-22                       # 64x64, 92 faces on 2 city models in 4 worlds
+6702   matte  proposed-2026-12-22                       # 64x64, 92 faces on 6 city models in 9 worlds
+6794   matte  proposed-2026-12-22                       # 64x64, 90 faces on 1 city models in 18 worlds
+7865   matte  proposed-2026-12-22                       # 64x64, 90 faces on 5 city models in 5 worlds
+5865   matte  proposed-2026-12-22                       # 32x32, 84 faces on 3 city models in 4 worlds
+6907   matte  proposed-2026-12-22                       # 64x64, 84 faces on 1 city models in 7 worlds
+6908   matte  proposed-2026-12-22                       # 32x16, 84 faces on 1 city models in 7 worlds
+6911   panes  proposed-2026-12-22                       # 64x64, 84 faces on 1 city models in 7 worlds
+5855   matte  proposed-2026-12-22                       # 64x64, 80 faces on 2 city models in 4 worlds
+8286   matte  proposed-2026-12-22                       # 64x32, 74 faces on 5 city models in 3 worlds
+6633   matte  proposed-2026-12-22                       # 64x64, 73 faces on 7 city models in 16 worlds
+5854   panes  proposed-2026-12-22                       # 64x64, 72 faces on 2 city models in 4 worlds
+5965   matte  proposed-2026-12-22                       # 64x64, 72 faces on 2 city models in 14 worlds
+6860   matte  proposed-2026-12-22                       # 64x32, 72 faces on 2 city models in 7 worlds
+5867   matte  proposed-2026-12-22                       # 32x32, 68 faces on 4 city models in 4 worlds
+7224   matte  proposed-2026-12-22                       # 64x64, 68 faces on 2 city models in 9 worlds
+8168   panes  proposed-2026-12-22                       # 64x64, 68 faces on 5 city models in 6 worlds
+8190   panes  proposed-2026-12-22                       # 64x64, 68 faces on 3 city models in 4 worlds
+6656   matte  proposed-2026-12-22                       # 64x64, 62 faces on 2 city models in 14 worlds
+7942   panes  proposed-2026-12-22                       # 64x64, 61 faces on 2 city models in 3 worlds
+5863   matte  proposed-2026-12-22                       # 32x32, 60 faces on 3 city models in 4 worlds
+6355   matte  proposed-2026-12-22                       # 64x64, 60 faces on 6 city models in 14 worlds
+7059   matte  proposed-2026-12-22                       # 64x16, 60 faces on 1 city models in 6 worlds
+6853   matte  proposed-2026-12-22                       # 64x32, 58 faces on 5 city models in 14 worlds
+8275   matte  proposed-2026-12-22                       # 64x64, 58 faces on 2 city models in 2 worlds
+6948   matte  proposed-2026-12-22                       # 64x64, 57 faces on 4 city models in 3 worlds
+6909   matte  proposed-2026-12-22                       # 64x64, 56 faces on 1 city models in 7 worlds
+7282   matte  proposed-2026-12-22                       # 64x64, 53 faces on 5 city models in 5 worlds
+7867   matte  proposed-2026-12-22                       # 64x64, 53 faces on 4 city models in 5 worlds
+6386   matte  proposed-2026-12-22                       # 64x64, 51 faces on 6 city models in 15 worlds
+8291   matte  proposed-2026-12-22                       # 32x32, 51 faces on 3 city models in 3 worlds
+6766   matte  proposed-2026-12-22                       # 64x64, 50 faces on 8 city models in 19 worlds
+8142   matte  proposed-2026-12-22                       # 64x64, 50 faces on 2 city models in 5 worlds
+8276   matte  proposed-2026-12-22                       # 64x64, 50 faces on 2 city models in 2 worlds
+# Copies of the rows above in other worlds' resources (the same image), given the same class:
+5849   matte  proposed-2026-12-22                       # 64x64, 24 faces; the same image as TEX 6361
+5850   panes  proposed-2026-12-22                       # 64x64, 24 faces; the same image as TEX 6757
+5851   panes  proposed-2026-12-22                       # 64x64, 24 faces; the same image as TEX 5996
+5858   matte  proposed-2026-12-22                       # 64x64, 16 faces; the same image as TEX 5992
+5859   matte  proposed-2026-12-22                       # 64x64, 40 faces; the same image as TEX 6358
+5860   matte  proposed-2026-12-22                       # 64x64, 36 faces; the same image as TEX 6359
+5862   matte  proposed-2026-12-22                       # 64x64, 24 faces; the same image as TEX 6360
+5917   panes  proposed-2026-12-22                       # 64x64, 8 faces; the same image as TEX 6249
+5918   matte  proposed-2026-12-22                       # 64x64, 8 faces; the same image as TEX 6237
+5919   matte  proposed-2026-12-22                       # 64x64, 4 faces; the same image as TEX 6386
+5920   matte  proposed-2026-12-22                       # 64x64, 8 faces; the same image as TEX 6387
+5921   matte  proposed-2026-12-22                       # 64x64, 8 faces; the same image as TEX 6216
+5922   matte  proposed-2026-12-22                       # 64x64, 16 faces; the same image as TEX 6250
+5923   matte  proposed-2026-12-22                       # 64x64, 8 faces; the same image as TEX 6211
+5924   matte  proposed-2026-12-22                       # 64x64, 4 faces; the same image as TEX 5769
+5925   panes  proposed-2026-12-22                       # 64x64, 12 faces; the same image as TEX 5767
+5926   matte  proposed-2026-12-22                       # 64x64, 12 faces; the same image as TEX 6233
+5945   matte  proposed-2026-12-22                       # 64x64, 40 faces; the same image as TEX 6218
+5946   matte  proposed-2026-12-22                       # 64x64, 16 faces; the same image as TEX 6766
+7008   panes  proposed-2026-12-22                       # 64x64, 12 faces; the same image as TEX 5857
+7009   matte  proposed-2026-12-22                       # 64x64, 14 faces; the same image as TEX 5855
+7010   panes  proposed-2026-12-22                       # 64x64, 14 faces; the same image as TEX 5854
+7011   panes  proposed-2026-12-22                       # 64x64, 9 faces; the same image as TEX 5852
+7012   matte  proposed-2026-12-22                       # 64x64, 7 faces; the same image as TEX 6361
+7013   matte  proposed-2026-12-22                       # 64x64, 5 faces; the same image as TEX 6360
+7014   matte  proposed-2026-12-22                       # 64x64, 4 faces; the same image as TEX 6211
+7015   matte  proposed-2026-12-22                       # 64x64, 8 faces; the same image as TEX 6216
+7032   panes  proposed-2026-12-22                       # 64x64, 6 faces; the same image as TEX 5856
+7033   matte  proposed-2026-12-22                       # 64x64, 9 faces; the same image as TEX 5994
+7034   matte  proposed-2026-12-22                       # 64x64, 12 faces; the same image as TEX 5991
+7035   panes  proposed-2026-12-22                       # 64x64, 8 faces; the same image as TEX 5996
+7036   matte  proposed-2026-12-22                       # 64x64, 7 faces; the same image as TEX 5990
+7037   matte  proposed-2026-12-22                       # 64x64, 3 faces; the same image as TEX 6645
+7038   matte  proposed-2026-12-22                       # 64x64, 6 faces; the same image as TEX 5992
+7039   matte  proposed-2026-12-22                       # 64x64, 2 faces; the same image as TEX 6767
+7971   matte  proposed-2026-12-22                       # 64x32, 8 faces; the same image as TEX 7196
+
+# Painted metal on craft, vehicles and walkers (stage 3, 22 December 2026): proposed for the user to confirm.
+283    metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police hvside8
+284    metal  proposed-2026-12-22           # 16x16, craft and vehicle models, same image as G-Police hvside13
+285    metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police hvside15
+286    metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police hvside5
+287    metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police hvside1
+288    metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police hvside2
+289    metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police hvside17
+290    metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police hvside3
+291    metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police hvside4
+292    metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police hvside9
+293    metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police hvside2a
+294    metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police hvside16
+295    metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police hvside19
+296    metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police hvside7
+297    metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police hvside6a
+299    metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police hvside18
+300    metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police hvside6
+391    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+413    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+415    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+416    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+417    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+418    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+419    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+420    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+421    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+423    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+425    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+426    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+427    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+428    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+429    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+430    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+431    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+432    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+433    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+434    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+435    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+436    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+437    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+438    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+439    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+440    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+441    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+513    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+517    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+518    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+520    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+521    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+522    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+523    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+525    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+526    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+527    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+653    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+654    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+655    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+656    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+657    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+658    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+659    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+661    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+662    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+663    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+664    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+665    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+666    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+667    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+668    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+669    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+670    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+671    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+672    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+673    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+674    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+676    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+677    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+678    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+679    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+680    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+681    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+682    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+683    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+684    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+685    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+785    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+788    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+789    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+790    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+791    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+792    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+793    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+794    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+795    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+796    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+797    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+798    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+799    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+800    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+801    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+802    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+803    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+804    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+806    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+807    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+808    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+809    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+810    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+811    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+812    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+813    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+814    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+816    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+817    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+818    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+819    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+820    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+824    metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+825    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+826    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+958    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+959    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+960    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+962    metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+964    metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+965    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+966    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+967    metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+970    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+971    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+972    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+974    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+975    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+980    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+981    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+982    metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+983    metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1091   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+1092   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1093   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1094   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1095   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1096   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+1097   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+1098   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+1099   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1100   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+1101   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+1102   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1103   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1104   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+1105   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+1734   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+1735   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+1736   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+1737   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+1846   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police pftankc0
+1850   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police pftankd0
+1853   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+1908   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police plocarc0
+1909   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police plocara0
+1910   metal  proposed-2026-12-22           # 16x16, craft and vehicle models, same image as G-Police plocard0
+1911   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police plocarf0
+1912   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police plocarb0
+1913   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police plocare0
+1998   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police idroidh0
+2001   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police idroidc0
+2004   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police iblmpd0
+2005   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police iblmpf0
+2006   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police idroidd0
+2007   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police iair40
+2035   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police idroidc1
+2039   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police idroidd1
+2194   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2195   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2196   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2200   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2201   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2218   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2219   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2220   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2221   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2222   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2228   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2229   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2230   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2231   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2232   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2240   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2241   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2242   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2243   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2244   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2250   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2253   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2255   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2257   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2403   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2404   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2405   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2406   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2407   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2409   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2425   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2473   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+2474   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+2480   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+2483   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police apca01
+2484   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police apcc01
+2491   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police rvnk0
+2509   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police idroidg0
+2512   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police igun5a0
+2513   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police idroidf0
+2518   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2519   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police igun5d0
+2520   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2521   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2535   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2536   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2537   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2544   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2550   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2551   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2552   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2564   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2573   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2581   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2589   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2592   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2593   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2594   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2601   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2602   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2603   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2614   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2625   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2626   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2627   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2640   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police itraka0
+2641   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police itrakb0
+2687   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police infytrf0
+2688   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police infytrb0
+2689   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police infytre0
+2700   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police rmccd0
+2701   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police hfltbdf0
+2703   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police rscanf1
+2704   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police rscang1
+2705   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police rscand1
+2706   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police rscana1
+2707   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police rscanc1
+2708   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police rscanb1
+2731   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2732   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2733   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2735   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2736   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2738   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+2739   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2740   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2741   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2742   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2766   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police rmcbka5
+2767   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police rmcbkf5
+2792   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2834   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police apcr01
+2835   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police apce01
+2836   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police apct01
+2837   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police apcf01
+2838   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police apcg01
+2839   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police apcs01
+2840   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police apcb01
+2841   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+2862   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police tskgbta1
+2864   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police tskgbtk1
+2865   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police tskgbtg1
+2871   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police tskgbth1
+2872   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police tskgbtl1
+2877   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police tskgbtp1
+2878   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police tskgbtt1
+2941   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2942   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2943   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2944   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+2945   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2946   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2947   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2948   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+2958   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+2959   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2960   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2965   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+2966   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+2967   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+3108   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police hvside12
+3109   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police hvside10
+3110   metal  proposed-2026-12-22           # 16x16, craft and vehicle models, same image as G-Police hvside6b
+3112   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police hvside20
+3113   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police hvside21
+3114   metal  proposed-2026-12-22           # 16x16, craft and vehicle models, same image as G-Police hvside22
+3115   metal  proposed-2026-12-22           # 16x16, craft and vehicle models, same image as G-Police hvside23
+3388   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+3389   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+3391   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3392   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3393   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3394   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3395   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3396   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3397   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3398   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3399   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3430   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3431   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3432   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3433   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3434   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3435   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+3436   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+3437   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+3438   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3439   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3440   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3441   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3466   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3708   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3709   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3710   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3711   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3712   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+3713   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3714   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3729   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3730   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+3931   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4022   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police irboti0
+4064   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4065   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4066   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4067   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police tskgbta3
+4068   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police hrogh0
+4069   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4070   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+4095   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4096   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4097   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4098   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4099   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4100   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4101   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4102   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4103   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4104   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4105   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4106   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4107   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4108   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4109   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4110   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4111   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4113   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4114   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4115   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4116   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4117   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4118   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4119   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4120   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4121   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4122   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4123   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4124   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4125   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4126   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4127   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4128   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4129   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4130   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4215   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4216   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4217   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+4218   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4219   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4220   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4221   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4222   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+4223   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4224   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4225   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4226   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4227   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4228   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4261   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+4262   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4267   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4277   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4278   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4283   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4284   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4285   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4286   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4298   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4299   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4381   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4382   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4383   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+4385   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4386   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4387   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4388   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+4389   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4391   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4392   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+4393   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4394   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4395   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4396   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4397   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4399   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4400   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4401   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4402   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4403   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+4451   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4452   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+4453   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4454   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4455   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4456   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+4457   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5429   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5532   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5533   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5534   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5535   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5536   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5537   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5538   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5539   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5540   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5541   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5542   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5543   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+5544   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5545   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+5546   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5547   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5548   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5550   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5551   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5552   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5553   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5554   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5555   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5556   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5557   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5558   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5559   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5560   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5561   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5562   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5563   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5564   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5565   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5568   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5569   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5570   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5571   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5659   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police rgcara0
+5660   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police rgcare0
+5661   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police rgcarb0
+5662   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police rgcarc0
+5663   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police rgcarg0
+5664   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police rgcard0
+5665   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police rgcarf0
+5666   metal  proposed-2026-12-22           # 16x16, craft and vehicle models, same image as G-Police rgcarh0
+5683   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+5684   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+5685   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+5701   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+5702   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+5703   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+5710   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+5711   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+5712   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+5713   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5725   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5726   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+5727   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5728   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+5729   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5730   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+5731   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5732   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+5733   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+5734   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5735   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5736   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5737   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+5738   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+6832   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police idroidb0
+6833   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police idroida0
+6941   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+6942   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+6943   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+6944   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+6945   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+6946   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+6947   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+6950   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+6952   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+6953   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+6955   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7244   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7245   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+7301   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police idroide1
+7324   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police skfyt1a0
+7325   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+7326   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+7328   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7329   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7330   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7331   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police gbnew
+7332   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police nanwing
+7333   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7335   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7337   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7338   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7339   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7340   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police tskgbtc1
+7341   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police tskgbtc2
+7589   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+7590   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+7591   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7592   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7593   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7594   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7595   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+7596   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+7597   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+7598   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7599   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7600   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7602   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7604   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7605   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+7639   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police idroide0
+7889   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+7890   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+7891   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7893   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7894   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+7895   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7896   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7897   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+7898   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7919   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+7920   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+7921   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+7922   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+7923   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+7994   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+7995   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+7996   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+7997   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7998   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+7999   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8000   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+8001   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+8003   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8024   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8025   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8026   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8027   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+8028   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8119   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+8120   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+8123   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8206   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8207   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+8208   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8209   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8210   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+8221   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+8222   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+8223   metal  proposed-2026-12-22           # 64x64, craft and vehicle models
+8235   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police ccomth0
+8236   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police ctrukf0
+8237   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police ctruka0
+8238   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police ccomte0
+8240   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police ccomtc0
+8241   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police ccomtk0
+8242   metal  proposed-2026-12-22           # 64x16, craft and vehicle models, same image as G-Police ctrukg0
+8304   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8305   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+8306   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+8307   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+8308   metal  proposed-2026-12-22           # 16x16, craft and vehicle models
+8309   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8310   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8311   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8329   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8330   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8530   metal  proposed-2026-12-22           # 64x32, craft and vehicle models, same image as G-Police rgpftb0
+8531   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police rgpfth0
+8532   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police rgpftc0
+8533   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police rgpfte0
+8535   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police rgpftf0
+8536   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police rgpftd0
+8537   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police rgpfta0
+8833   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+8834   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8835   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8836   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+8837   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8848   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8849   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8850   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8851   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8854   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8855   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8872   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8873   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+8874   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+8875   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8877   metal  proposed-2026-12-22           # 64x32, craft and vehicle models
+8878   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+8879   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+8880   metal  proposed-2026-12-22           # 32x16, craft and vehicle models
+8881   metal  proposed-2026-12-22           # 64x16, craft and vehicle models
+9320   metal  proposed-2026-12-22           # 64x64, craft and vehicle models, same image as G-Police skfyt1h0
+9321   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police skfyt1d0
+9322   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police skfyt1b0
+9323   metal  proposed-2026-12-22           # 32x16, craft and vehicle models, same image as G-Police skfyt1g0
+9325   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police skfyt1j0
+9326   metal  proposed-2026-12-22           # 32x32, craft and vehicle models, same image as G-Police skfyt1c0
+9366   metal  proposed-2026-12-22           # 32x32, craft and vehicle models
+9368   metal  proposed-2026-12-22           # 32x32, craft and vehicle models

@@ -1,5 +1,7 @@
 # G-Police: Recommissioned directory settings
 
+**26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
+
 **13 December 2026 · Effects:** `[Graphics] Effects = original|low|medium` chooses how weapon fire is
 drawn. `low` draws it as animated 3D shapes with sparks, embers and a missile trail, on every renderer;
 `medium` adds glare and cast light and needs the full renderer. The default is `medium`; the Legacy

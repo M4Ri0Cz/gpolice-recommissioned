@@ -49,7 +49,7 @@ void Blur::composite(int x,int y,int w,int h,std::uint64_t field,bool enabled,bo
         glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_FALSE);glEnable(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D,textures_[history_]);glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);
         glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,shock?GL_ONE_MINUS_SRC_ALPHA:GL_ONE);
-        if(auto equation=reinterpret_cast<BlendEquation>(SDL_GL_GetProcAddress("glBlendEquation")))equation(GL_FUNC_ADD);
+        if(auto equation=reinterpret_cast<BlendEquation>(gp::gl_proc("glBlendEquation")))equation(GL_FUNC_ADD);
         glColor4f(1,1,1,shock?.5f:.25f);
         const float u=float(w)/texture_width_,v=float(h)/texture_height_;
         glBegin(GL_QUADS);

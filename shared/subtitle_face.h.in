@@ -1,0 +1,2 @@
+/* Generated from SubtitleFace.bin. See SubtitleFace-LICENSE.txt. */
+static const unsigned char subtitle_face[] = { @settings_bytes@ };

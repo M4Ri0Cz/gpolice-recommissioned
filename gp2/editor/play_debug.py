@@ -5,6 +5,7 @@ import os
 import struct
 from pathlib import Path
 from media import PC_ROOT
+import players
 from script_tools import index
 
 
@@ -54,7 +55,9 @@ def pc_script_values(observer, sample):
 
 class PlayDebug:
     def __init__(self,project):
-        self.game=project.get("game", "gp2")
+        self.role=players.target(project)
+        self.game="gp1" if self.role=="gp1" else "gp2"
+        self.observed=None
         self.lines=index(project["script"])[2] if project["logic"]=="custom" else {}
         self.data={}
         self.note="Waiting for the native mission."
@@ -62,6 +65,17 @@ class PlayDebug:
 
     def sample(self,pid,folder):
         try:
+            if not self.observed:
+                if not pid:
+                    return
+                if Path("/proc/self/exe").exists():
+                    actual=Path(f"/proc/{pid}/exe")
+                    expected=players.binary(self.role)
+                    if not actual.samefile(expected):
+                        return  # Python is still preparing this private run.
+                    self.observed=(pid,actual.resolve().name)
+                elif not (folder/"built").exists():
+                    return
             if self.game=="gp2":
                 path=folder/"mission-state.json"
                 if path.exists():self.data=json.loads(path.read_text())
@@ -72,7 +86,7 @@ class PlayDebug:
                     self.note="PC observer requires a supported Linux player."
                     self.observer=False
                     return
-                binary=(PC_ROOT/"build/gpolice-native").resolve()
+                binary=players.binary(self.role).resolve()
                 if Path(f"/proc/{pid}/exe").resolve()!=binary:return
                 path=PC_ROOT/"scripts/observe_native.py"
                 spec=importlib.util.spec_from_file_location("gped_pc_observer",path)

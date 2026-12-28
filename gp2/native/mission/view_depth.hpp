@@ -9,13 +9,14 @@
 //
 // Further is the first game's Further (its world_options.c, atmosphere scale
 // 1), in proportion: that port extends its longest original depth (V. Far,
-// black at 195000) to 276736. The same factor gives 156107 here. Every mode
+// black at 195000) to 276736. The same factor gives 156107 here. The older modes
 // keeps the original's shape: fading starts at 100/110 of the black distance,
-// and the projection ends at 131072/110000 of it. Further and Unlocked
+// and the projection ends at 131072/110000 of it. Further, Furthest and Unlocked
 // measure the straight-line distance from the player's craft, as the first
 // game's player-centred update does (its PLAYER-DISTANCE-20261107.md), so
 // turning, pitching, banking and the FOV no longer move the edge.
 #include "display_config.hpp"
+#include "../../../shared/dome_range.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -28,10 +29,12 @@ struct ViewRange {
     int far_plane=131072;   // projection far plane; also the force-field draw range
     bool radial=false;      // distance from the player, not forward camera depth
     bool unlocked=false;
+    bool furthest=false;    // resolved per urban region when the world is loaded
+    double footprint=0;
     // The force field starts darkening earlier: 75000 of the original 110000.
     int field_fade() const {return int(std::int64_t(black)*75000/110000);}
     bool operator==(const ViewRange& o) const {
-        return fade==o.fade && black==o.black && far_plane==o.far_plane && radial==o.radial && unlocked==o.unlocked;
+        return fade==o.fade && black==o.black && far_plane==o.far_plane && radial==o.radial && unlocked==o.unlocked && furthest==o.furthest && footprint==o.footprint;
     }
 };
 
@@ -50,10 +53,26 @@ inline ViewRange view_range(int black) {
 inline ViewRange view_range(display::ViewDepth depth,bool unlocked,int units) {
     if(unlocked) {auto range=view_range(units);range.unlocked=true;return range;}
     if(depth==display::ViewDepth::original)return {};
-    return view_range(int(std::int64_t(original_black)*first_game_further_black/first_game_very_far_black));
+    auto range=view_range(int(std::int64_t(original_black)*first_game_further_black/first_game_very_far_black));
+    range.furthest=depth==display::ViewDepth::furthest;
+    return range;
 }
 inline ViewRange view_range(const display::Settings& s) {
     return view_range(s.view_depth,s.unlocked_draw_distance,s.unlocked_distance_units);
+}
+
+// Include the perimeter cells in L, as in the first game. The visible walls
+// are one cell inside this domain. Keep Further for missing or invalid bounds.
+inline ViewRange furthest_range(double width,double depth) {
+    auto range=view_range(display::ViewDepth::further,false,0);
+    constexpr double cell=131072;
+    if(!(width>=3*cell && depth>=3*cell && width<=64*cell && depth<=64*cell))return range;
+    range.footprint=std::sqrt(width*depth);
+    range.furthest=true;
+    range.fade=int(std::round(gp_haze_match_radius(range.footprint,GP_HAZE_TAU_VEIL,GP_HAZE_MATCH_T_START)));
+    range.black=int(std::ceil(gp_haze_match_radius(range.footprint,GP_HAZE_TAU_VEIL,GP_HAZE_MATCH_T_END)));
+    range.far_plane=range.black+20000;
+    return range;
 }
 
 // [Camera] ExtendCivilianRange: the first game's rule (its world_options.c,

@@ -1,3 +1,4 @@
+#include "platform/gl_proc.hpp"
 #pragma once
 #include <SDL.h>
 #include <SDL_opengl.h>
@@ -6,8 +7,8 @@ namespace woj::frontend {
 using ActiveTexture=void(APIENTRY*)(GLenum);
 using UseProgram=void(APIENTRY*)(GLuint);
 struct FixedFunctionOverlay {
-    ActiveTexture active=reinterpret_cast<ActiveTexture>(SDL_GL_GetProcAddress("glActiveTexture"));
-    UseProgram use_program=reinterpret_cast<UseProgram>(SDL_GL_GetProcAddress("glUseProgram"));
+    ActiveTexture active=reinterpret_cast<ActiveTexture>(gp::gl_proc("glActiveTexture"));
+    UseProgram use_program=reinterpret_cast<UseProgram>(gp::gl_proc("glUseProgram"));
     GLint active_unit=GL_TEXTURE0,program=0,matrix_mode=GL_MODELVIEW;
     FixedFunctionOverlay() {
         glGetIntegerv(GL_MATRIX_MODE,&matrix_mode);

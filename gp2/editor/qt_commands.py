@@ -72,12 +72,13 @@ HINTS = {
     "Move": "Drag an axis, plane or centre · type exact offsets in Properties",
     "Rotate": "Drag the heading ring about world Y · choose a group pivot in Properties",
     "Resize": "Drag the radius grip of a City map lamp",
+    "Inspect surface":"Read visible 3D triangle, depth and XYZ · point or use arrows · Esc exits",
     "Fit active view":"Fit the active projection or reframe 3D",
     "Frame selection":"Centre the current object, cell or part in the retained views",
     "Terrain blocks":"Inspect City sources or browse kit terrain without changing tools",
-    "Road":"Pin a single-block route in Plan, then review terrain and lanes",
+    "Road":"Drag a street in Plan · click to pin a route · right-click for the 8 × 8 tool",
     "Prefab":"Place linked assemblies or choose an independent copy",
-    "Block":"Target City cells for construction, or choose a classic kit tile",
+    "Block":"Drag a Library block into Plan · drag empty cells with a brush · drag placed blocks to move",
     "Contents":"Inspect and edit parts of the selected City cell",
     "Select":"Work on scene objects and leave construction",
     "Duplicate":"Copy cells for pasting, or duplicate the selected objects or parts",
@@ -303,6 +304,10 @@ class Commands:
         old = self.prefs.value("shortcuts/" + name, default)
         raw = self.prefs.value("bindings/" + uid, old)
         key = QKeySequence(raw) if isinstance(raw,str) else QKeySequence(default)
+        # Saving the shortcut dialog also saved unchanged defaults. Migrate
+        # the old Stop default in memory, without rewriting the user's file.
+        if uid == "mission.stop" and key == QKeySequence("Ctrl+Esc"):
+            key = QKeySequence(default)
         if local and key.toString()=="Return":
             key = QKeySequence("Enter")
         if (raw and not key.toString()) or (local and key.count()>1):
@@ -312,6 +317,8 @@ class Commands:
         return a
 
     def dispatch(self, name, handler):
+        if name != "Inspect surface":
+            self.perspective.inspection.stop()
         if self.reason(name):
             self.notice(self.reason(name))
         else:
@@ -324,6 +331,8 @@ class Commands:
                         "Hide or restore panels", "Command palette…", *self.panel_actions):
                 return ""
             return "Stop the test before editing."
+        if name == "Toggle native renderer" and self.p["version"] < 2 and not self.perspective.live.enabled:
+            return "Open a custom City or Orbital map."
         why = city_actions.reason(self, name) or self.rapid.disabled(name)
         if why:
             return why
@@ -355,6 +364,13 @@ class Commands:
         if name in ("Block","Contents") and self.p.get("environment")=="City" and (
                 not self.visible["Terrain"] or self.locked["Terrain"]):
             return "Show and unlock Terrain first."
+        if ui and ui.street.routes.active:
+            if name in self.block_keys:
+                return "" if self.block_keys[name] in ("Esc","Enter","R","Shift+R","Backspace","[","]") else "Finish the route first."
+            if name in ("Check",PLAY) and not ui.street.routes.pins:
+                return ""
+            if name in ("Duplicate","Delete","Play from here","Inspect surface","Check",PLAY) or name in city_actions.OPERATIONS:
+                return "Finish the route first."
         if name in self.block_keys or name == "Play from here":
             if self.scope == "Objects" or ui is None:
                 return "Choose Block or Contents first."
@@ -418,15 +434,20 @@ class Commands:
             label = a.text()
             key = a.shortcut().toString(QKeySequence.NativeText)
             hint = " · ".join(x for x in (label, key, reason or HINTS.get(label)) if x)
+            if name == PLAY and not self.running:
+                from players import NAMES, target
+                from custom_maps import project_title
+                hint += " · " + NAMES[target(self.p)] + " · " + project_title(self.p)
             if name in ("Check", PLAY) or name in self.faces and self.faces[name].options is not None:
                 hint += "\nRight-click for options · Menu or Shift+F10"
             if a.toolTip() != hint:
                 a.setToolTip(hint)
+        self.plan_tools.setVisible(self.scope=="Cells" and ui is not None)
+        self.plan_tools.setEnabled(not self.running and not self.locked["Terrain"] and self.visible["Terrain"])
         if ui:
-            for b in (ui.use,ui.replace):
-                b.setEnabled(self.scope == "Cells" and bool(ui.key and ui.design)
-                             and self.visible["Terrain"] and not self.locked["Terrain"])
-                b.setToolTip("Choose Block, then a destination" if not b.isEnabled() else b.text())
+            self.plan_tools.setText(ui.street.routes.mode.currentText() if ui.street.routes.active
+                                    else "8 × 8" if ui.tabs.currentIndex()==2 else "Brush" if ui.pending else "Draw")
+            ui.update_footer()
         label = self.scope
         if self.scope != "Objects" and ui and ui.key:
             label += " › " + (ui.key if len(ui.keys)<=1 else f"{len(ui.keys)} cells · {ui.key}")

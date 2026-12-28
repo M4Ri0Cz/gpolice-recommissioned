@@ -2,12 +2,16 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 using namespace woj::debug;
-int main() {
+int main(int argc,char** argv) {
+    if(argc>2)return 2;
     int checks=0;
     auto check=[&](bool b,const char* m){if(!b)throw std::runtime_error(m);++checks;};
     SavedGame s;s.completed=1;s.created="2026-11-28 12:00:00";
+    if(argc==2){write_save(std::filesystem::absolute(std::filesystem::u8path(argv[1])),s);return 0;}
     auto encoded=save_text(s);auto restored=parse_save(encoded);
     check(save_text(restored)==encoded && restored.next_mission()==2,"mission 1 resumes at mission 2");
     check(!restored.profile && restored.effective_profile().difficulty==1 && restored.effective_profile().selected_story==2,"legacy save imports a Normal profile");
@@ -40,18 +44,24 @@ int main() {
     check(save_slot(5).filename()=="campaign-5.wojsave","campaign filenames separate from retired snapshots");
     bool refused=false;try{save_slot(6);}catch(const std::exception&){refused=true;}
     check(refused,"slot bounds");
-    const auto dir=std::filesystem::temp_directory_path()/("woj-save-check-"+std::to_string(getpid()));
-    const auto path=dir/"campaign-1.wojsave";
+#ifdef _WIN32
+    const auto pid=GetCurrentProcessId();
+#else
+    const auto pid=getpid();
+#endif
+    const auto dir=std::filesystem::temp_directory_path()/("woj-save-check-"+std::to_string(pid));
+    const auto path=dir/std::filesystem::u8path(u8"ulozeni-příliš.wojsave");
     write_save(path,s);check(save_text(read_save(path))==encoded,"file roundtrip");
     auto second=s;second.completed=2;write_save(path,second);
-    check(save_text(read_save(path.string()+".bak"))==encoded,"overwrite retains backup");
+    auto backup=path;backup+=".bak";
+    check(save_text(read_save(backup))==encoded,"overwrite retains backup");
     check(save_text(read_save(path))==save_text(second),"new slot committed");
     wrong=s;wrong.completed=0;try{write_save(path,wrong);}catch(const std::exception&){}
     check(save_text(read_save(path))==save_text(second),"rejected write preserves old slot");
     const auto blocked=dir/"blocked";std::filesystem::create_directory(blocked);
     bool failed=false;try{write_save(blocked,s);}catch(const std::exception&){failed=true;}
     check(failed && std::filesystem::is_directory(blocked),"unwritable destination preserved");
-    int temporary=0;for(const auto& f:std::filesystem::directory_iterator(dir))if(f.path().string().find(".tmp-")!=std::string::npos)++temporary;
+    int temporary=0;for(const auto& f:std::filesystem::directory_iterator(dir))if(f.path().filename().u8string().find(".tmp")!=std::string::npos)++temporary;
     check(temporary==0,"no failed-write temporary leftovers");
     std::filesystem::remove_all(dir);
     std::cout<<checks<<" campaign save checks passed\n";

@@ -191,7 +191,7 @@ UNREALED = Theme(
     pane="#c0c0c0", pane_border="#777777", pane_active=CLASSIC_SELECTION, pane_text="#101010",
     pane_label=CLASSIC_SELECTION, pane_hover="#dedede", readout="#101010",
     command="#101010", tile="#d4d0c8", tile_border="#808080", tile_hover="#e7e5e0",
-    hover_border="#00007f", active_text="#ffffff", active_accent="#ffff80",
+    hover_border="#00007f", active_text="#ffffff", active_accent="#d6e8ff",
     accent="#00007f", icon="#00007f", tool_fill="#7f7fff", tool_outline="#00003f",
     focus="#9c2700", inactive="#555555", inactive_icon="#666666",
     inactive_tile="#c0c0c0", inactive_border="#999999", glyph="#161616",

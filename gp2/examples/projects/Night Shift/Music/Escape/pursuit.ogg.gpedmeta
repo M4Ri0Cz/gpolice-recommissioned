@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "type": "Music",
+  "settings": {
+    "intent": "source only",
+    "preserve": true
+  },
+  "credits": "GPed Night Shift · original procedural test source · CC0-1.0",
+  "dependencies": [],
+  "sha256": "0b74f6794ace2557a43c1adc1d14457a66a195c17e61a0cf8cde8e784094d3e8",
+  "id": "ff3e2098687f4f1da8ceb130e7f2c859"
+}

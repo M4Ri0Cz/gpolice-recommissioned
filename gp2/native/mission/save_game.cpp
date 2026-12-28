@@ -7,8 +7,11 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include "platform/windows_host_file.hpp"
+#ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 namespace woj::debug {
 namespace fs=std::filesystem;
@@ -22,7 +25,7 @@ struct Checksum {
 std::string checksum(std::string_view s) {Checksum c;c.add(s);return c.text();}
 std::string read_bytes(const fs::path& p) {
     std::ifstream in(p,std::ios::binary|std::ios::ate);
-    if(!in)throw std::runtime_error("Cannot read save file: "+p.string());
+    if(!in)throw std::runtime_error("Cannot read save file: "+p.u8string());
     auto size=in.tellg();
     if(size<0 || size>std::streamoff(max_bytes))throw std::runtime_error("Save file exceeds the 4 KiB limit");
     std::string text(std::size_t(size),'\0');in.seekg(0);
@@ -31,7 +34,10 @@ std::string read_bytes(const fs::path& p) {
 }
 // A private exclusive sibling, synchronized before rename: failures retain the old slot.
 void atomic_write(const fs::path& path,const std::string& text) {
-    auto pattern=path.string()+".tmp-XXXXXX";
+#ifdef _WIN32
+    gp::host::atomic_write(path,text);
+#else
+    auto pattern=path.u8string()+".tmp-XXXXXX";
     std::vector<char> name(pattern.begin(),pattern.end());name.push_back(0);
     int fd=mkstemp(name.data());
     if(fd<0)throw std::runtime_error("Cannot create save: "+std::string(std::strerror(errno)));
@@ -54,6 +60,7 @@ void atomic_write(const fs::path& path,const std::string& text) {
         if(fd>=0)::close(fd);
         std::error_code ec;fs::remove(name.data(),ec);throw;
     }
+#endif
 }
 }
 fs::path save_directory() {return demo_directory().parent_path()/"saves";}
@@ -111,7 +118,11 @@ void write_save(const fs::path& p,const SavedGame& s) {
     if(fs::exists(p)) {
         const auto old=read_bytes(p);bool valid=true;
         try {parse_save(old);}catch(const std::exception&) {valid=false;}
-        if(valid)atomic_write(p.string()+".bak",old);
+        if(valid) {
+            auto backup=p;
+            backup+=".bak";
+            atomic_write(backup,old);
+        }
     }
     atomic_write(p,text);
 }

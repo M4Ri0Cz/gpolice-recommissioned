@@ -1,5 +1,10 @@
 # Graphics Setup
 
+<a id="presentation-20261226"></a>
+**26 December 2026.** The [current source build](../BUILDING.md#menu-artwork-and-crt) includes every presentation pack. The older notes on missing assets explain the fallback when a file is unavailable.
+
+**26 December 2026.** Use the [current player settings](../README.md) for Furthest, the four Effects levels and optional subtitles. Follow the [updated contributor steps](../BUILDING.md) for the generated tables. [Offline capture](DEMO-TOOLS.md) uses a separate replay table. Ordinary playback requires no capture variables.
+
 **18 December 2026 · HD presentation by default, greyed out where it cannot be shown (not yet play-tested).** The HD HUD, the CRT monitor and the recommissioned menu pictures remain the defaults of a new installation, the shipped settings file and the Low to Extreme presets. At start-up the game now checks the four files they need. When one is missing or damaged, the **HUD** or **Menus** choice that needs it is greyed out, a short line at the foot of the page says why while that row is highlighted, and the game shows what choosing the next lower style would show, with one log line. **Recommissioned** still needs the OpenGL 3.0+ renderer. Your saved choice is kept and comes back when the file is restored. With every file present nothing on screen changes. This also ends the mixed HUD: HD with its pack missing drew the original HUD with thin vector lettering over it. *In a build from this repository* the HUD and menu font packs are not included, so HUD and Menus show the original styles; see [HD presentation](#hd-presentation).
 
 **15 December 2026 · Effects: missiles in flight.** At **Low** every missile now leaves a thread that lingers along its path, sheds sparks, has a wide halo around its flame and bolt, and the lens flare discs are drawn smooth; at **Medium** its flame and bolt head also carry the glare and it lights the walls and ground it passes. The Rockets' pink engine glow is a mesh too. The row, its three values, its help line, the presets and the greyed-out Medium on the legacy renderer are unchanged, and **Original** still draws the original effects. [What they look like](WEAPON-EFFECTS.md#flight)
@@ -192,7 +197,7 @@ Each HD choice needs files that the game finds beside its own folder, and Recomm
 
 A file that is present but unreadable or the wrong shape reads "damaged" in place of "missing". `GP_HUD_PHOSPHOR=0`, the older start-up switch, reads "HUD pack switched off by GP_HUD_PHOSPHOR=0". The legacy renderer here means `[Native] Renderer = legacy`, an `OpenGLVersion` below 3.0, or the automatic fall-back to the legacy renderer when OpenGL 3.2 cannot start. The animated room, `assets/monitor/GPoliceMonitor.motion`, is not needed: without it the room is still, as before.
 
-**In a build from this repository.** [prepare-presentation.sh](../scripts/prepare-presentation.sh), which `scripts/prepare-dev.sh` runs, makes the menu pack, the monitor pack and the animated room. The HUD pack and the menu font pack are made from the game's own artwork and are not in this repository, so such a build greys out **HUD** and the whole **Menus** row and shows the original HUD and menus, with these log lines:
+**Public build on 18 December 2026.** [prepare-presentation.sh](../scripts/prepare-presentation.sh), which `scripts/prepare-dev.sh` runs, makes the menu pack, the monitor pack and the animated room. The HUD pack and the menu font pack are made from the game's own artwork and are not in this repository, so such a build greys out **HUD** and the whole **Menus** row and shows the original HUD and menus, with these log lines:
 
 ```text
 [presentation] [HUD] Style = hd shows the original HUD: HUD pack missing: assets/hud/GPoliceHUD.bin

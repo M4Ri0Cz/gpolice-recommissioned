@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 #include "win32hle.h"
 #include "bench_input.h"
 #include <stdio.h>
@@ -16,7 +17,7 @@ static uint32_t read_le(FILE *f, unsigned n) {
     return v;
 }
 uint32_t gp_load_snapshot(const char *path) {
-    FILE *f=fopen(path,"rb");
+    FILE *f=gp_host_fopen(path,"rb");
     if(!f) {perror(path); return 0;}
     char magic[8];
     if(fread(magic,1,8,f)!=8 || memcmp(magic,"GPNAT001",8)) hle_fatal("Invalid state format");

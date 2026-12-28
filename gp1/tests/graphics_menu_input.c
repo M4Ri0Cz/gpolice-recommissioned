@@ -7,7 +7,15 @@
 #include "private_arena.h"
 ptrdiff_t g_mem_base;
 static uint8_t keys[256];static unsigned held_mouse,applied;static int mx,my,focused=1;
-void gp_gameplay_toggle(void){}
+static int preview_active,subtitle_updates;
+static GPConfig last_subtitles;
+void gp_gameplay_toggle(void){assert(0 && "Unexpected civilian collision change");}
+int gp_gameplay_enabled(void){return 1;}
+int s2_available(void){return 1;}
+void s2_preview(int active){preview_active=active;}
+void gp_subtitle_pc_configure(const GPConfig *config){last_subtitles=*config;++subtitle_updates;}
+Uint32 SDL_GetWindowFlags(SDL_Window *w){(void)w;return 0;}
+int SDL_GetWindowDisplayIndex(SDL_Window *w){(void)w;return -1;}
 const char *hle_screen_settings(int *bars,int *fullscreen){(void)bars;*fullscreen=0;return "sharp";}
 void hle_screen_fullscreen(int on){(void)on;}
 int gp_render_is_legacy(void){return 0;}
@@ -44,8 +52,59 @@ static int mouse(int x,int y,int down){mx=(int)lround(x*640./GP_PAGE_W);my=(int)
 static void click(int x,int y){assert(mouse(x,y,0)==1);mouse(x,y,1);if(s.active)mouse(x,y,0);else held_mouse=0;}
 static void reveal(int row){s.first=row_index(row);if(s.first>LAST_FIRST)s.first=LAST_FIRST;}
 static int y_of(int row){return (int)row_y(row)+4;}
+static void press(unsigned key) {
+    keys[key]=0x80;
+    gp_graphics_menu_tick();
+    keys[key]=0;
+    if (s.active) gp_graphics_menu_tick();
+}
+static void test_subtitles(void) {
+    /* Open an old INI, drive the actual Game Setup tick with fresh presses,
+     * then check a concurrent edit and the immediate-save Back behaviour. */
+    char path[4096],error[256];
+    const char *temp=getenv("TMPDIR");
+    int n=snprintf(path,sizeof path,"%s/gp-subtitle-menu-XXXXXX",temp?temp:".");
+    assert(n>0 && (size_t)n<sizeof path);
+    int fd=mkstemp(path);assert(fd>=0);
+    FILE *ini=fdopen(fd,"w");assert(ini);
+    fputs("[Native]\nConfigVersion=2\n[Gameplay]\nCivilianShipCollisions=true\n",ini);
+    assert(!fclose(ini));
+    init_page();
+    snprintf(s.path,sizeof s.path,"%s",path);
+    s.active=0;
+    gp_graphics_game_page_next();
+    gp_graphics_menu_tick();
+    assert(s.gameplay && preview_active && subtitle_updates==1);
+    assert(!game_index(GAME_SPEECH) && game_index(GAME_SIZE)==1);
+    assert(game_index(GAME_BACKING)==2 && game_index(GAME_NAMES)==1);
+    press(0xd0); press(0xcd);
+    assert(s.row==GAME_SPEECH && gp_config_int(&last_subtitles,"Subtitles","Enabled"));
+    press(0xd0); press(0x1c);
+    assert(game_index(GAME_SIZE)==2);
+    click(273,game_y[GAME_BACKING]+4);
+    assert(game_index(GAME_BACKING)==1);
+    click(425,game_y[GAME_NAMES]+4);
+    assert(!game_index(GAME_NAMES) && subtitle_updates==5);
+    GPConfig saved;
+    assert(!gp_config_read(&saved,path,error,sizeof error));
+    assert(gp_config_int(&saved,"Subtitles","Enabled"));
+    assert(!strcmp(gp_config_string(&saved,"Subtitles","Size"),"large"));
+    assert(gp_config_int(&saved,"Subtitles","Background")==50);
+    assert(!gp_config_int(&saved,"Subtitles","Speakers"));
+    assert(gp_config_int(&saved,"Gameplay","CivilianShipCollisions")==1);
+    GPConfigChange external={"Subtitles","Size","small"};
+    GPConfig edited;
+    assert(!gp_config_store(path,&saved,&external,1,&edited,error,sizeof error));
+    click(273,game_y[GAME_SIZE]+4);
+    assert(*s.message && subtitle_updates==5 && game_index(GAME_SIZE)==2);
+    press(1);assert(!s.active && !preview_active);
+    assert(!gp_config_read(&saved,path,error,sizeof error));
+    assert(!strcmp(gp_config_string(&saved,"Subtitles","Size"),"small"));
+    assert(!unlink(path));
+}
 int main(void){
  gp_test_arena_begin(0x600000);
+ test_subtitles();
  for(int row=0;row<GP_GRAPHICS_COUNT;row++){
   init_page();reveal(row);int y=y_of(row);GPConfig before=s.candidate;
   assert(mouse(100,y,0)==1&&s.hover==row&&highlighted(row));
@@ -67,6 +126,11 @@ int main(void){
  init_page();mouse(310,y_of(GP_GRAPHICS_FOV),1);focused=0;gp_graphics_menu_tick();assert(!s.slider);
  init_page();set(&s.candidate,"Bloom","Enabled","false");reveal(GP_GRAPHICS_BLOOM_STRENGTH);GPConfig before=s.candidate;
  click(310,y_of(GP_GRAPHICS_BLOOM_STRENGTH));click(442,y_of(GP_GRAPHICS_BLOOM_STRENGTH));assert(!memcmp(&before,&s.candidate,sizeof before));
+ init_page();reveal(GP_GRAPHICS_VIEW);click(442,y_of(GP_GRAPHICS_VIEW));
+ assert(!strcmp(gp_config_string(&s.candidate,"Camera","ViewDepth"),"furthest"));
+ gp_graphics_menu_project(&s.candidate);assert(MEM8(0x504fde)==4);
+ set(&s.candidate,"Camera","UnlockedDrawDistance","true");before=s.candidate;
+ click(239,y_of(GP_GRAPHICS_VIEW));assert(!memcmp(&before,&s.candidate,sizeof before));
  /* Blur Off greys Blur Intensity out: neither its slider nor its arrows act. */
  init_page();set(&s.candidate,"Graphics","BlurMode","off");reveal(GP_GRAPHICS_BLUR_INTENSITY);before=s.candidate;
  click(310,y_of(GP_GRAPHICS_BLUR_INTENSITY));click(239,y_of(GP_GRAPHICS_BLUR_INTENSITY));assert(!memcmp(&before,&s.candidate,sizeof before));
@@ -77,14 +141,15 @@ int main(void){
  assert(gp_graphics_first_run(path,&s.opened,error,sizeof error));s.accepted=s.candidate=s.opened;snprintf(s.path,sizeof s.path,"%s",path);
  click(442,y_of(GP_GRAPHICS_BLUR));
  click(442,y_of(GP_GRAPHICS_VSYNC));assert(gp_config_int(&s.candidate,"Graphics","VSync"));
+ reveal(GP_GRAPHICS_VIEW);click(442,y_of(GP_GRAPHICS_VIEW));
  click(411,228);assert(s.request==1&&s.active);gp_graphics_menu_present();assert(applied==1&&s.active&&s.closing);
- assert(gp_graphics_menu_tick()==2&&!s.active);GPConfig saved;assert(!gp_config_read(&saved,path,error,sizeof error));assert(!strcmp(gp_config_string(&saved,"Graphics","VSyncMode"),"on"));assert(!strcmp(gp_config_string(&saved,"Graphics","BlurMode"),"remastered"));unlink(path);
+ assert(gp_graphics_menu_tick()==2&&!s.active);GPConfig saved;assert(!gp_config_read(&saved,path,error,sizeof error));assert(!strcmp(gp_config_string(&saved,"Camera","ViewDepth"),"furthest"));assert(!strcmp(gp_config_string(&saved,"Graphics","VSyncMode"),"on"));assert(!strcmp(gp_config_string(&saved,"Graphics","BlurMode"),"remastered"));unlink(path);
  init_page();s.release=1;mouse(443,44,1);assert(!s.request&&gp_graphics_identify(&s.candidate)==2);mouse(443,44,0);click(443,44);assert(gp_graphics_identify(&s.candidate)==3);
  init_page();s.confirmation=1;s.deadline=SDL_GetTicks()+15000;click(415,226);assert(s.request==0);
  init_page();s.confirmation=1;s.deadline=SDL_GetTicks()+15000;click(323,169);assert(s.request==2);
  init_page();s.confirmation=1;s.deadline=SDL_GetTicks()+15000;click(148,169);assert(s.request==3);
  init_page();s.confirmation=1;s.deadline=SDL_GetTicks()+15000;focused=0;gp_graphics_menu_tick();assert(s.request==3);
- gp_test_arena_end(0x600000);puts("graphics menu: hover, arrow-only changes, bounds, scroll, one-click save/cancel, release gate and display confirmation passed");return 0;
+ gp_test_arena_end(0x600000);puts("graphics menu: hover, arrow-only changes, Furthest and the Unlocked override, bounds, scroll, one-click save/cancel, release gate and display confirmation passed");return 0;
 }
 
 #ifdef _WIN32
@@ -94,6 +159,5 @@ uint32_t gp_render_texture_rgba(int w,int h,const uint8_t *p,size_t n,int sample
 int gp_render_texture_release(uint32_t t){abort();}
 int gp_native_engine_sprite_draw(uint32_t handle,const gp_engine_sprite *sprite){abort();}
 uint32_t gp_frontend_settings_backdrop(void){abort();}
-int gp_gameplay_enabled(void){return 0;}
 int gp_gameplay_failed(void){return 0;}
 #endif

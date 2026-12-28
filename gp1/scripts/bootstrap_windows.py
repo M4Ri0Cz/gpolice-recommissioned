@@ -6,8 +6,8 @@ ROOT=Path(__file__).resolve().parents[1]
 def run(args):subprocess.run([str(x) for x in args],check=True,cwd=ROOT)
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--font',type=Path,required=True);a=p.parse_args()
-    if not a.font.is_file():p.error('Supply a TrueType font that you have permission to use locally')
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--font',type=Path,help='Optional custom faces for a checkout without supplied fonts');a=p.parse_args()
+    if a.font and not a.font.is_file():p.error('Supply a TrueType font that you have permission to use locally')
     temp=ROOT/'local/bootstrap-temp';temp.mkdir(parents=True,exist_ok=True)
     os.environ.update(TEMP=str(temp),TMP=str(temp),TMPDIR=str(temp));tempfile.tempdir=str(temp)
     pin=(ROOT/'evidence/pcrecomp-commit.txt').read_text().strip();framework=ROOT/'third_party/pcrecomp'
@@ -24,6 +24,7 @@ def main():
     if not (env/'Scripts/python.exe').exists():venv.EnvBuilder(with_pip=True).create(env)
     python=env/'Scripts/python.exe'
     run([python,'-m','pip','install','-r',ROOT/'requirements.txt','Pillow==11.3.0'])
-    run([python,ROOT.parent/'tools/prepare-contributor-fonts.py',a.font.resolve(),'--gp1-only'])
+    if a.font:
+        run([python,ROOT.parent/'tools/prepare-contributor-fonts.py',a.font.resolve(),'--gp1-only'])
     print('Local preparation ready. Run prepare_windows.py with this .venv interpreter.')
 if __name__=='__main__':main()

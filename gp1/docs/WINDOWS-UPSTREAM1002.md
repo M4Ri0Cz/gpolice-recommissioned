@@ -1,5 +1,7 @@
 # Windows GP1 — upstream 1002 integration
 
+For the later local source integration, use [Windows I1–I2](WINDOWS-UPSTREAM-F9D396E.md). This guide records the accepted 1002ef5 checkpoint.
+
 This source update integrates upstream Beta 3
 `1002ef5c8358039c971f25a1e55968a027fb2d84` and preserves public Windows and
 upstream history. GP1 production code is identical to accepted integration

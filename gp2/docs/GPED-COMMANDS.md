@@ -1,6 +1,127 @@
 # GPed retail command matrix
 
-*Public edition, 18 December 2026: files that are not in this repository (verification evidence, private checks and records, plans, artwork made from the game's models) are named in plain text instead of linked. The dated sections below describe the editor's tools as the maintainers built them between 14 and 17 December 2026; each was checked with the programs in `verification/`, and none has yet had its hands-on review. The maintainers' notes on their own installations are left out.*
+<a id="reviewed-popouts"></a>
+## Opening tools · 25 December 2026
+
+| Action | Result |
+| --- | --- |
+| Block, Road, Plan route or Terrain blocks | Opens City construction separately. Reuses its current position while open. |
+| Window panels, Scenery browser, Actor browser or Materials | Opens a separate window. |
+| Dock, then close and reopen | Attaches until closed. The next open floats. |
+| F6 | Temporarily hides or restores the workspace panels. |
+| Restart, Restore workspace… or Reset workspace | Automatic startup floats panels. An explicitly restored named arrangement can attach them. Reset clears them. |
+| Search All for `confirmed` | Shows all 6,955 reviewed stock designs with both supported libraries. |
+
+[Worked examples](GPED.md#reviewed-popouts)
+
+<a id="city-library-grid"></a>
+## City Construction · 25 December 2026
+
+| Scope | Command or control | Result |
+| --- | --- | --- |
+| Objects | Ctrl+Shift+P → Terrain blocks | Browse without arming a brush |
+| Cells | Tools → Block → Place blocks | Pick a target or drag a block to Plan |
+| Library | Arrows, star beside search, star beside preview, × and Reset filters | Navigate, filter favourites, save an exact origin or remove filters |
+| Preview | Left drag, right drag, wheel, double-click | Orbit, pan, zoom, reset |
+| Placement | R / Shift+R, PgUp / PgDown, Enter, Esc | Turn, adjust height, place a pending design or cancel. Occupied targets need Replace… |
+| Contents | Enter on a selected cell, Edit contents, Ctrl or Shift, double-click | Enter the scope, extend selection, inspect exact properties |
+| Build | Pin point, Backspace, Preview stroke, Apply changes | Review an 8 × 8 stroke before writing. Manage linked prefabs contains unlink, explode and revert |
+| Roads | Check adjoining cell, Plan route, Inspect connections | Single checked extension, multi-cell planning or sample review |
+| Map focus | Ctrl+Z, Ctrl+Shift+Z, F7, F5, Shift+F5 | Undo, redo, Check, Play, stop and edit |
+
+Existing command identifiers and custom shortcuts remain valid. See the [walkthrough](GPED.md#city-library-grid).
+
+**25 December 2026 · Drag the 3D camera.** In Qt GPed, choose **Objects → Select** (1), then left-drag the yellow circle or its direction wedge in Plan, Side or Front. The 3D preview follows immediately. Right-click **Move camera here** still works. [Recovery and follow](GPED.md).
+
+**21 December 2026 · [Street connections in Plan](GPED.md#street-fit).** In Road, a single click sets a starting square. Drag directly or after that click. Release to fit automatically. Holding the pointer still shows the checked green path. Amber means checking. Red means blocked. The amber perimeter marks the wall. Drag onto a standard Street for a T or across it for a crossing. Esc cancels and Ctrl+Z restores the previous roads together. Multiple clicks still create a manual route with Enter to apply.
+
+**21 December 2026 · [Plan controls in a combined City](GPED.md#plan-drag).** Road opens Street. Drag to check and place. Click to pin a manual route. Right-click Road for **Within one block (8 × 8)**. Block offers a single drop from a Library row or **Drag to Plan**, brush painting across empty cells, a centre drag to move a placed block, and a drag from an edge handle for Street. The Plan menu switches tools and recalls recent blocks. **R / Shift+R** turn, **Esc** cancels and **Ctrl+Z** reverts a complete drag. Release outside Plan to discard. Review other road types with **Enter**.
+
+**21 December 2026 · Anchored camera drags.** Right-drag in 3D to look around or in Plan, Front or Side to pan. After the drag threshold the pointer stays hidden and is repeatedly returned to the first press on X11/XWayland. Release the last button or press Esc to finish. Switching applications releases capture without moving the pointer back into GPed. Ordinary clicks, selection and object edits keep their previous controls. Restart GPed after changing display scale. If forced to native Wayland, global pointer return is unavailable. Use the normal launcher with XWayland available.
+
+<a id="stills"></a>
+## Still textures · 19 December 2026
+
+| Qt action | Control and effect |
+|---|---|
+| Save a copy as project… | File menu. Make a separate map folder including just its bound stills |
+| Project textures | Window → Assets. Opens Project → Sources. No placement or binding |
+| Import image… | Browse or drop a local PNG, JPEG, BMP or TGA. Import creates a new ID |
+| Convert… / Reimport… | Review the current source or choose a revised file. Replace shared source keeps its ID |
+| Undo import / Redo import | Sources buttons. One guarded conversion step |
+| Assign… | Enters surface inspection. Ctrl+Shift+I also toggles it. T over a textured scenery face opens the assignment dialog. Esc exits |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo face or mapping edits in the active map |
+| Find uses / Relink… | Check saved and open users / restore the original by digest |
+| Manage | Rename or move, duplicate, change explicit mission uses, resolve a duplicate ID or delete unused artwork |
+| Settings → 3D renderer | Select Editor, Native · Custom Player, Retry native or Renderer details… |
+| Check flight appearance / Restore previous renderer and range | Same submenu in Qt and GTK. Temporarily request Native with Flight fog, then return. No default key. [Controls](GPED.md#flight-check) |
+| F7 / F5 / F8 / Shift+F5 | Check, play from the actual start, release mouse, stop. Restart relaunches the snapshot |
+
+No new mission opcode. `./GPed --check-install` reports stills 1 on the Custom Player. `./GPed --check "Night Shift/project.gpedproject"` checks every map when run from its parent folder. [Complete workflow and troubleshooting](GPED.md#stills).
+
+<a id="live-6b"></a>
+## Installed Row 6b controls · 19 December 2026
+
+| Where | Action |
+|---|---|
+| Games → GPed or `./GPed` | Open the combined editor. Starts with Editor selected. `--ui gtk` selects GTK. |
+| Settings → 3D renderer | Editor, Native · Custom Player or Retry native. Read the active badge separately from the requested item. Qt offers Renderer details… after a reply. |
+| Settings → Toggle native renderer | Qt action `settings.native`, unbound. Assign under Keyboard shortcuts… or find with Ctrl+Shift+P. |
+| Settings → Graphics… → World | Use flight range in 3D view, also Flight fog on the toolbar. Off extends the construction view. Apply saves. Cancel discards. |
+| View → Inspect surface | Qt Ctrl+Shift+I, Esc ends. Choose Off or SMAA. Waypoint → Visible surface → Offset 0, aim, wait, click or Enter. |
+| Mission | Check F7, Play map F5, Mission debugger, Restart test (unbound), Stop and edit Shift+F5. F8 releases the embedded mouse. Move off the image before using editor shortcuts. |
+| `./GPed --check-install` | Verify the games, road helper, editor graphics library and player protocols. `gped-player --gped-capabilities` includes preview 1. `--gped-preview` is a private pipe protocol. |
+
+[Worked example](GPED.md#live-6b) · [Routing and recovery](GPED-IMPLEMENTATION.md#live-6b).
+
+<a id="snap-wire"></a>
+## Snap grid and Plan wireframes · 21 December 2026
+
+See [grid and wireframe controls](GPED.md#snap-wire) and [implementation and checks](GPED-IMPLEMENTATION.md#snap-wire). Restart GPed after updating all four drawing modules.
+
+
+**21 December 2026 · Optional 3D ground grid.** Use **3D Grid** beside **Grid** on the lower toolbar. It starts off each session. Grid independently controls Plan, Front and Side and starts on. Neither switch changes snap, object wireframes or F5 Play.
+
+
+**21 December 2026 · City browser previews.** Open Block → Library and select a source. Drag the divider to give the right-hand model more space. Drag inside the model to orbit or use the wheel to zoom. Extend keeps checked blocks on the left. Route replaces those choices with route controls in the same column. If space is tight, use Pop out and widen the window. A new floating browser opens up to 930 logical pixels wide, limited by the screen.
+
+<a id="m73"></a>
+**19 December 2026 · [Plan route](GPED.md#m73)** (`city.plan-route`) is a Qt combined City editor command. Use Block → Route, the Road flyout or Build. Pin in Plan or by number, retrace to branch, choose Street, Motorway, Raised crossing or Upper deck and compare the list with [ and ]. To gate marks a flying approach. R / Shift+R rotate around the start. Backspace, Remove pin or a Plan right-click removes one. Esc cancels. Click Apply route or press Enter in Plan after presentation. Ctrl+Z and Ctrl+Shift+Z cover the whole change. F7 and F5 follow placement. No new mission opcode.
+
+<a id="row5a"></a>
+**19 December 2026 · [Extend](GPED.md#city-block-fits)** in Qt City **Block** takes a single placed cell. Choose ↑ N, → E, ↓ S or ← W above Library, a Plan edge handle or the adjacent empty cell. Tab and Space operate buttons. Select a picture with a click or arrows. R / Shift+R turn the proposal ±90° and recheck. Click the in-map preview or use Enter in the map/list to place once and check the next cell. Esc cancels and returns to Library. Ctrl+Z / Ctrl+Shift+Z undo and redo. More pages through choices. Check source… accepts `P-M1/22 90 0` (source, degrees, base steps). Details… shows reasons. Browse → Blocks → Themes… edits confirmed tags. Pick as brush arms manual use. Replace… stays explicit. No new mission commands.
+
+<a id="m72"></a>
+**18 December 2026 · [Visible surface](GPED.md#m72)** is an optional Qt 3D target under Objects for City Scenery, Waypoint, Actor and exact v3 Lamp. Plane Y remains the default and Plan target. Set Offset Y (0, native units, positive up). Aim in 3D or Return in Offset Y starts at centre. Point or use Alt+arrow (1), Alt+Shift+arrow (10), then click once or Enter on a presented preview. Shift+drag aims an Actor. Review Apply or Cancel. Esc or Cancel tool discards. Ctrl+Z and Ctrl+Shift+Z in the map undo and redo the full edit. Ctrl+Shift+I remains inspection only. Choose Plane Y for typed XYZ, Add here and explicit operations. No new mission opcode.
+
+<a id="m71"></a>
+**18 December 2026 · [Inspect surface](GPED.md#m71)** is the Qt View command `view.surface`, off at startup. Use Ctrl+Shift+I or the menu to enter. In 3D, point or click to read, arrows move one logical pixel, Shift+arrows move ten and Enter samples. Esc, Exit or the shortcut ends inspection. Existing shortcuts have priority. It reports the current opaque primitive or a reason. No retail opcode, project key, placement action or native player binding is added.
+
+<a id="play-keys"></a>
+**18 December 2026 · [Embedded Play keys](GPED.md#play-keys).** F5 starts Play. F8 releases the mouse. Click the picture to take control. Esc pauses or resumes. Shift+F5 replaces Ctrl+Esc for **Mission → Stop and edit** (`mission.stop`). Both shortcuts appear in the 3D header during embedded Play. The command IDs and script language stay unchanged.
+
+<a id="play-capture"></a>
+**18 December 2026 · [Embedded Play](GPED.md#play-capture).** F5 starts the test and requests capture. F8 releases the mouse while the mission continues. Left-click the picture once to capture again without shooting. Esc pauses or resumes. Shift+F5 stops. F8 is local to embedded Play. No script command, external-player binding or editor viewport binding changes.
+
+<a id="play-camera"></a>
+**18 December 2026 · [Embedded Play camera](GPED.md#play-camera).** F5 starts Play. Mouse movement turns and pitches the craft. A/D turn, Esc pauses or resumes and Shift+F5 stops. The Wayland correction adds no binding, command or script opcode.
+
+<a id="p1"></a>
+## Portable projects • 18 December 2026
+
+| Qt command | Binding or command ID | Effect |
+| --- | --- | --- |
+| File → New project… | `file.project-new` | Create a folder containing a City or Orbital map. Ctrl+N stays loose. |
+| File → Save a copy as project… | `file.project-copy` | Copy the current map and draft to a new project. |
+| File → Add project source… | `file.project-source` | Copy original bytes. Offer a project copy for a loose map. |
+| Window → Project | `panel.project` | Show Missions and Sources. These four commands have no default key. |
+| File → Open… / Custom maps… | Ctrl+O / `file.library` | Choose a manifest anywhere or a library project. Open the starred mission. |
+| File → Save / Save as… | Ctrl+S / Ctrl+Shift+S | Save the active mission or create a detached map. |
+| Check / Play / Restart test / Stop test | F7 / F5 / `mission.restart` / Shift+F5 | Validate reachable sources. Play the supported map with stock libraries. |
+
+**Missions** offers Details, Refresh, Open, Set start, Move up/down, New map and Add map. **Sources** offers Refresh sources, search, mission filter, Add source, Find uses, Relink and **Manage** for assignment, metadata, rename or move, duplicate, replacement, ID repair and deletion. Changes to the folder commit immediately. Map Undo/Redo uses Ctrl+Z/Ctrl+Shift+Z. No script command or player opcode was added.
+
+`./GPed project.gpedproject` opens the start map in Qt from the project directory. `./GPed --check project.gpedproject` checks the complete saved project. Use an individual `.gped` for an existing build command. See [worked examples and limitations](GPED.md#p1).
 
 <a id="m65"></a>
 ## 17 December 2026 · Focus and recovery in M6.5
@@ -13,7 +134,7 @@ No key or native opcode assignments changed. [Walkthrough](GPED.md#m65)
 | Ctrl+Z or Redo | An editable field owns its text history. Map history pauses while Mission script has an unapplied draft. Apply script or Revert, then focus a pane. |
 | Block → Find fits | Sets the adjacent Cells destination and Recommended filters together. Search again after changing a constraint. Hide and reopen to retry a failed scan. |
 | Link → Pick target | Choose a visible, unlocked object in the reviewed revision. Esc cancels the pick. Apply link commits the reviewed change. |
-| F7, F5, Restart, Ctrl+Esc | Check, build and test the current revision. Return to the active map pane after ownership is released. A stale Restart cannot replay another tab. |
+| F7, F5, Restart, Shift+F5 | Check, build and test the current revision. Return to the active map pane after ownership is released. A stale Restart cannot replay another tab. |
 | File → Recover… (`file.recover`) | Choose the dated interrupted snapshot and Save As a new map. Already claimed snapshots are excluded. |
 
 <a id="m6"></a>
@@ -32,7 +153,7 @@ No key or native opcode assignments changed. [Walkthrough](GPED.md#m65)
 | Check / Play map | `mission.check` / `mission.play` | F7 validates and links. F5 builds and runs, or stops a running test. |
 | Mission debugger | `mission.debugger` | Inspect current or historical stages. Double-click a mapped event to stop and inspect source. |
 | Play from here | `mission.here` | Committed City cell, temporary player and skipped-trigger warning. |
-| Restart test / Stop and edit | `mission.restart` / `mission.stop` | Restart rebuilds. Ctrl+Esc returns to editing. |
+| Restart test / Stop and edit | `mission.restart` / `mission.stop` | Restart rebuilds. Shift+F5 returns to editing. |
 
 `Move` and `navigate` share a destination role. `Proximity` and `within` share the verified GP2 extent roles. No new native command, file version or GP1 condition signature is introduced.
 
@@ -75,7 +196,7 @@ Use **Settings → Editor display…** (`settings.display`). Corsair (Dark) is t
 | Scenery, Actor, Waypoint, Lamp | Arm or choose the source | Placement options for that tool |
 | Block, Paint, Road, Prefab, Contents | Activate the main tool | Construction variants |
 | Check | Check the draft (F7) | Check or Problems |
-| Play / Stop | Start a test (F5) or stop it (Ctrl+Esc) | Restart test, Stop and edit, Mission debugger, Play from here, as available |
+| Play / Stop | Start a test (F5) or stop it (Shift+F5) | Restart test, Stop and edit, Mission debugger, Play from here, as available |
 
 The fold has no separate action. A downward chevron on a list selector means left-click to open. Esc closes a menu. Command IDs, text-field routing and viewport gestures are unchanged.
 
@@ -141,7 +262,7 @@ A custom Actor addition proposes `Appear <fresh-id>` in Startup. Cancel leaves n
 | `tool.numeric` | Tools → Numeric transform | Focus the first numeric field. Return applies. Esc cancels. |
 | `eligible.move`, `eligible.rotate`, `eligible.resize` | Tools → Select eligible only · operation | Explicitly retain compatible members of a blocked group. |
 
-Use Ctrl+Shift+P to find commands and disabled reasons. Use Settings → Keyboard shortcuts… to resolve saved assignments. Shift-click passes through a handle to selection. Right press cancels a captured handle. Right-click Plan during group Rotate to pick a pivot. Map Ctrl+Z and Ctrl+Shift+Z reverse one accepted edit at a time. Numeric entry is exact at native storage precision. F7 checks and F5 runs the draft. Ctrl+Esc returns to editing.
+Use Ctrl+Shift+P to find commands and disabled reasons. Use Settings → Keyboard shortcuts… to resolve saved assignments. Shift-click passes through a handle to selection. Right press cancels a captured handle. Right-click Plan during group Rotate to pick a pivot. Map Ctrl+Z and Ctrl+Shift+Z reverse one accepted edit at a time. Numeric entry is exact at native storage precision. F7 checks and F5 runs the draft. Shift+F5 returns to editing.
 
 <a id="camera-keys"></a>
 ## 15 December 2026 · Qt map camera commands
@@ -158,7 +279,7 @@ Use Ctrl+Shift+P to find commands and disabled reasons. Use Settings → Keyboar
 | Right-click | Set orbit point here on a 3D depth hit, Pick list for objects, Move camera here in 2D. Right-wheel in 3D adjusts speed |
 | Settings → Viewport controls… | Balanced, GPed Legacy, Classic or Modern, sensitivity, pitch inversion, reduced motion, no chords and profile reset |
 
-Space, Ctrl+Tab, F6, F7, F5, Ctrl+Esc, Ctrl+Shift+P and both history commands retain their assignments. So do the construction commands and the model viewer's R. Older entries below refer to their dated versions.
+Space, Ctrl+Tab, F6, F7, F5, Shift+F5, Ctrl+Shift+P and both history commands retain their assignments. So do the construction commands and the model viewer's R. Older entries below refer to their dated versions.
 
 **15 December 2026 · Milestone 1.** [Qt commands and scope](GPED.md#m1) · Current action states · Script focus check. **Script** opens the source or campaign event editor. **Window → Script panel** toggles the dock. The Ctrl+D draft test in Relay shift now leaves the comment unapplied and the selection and history intact. Map focus directs Duplicate, Frame and Delete to the explicit scope. **Tools → Construction** lists viewport shortcuts. No retail opcode, project version or example changed.
 
@@ -168,7 +289,7 @@ Space, Ctrl+Tab, F6, F7, F5, Ctrl+Esc, Ctrl+Shift+P and both history commands re
 
 **14 December 2026 · City v3.** The [motorway example](../examples/gped/motorway-workshop.gped) keeps the combined v2 mission vocabulary and adds block recipes to the project. Open **Blocks**. R and Shift+R rotate, Enter confirms, Escape backs out, [ and ] step through groups and Page Up or Page Down change the base. Double-click for Contents. **Trace lanes**, **Probe seams** and **Mark closure…** are editor actions. A closure note has no mission command or runtime effect. F7 checks dependencies and terrain counts. F5 builds and runs the draft. [Full controls](GPED.md#find-and-extend-a-street) · [Native commands](GPED-IMPLEMENTATION.md#matching-views-and-road-tests). Previous command notes follow.
 
-**14 December 2026 · Qt controls.** In [Relay shift](../examples/gped/relay-shift.gped), open **Mission → Mission script**, locate the `land` event and inspect `Transfer Rhino yard`. **Insert** adds a command and **Insert ID** adds a reference. **Apply script** validates the draft. F7 also checks linked assets. Click an error in Problems to visit its line. F5 runs the draft in 3D. Open **Mission → Mission debugger** to inspect event state and use Ctrl+Esc to return. Original campaign logic opens a record editor. The command vocabulary and map formats are unchanged. [Worked example and controls](GPED.md#edit-check-and-fly) · [Regression](GPED-IMPLEMENTATION.md#qt-regression).
+**14 December 2026 · Qt controls.** In [Relay shift](../examples/gped/relay-shift.gped), open **Mission → Mission script**, locate the `land` event and inspect `Transfer Rhino yard`. **Insert** adds a command and **Insert ID** adds a reference. **Apply script** validates the draft. F7 also checks linked assets. Click an error in Problems to visit its line. F5 runs the draft in 3D. Open **Mission → Mission debugger** to inspect event state and use Shift+F5 to return. Original campaign logic opens a record editor. The command vocabulary and map formats are unchanged. [Worked example and controls](GPED.md#edit-check-and-fly) · [Regression](GPED-IMPLEMENTATION.md#qt-regression).
 
 **Model inspection.** [Scenery and Actor browsers](GPED.md#browse-scenery-and-actors) open separately. Click Dock or Pop out to attach or detach a browser. Use [View in 3D…](GPED.md#inspect-a-model-in-3d) to examine the Relay shift tower. Drag to orbit, scroll to zoom and press R to reset with the preview focused. These are editor controls. They add no script commands or saved camera fields.
 

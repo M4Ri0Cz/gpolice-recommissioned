@@ -49,6 +49,9 @@ typedef struct {
                              * missile's: cooling::MISSILE_SCORCH of its explosion's size */
     unsigned fires;         /* a bomblet's flames: world x, y, z and char radius */
     float fire[4][4];
+    unsigned cold;          /* a scorch without its embers (an EPP's) */
+    float within;           /* a scorch: laid only where a surface is found this near the hit (every other mark: 600 units),
+                             * and reported as the other kinds are (0: neither) */
 } gp_mark_hit;
 /* Level: 0 off (Effects = original), 1 low, 2 medium. Clears every mark. */
 void gp_surface_marks_configure(int level);
@@ -58,8 +61,8 @@ void gp_surface_marks_configure(int level);
  * as it clears the aftermath. */
 void gp_surface_marks_frame_begin(int game_phase,uint32_t tick,int clock_ok);
 /* A hit that may leave a mark (laid one frame later). Returns 1 when it waits
- * for its surface: a bullet, laser or missile hit is then reported, by its
- * seed, through gp_weapon_fx_hit_surface once its surface is found or is known
+ * for its surface: a bullet, laser or missile hit, and a scorch with a reach to
+ * its surface (within), is then reported, by its seed, through gp_weapon_fx_hit_surface once its surface is found or is known
  * not to be found; 0 when it is not taken (marks off, or too many hits wait). */
 int gp_surface_marks_hit(const gp_mark_hit *hit);
 /* Whether hits are taken now (marks on, a game frame): only then do cannon

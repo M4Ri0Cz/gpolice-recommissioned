@@ -78,7 +78,9 @@ constexpr double SURFACE_DEPTH=600;
 Laid lay(const Surface&,const Pattern&,const double contact[3],const float normal[3],const float* path,int usable);
 // The surface point behind a contact, found exactly as lay() finds a mark's
 // centre: where a cannon hit's remastered spike stands. False for none.
-bool find_surface(const Surface&,const double contact[3],const float normal[3],const float* path,double out[3]);
+// face: also takes translucent faces (light can lie on a sign's panel, a mark
+// cannot) and gives the normal of the one found.
+bool find_surface(const Surface&,const double contact[3],const float normal[3],const float* path,double out[3],float* face=nullptr);
 // Evaluates the rules into a laid group's mask again (a scorch that took its
 // blast's patches and fires). first: the hit's own group.
 void fill(Group&,const Pattern&,const double hit[3],const double e1[3],const double e2[3],bool first);

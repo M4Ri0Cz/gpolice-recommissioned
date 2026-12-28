@@ -1,3 +1,6 @@
+#ifdef _WIN32
+#include "crash_log_windows.inc"
+#else
 #include "crash_log.hpp"
 #include "../../../shared/crash_host.h"
 #include <algorithm>
@@ -111,3 +114,5 @@ void log_fatal_error(const char* text) {
     if(*crash_host)report("[woj-fatal] ",text,nullptr,nullptr);
 }
 }
+
+#endif

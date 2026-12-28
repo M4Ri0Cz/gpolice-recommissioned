@@ -1,5 +1,6 @@
 /* Native C042/C043/C047 tools. Original camera submission, projection rebuild
  * and cockpit selection remain AOT compiled OEM calls. No DLL/byte patches. */
+#include "demo_film.h"
 #include "win32hle.h"
 #include "camera_tools.h"
 #include "camera_tools_state.h"
@@ -73,6 +74,21 @@ static void select_view(unsigned view) {
         (gate&8)?(MEM32(player+0x21b)==2?0x5177e0:0x514c20):
         (gate&4)?0x5144b0:(gate&0x4000)?0x518024:0x514160;
 }
+void gp_camera_tools_film_lens(unsigned mm) {
+    static unsigned saved;
+    if(mm && !saved){
+        saved=MEM32(0x541d28);
+        MEM32(0x531240)=0;
+        select_view(1);
+    }
+    if(!saved)return;
+    unsigned focal=mm?(mm*MEM32(0x531938)+18)/36:saved;
+    if(MEM32(0x541d28)!=focal){
+        MEM32(0x541d28)=focal;
+        hle_call_guest(0x458e10,0,NULL);
+    }
+    if(!mm)saved=0;
+}
 static void cycle_view(void) {
     camera.active=0;camera.mouse_ready=camera.clock_ready=0;
     memset(&look,0,sizeof look);look_ready=0;
@@ -136,6 +152,16 @@ struct gp_camera_view gp_camera_tools_view(uint32_t position,uint32_t matrix,uin
     struct gp_camera_view result={position,matrix,velocity};
     if((!camera.enabled&&!playback)||!position||!matrix)return result;
     int32_t p[3];int16_t m[9];memcpy(p,hle_ptr(position),sizeof p);memcpy(m,hle_ptr(matrix),sizeof m);
+    const GPFilmRow *film=playback?gp_film_view():NULL;
+    if(film){
+        copies();
+        for(int i=0;i<3;i++)p[i]=(int32_t)lround(film->pose.position[i]);
+        gp_camera_matrix(&film->pose,m);
+        memcpy(hle_ptr(render_copy),p,sizeof p);
+        memcpy(hle_ptr(render_copy+12),m,sizeof m);
+        memset(hle_ptr(render_copy+32),0,12);
+        return (struct gp_camera_view){render_copy,render_copy+12,render_copy+32};
+    }
     gp_camera_state_pose(&camera,p,m,hle_ticks_ms());
     if(!camera.active) {
         if(!playback||(!look.yaw&&!look.pitch))return result;

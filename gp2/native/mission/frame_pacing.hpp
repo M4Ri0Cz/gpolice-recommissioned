@@ -98,13 +98,20 @@ public:
         // WOJ_FRAME_PARTS: the drawn frame split into parts (docs/FRAME-PARTS.md).
         // Written as part_*_ms columns only when timing is on.
         frame_parts::Times parts{};
+        // Surface shading switches (docs/SURFACE-SHADING.md#timers):
+        // WOJ_SURFACE_TIMERS adds world_gpu_ms (empty until a result arrives)
+        // and, with WOJ_SURFACE_ALTERNATE, world_gpu_state, the surface state
+        // of the frame that issued that result; WOJ_SURFACE_ALTERNATE adds
+        // surface_state, the state of this frame.
+        double world_gpu_ms=-1;
+        int world_gpu_state=-1, surface_state=-1;
     };
     void write(const Row&);
     bool good() const {return bool(out_);}
 private:
     std::ofstream out_;
     double previous_=-1;
-    bool parts_=false;
+    bool parts_=false, world_gpu_=false, alternate_=false;
 };
 
 } // namespace woj::mission

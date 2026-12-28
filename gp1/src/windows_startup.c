@@ -34,6 +34,23 @@ static char *wide_to_utf8(const wchar_t *wide) {
     return text;
 }
 
+void gp_windows_free_arguments(int argc,char **argv) {
+    if(!argv)return;
+    for(int i=0;i<argc;i++)free(argv[i]);
+    free(argv);
+}
+char **gp_windows_utf8_arguments(int argc,wchar_t *const *argv) {
+    if(argc<1||argc>32768||!argv){errno=EINVAL;return NULL;}
+    char **result=calloc((size_t)argc+1,sizeof *result);
+    if(!result){errno=ENOMEM;return NULL;}
+    for(int i=0;i<argc;i++){
+        if(!argv[i]||!(result[i]=wide_to_utf8(argv[i]))){
+            gp_windows_free_arguments(argc,result);errno=EINVAL;return NULL;
+        }
+    }
+    return result;
+}
+
 /* Build an extended-length absolute path before opening. GetFullPathNameW is
  * only lexical normalization; the subsequent handle query supplies the
  * canonical final target and rejects a missing object. */

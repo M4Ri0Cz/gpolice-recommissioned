@@ -6,7 +6,6 @@ menu.txt uses UTF-8 quoted strings compatible with C++ std::quoted; menu.json is
 the same catalogue plus source identity for investigation and verification.
 """
 import array
-import fcntl
 import hashlib
 import json
 import mmap
@@ -18,6 +17,7 @@ import tempfile
 
 from catalog import FRONT_HASH, briefing_catalog, cstring, word
 from frontend_disc import FrontendDisc
+from import_lock import lock_exclusive
 from pal_disc import BOOT_HASH, BOOT_NAME, BOOT_SIZE, DEFAULT_CUE, checked_member, data_track, form1_data
 from presentation_assets import briefing_source, decode_audio, iso_files, read_xa
 from remaster_assets import write_pair, AudioPack, INDEX as AUDIO_INDEX
@@ -230,7 +230,7 @@ def prepare_menu(cue=DEFAULT_CUE, cache=None):
         signature.update(source.read_bytes())
     out=cache/signature.hexdigest()[:20];cache.mkdir(parents=True,exist_ok=True)
     with (cache/'import.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        lock_exclusive(lock)
         if out.is_dir():return out
         disc=FrontendDisc(cue)
         with tempfile.TemporaryDirectory(dir=cache) as temporary:

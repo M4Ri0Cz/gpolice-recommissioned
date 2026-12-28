@@ -18,7 +18,7 @@ static int legacy_scene_program(void){
             "vec2 h=haze_mode!=0?haze_factors(gl_FragCoord.xy,gl_FragCoord.w):vec2(1,0);"
             "vec3 base=mix(fog.rgb,c.rgb,fog.a);gl_FragColor=vec4(base*h.x+(haze_mode==1?haze_added(gl_FragCoord.xy,h.y):vec3(0)),c.a);}";
         r.program=legacy_haze_program(fs);if(!r.program)return 0;
-        haze_mode_uniform=gl_GetUniformLocation(r.program,"haze_mode");r.fog_uniform=gl_GetUniformLocation(r.program,"fog");
+        haze_mode_uniform=gl_GetUniformLocation(r.program,"haze_mode");haze_reveal_uniform=gl_GetUniformLocation(r.program,"haze_reveal");r.fog_uniform=gl_GetUniformLocation(r.program,"fog");
         gl_UseProgram(r.program);legacy_bound_program=r.program;gl_Uniform1i(gl_GetUniformLocation(r.program,"image"),0);
         fprintf(stderr,"[native-render] GLSL 1.10 haze scene program active\n");
     }

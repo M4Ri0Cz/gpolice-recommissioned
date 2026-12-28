@@ -33,10 +33,10 @@ struct WindowTarget {
     WindowTarget() {
         const auto* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
         if((version && version[0]>='3') || SDL_GL_ExtensionSupported("GL_ARB_framebuffer_object")) {
-            bind=reinterpret_cast<Bind>(SDL_GL_GetProcAddress("glBindFramebuffer"));
+            bind=reinterpret_cast<Bind>(gp::gl_proc("glBindFramebuffer"));
             if(bind)glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&previous);
         } else if(SDL_GL_ExtensionSupported("GL_EXT_framebuffer_object")) {
-            bind=reinterpret_cast<Bind>(SDL_GL_GetProcAddress("glBindFramebufferEXT"));
+            bind=reinterpret_cast<Bind>(gp::gl_proc("glBindFramebufferEXT"));
             target=GL_FRAMEBUFFER_EXT;
             if(bind)glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&previous);
         }
@@ -53,7 +53,7 @@ struct ClientPixels {
         const auto* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
         if((version && (version[0]>'2' || (version[0]=='2' && version[2]>='1'))) ||
            SDL_GL_ExtensionSupported("GL_ARB_pixel_buffer_object")) {
-            bind=reinterpret_cast<PFNGLBINDBUFFERPROC>(SDL_GL_GetProcAddress("glBindBuffer"));
+            bind=reinterpret_cast<PFNGLBINDBUFFERPROC>(gp::gl_proc("glBindBuffer"));
             if(bind)glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING,&previous);
             if(previous)bind(GL_PIXEL_UNPACK_BUFFER,0);
         }
@@ -154,7 +154,7 @@ void LoadingArt::load(int display_height) {
     std::vector<unsigned char> pixels(std::size_t(w)*h*4);
     if(!in.read(reinterpret_cast<char*>(header.data()),4) || header[0]+256*header[1]!=w ||
        header[2]+256*header[3]!=h || !in.read(reinterpret_cast<char*>(pixels.data()),std::streamsize(pixels.size())) ||
-       in.peek()!=EOF)throw std::runtime_error("Missing or invalid PAL loading picture: "+original_.string());
+       in.peek()!=EOF)throw std::runtime_error("Missing or invalid PAL loading picture: "+original_.u8string());
     if(!upload(pixels.data(),w,h,true,false))throw std::runtime_error("Unable to upload PAL loading picture");
     high_resolution_=false;
 }
@@ -227,7 +227,7 @@ void LoadingArt::draw(SDL_Window* window,float progress,int screen_x,int screen_
     glEnd();
     if(feather>0) {
         glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-        if(auto equation=reinterpret_cast<PFNGLBLENDEQUATIONPROC>(SDL_GL_GetProcAddress("glBlendEquation")))equation(GL_FUNC_ADD);
+        if(auto equation=reinterpret_cast<PFNGLBLENDEQUATIONPROC>(gp::gl_proc("glBlendEquation")))equation(GL_FUNC_ADD);
         glShadeModel(GL_SMOOTH);
         glBegin(GL_QUADS);
         glColor4ub(246,248,249,255);glVertex2f(bar.left_top+solid,bar.top);

@@ -36,7 +36,7 @@ class GraphicsDialog:
         self.tabs = pack(body, Gtk.Notebook(), True)
         self.tabs.set_scrollable(True)
         self.widgets, self.labels = {}, {}
-        self.pc_effects = graphics.pc_effects_available()
+        self.pc_effects = host.p.get("version", 1) >= 2 or graphics.pc_effects_available()
         self.unavailable = set()
         self.busy = True
         for title, entries in graphics.PAGES.items():
@@ -45,6 +45,7 @@ class GraphicsDialog:
             grid = pack(page, Gtk.Grid(row_spacing=7, column_spacing=12))
             for i, (key, name, default, _) in enumerate(entries):
                 options = graphics.ROWS[key][1]
+                name = graphics.caption(key, name, host.p)
                 text = label(name)
                 text.set_hexpand(True)
                 self.labels[key] = text
@@ -73,7 +74,7 @@ class GraphicsDialog:
         if not self.pc_effects:
             self.widgets["Graphics.Effects"].set_tooltip_text("This GP1 installation predates the Effects option.")
         values = graphics.read()
-        values["Editor.FlightFog"] = "true" if host.flight_fog.get_active() else "false"
+        values["Editor.FlightFog"] = "true" if host.perspective.live.editing_fog() else "false"
         self.fill(values)
 
     def fill(self, values):
@@ -97,6 +98,8 @@ class GraphicsDialog:
                 if (key, draft[key]) in self.unavailable:
                     draft[key] = fallback
             self.fill(draft)
+            if self.preset.get_active() == len(TIERS):
+                self.status.set_text("Unsupported options adjusted. Review before Apply.")
 
     def values(self):
         result = {}
@@ -121,8 +124,9 @@ class GraphicsDialog:
         for key, on in enabled.items():
             self.widgets[key].set_sensitive(on)
             self.labels[key].set_sensitive(on)
-        if any((key,v[key]) in self.unavailable for key in self.widgets):
-            self.status.set_text("A selected effect is unavailable. The renderer will use its fallback. Grey choices need more driver support.")
+        warning = graphics.adjustments(v,self.unavailable,modern)
+        if warning:
+            self.status.set_text(warning)
             return
         self.status.set_text("Changes apply to the 3D view and the next playtest. Campaign settings stay separate."
                              if modern else "OpenGL below 3.0 disables bloom, combined lens flare, SMAA, CRT and remastered blur.")
@@ -142,7 +146,7 @@ class GraphicsDialog:
                     continue
                 host = self.host
                 host.graphics = values
-                host.flight_fog.set_active(values["Editor.FlightFog"] == "true")
+                host.perspective.live.apply_fog(values["Editor.FlightFog"] == "true")
                 host.perspective.apply_graphics()
                 host.notice("Graphics saved. Start or restart Play to use the new settings.")
                 break

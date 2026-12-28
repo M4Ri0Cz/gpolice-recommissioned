@@ -4,10 +4,11 @@ import math
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QPointF
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QCursor, QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 import view_units as units
+from qt_cursor import return_target
 from navigation import drag_action, UNIT
 from precision import EDIT
 from placement import RAPID
@@ -24,6 +25,32 @@ def pointer(event):
         (Qt.AltModifier, units.ALT)) if modifiers & mod)
     button = {L: 1, M: 2, R: 3}.get(event.button() if hasattr(event, "button") else None, 0)
     return SimpleNamespace(x=event.position().x(), y=event.position().y(), state=flags, button=button)
+
+
+def projected(view, coords):
+    a, b = {"plan": (0, 2), "front": (0, 1), "side": (2, 1)}[view.view_key]
+    return QPointF(*view.screen(coords[a]*UNIT, coords[b]*UNIT))
+
+
+def eye_marker(view):
+    eye = view.camera.v.eye
+    centre = projected(view, eye)
+    delta = projected(view, eye + view.camera.nav.forward()) - centre
+    length = math.hypot(delta.x(), delta.y())
+    return centre, delta/length if length > 1e-6 else None
+
+
+def eye_grip(view, pos):
+    centre, axis = eye_marker(view)
+    offset = pos - centre
+    if math.hypot(offset.x(), offset.y()) <= 9:
+        return offset
+    if axis is not None:
+        along = QPointF.dotProduct(offset, axis)
+        across = abs(offset.x()*axis.y() - offset.y()*axis.x())
+        if 5 <= along <= 21 and across <= (along-5)*7/13 + 3:
+            return offset
+    return None
 
 
 class Indicator(QWidget):
@@ -49,14 +76,8 @@ class Indicator(QWidget):
                     view.host.construction.overlay_guides(view, draw)
         if not camera.show:
             return
-        eye = camera.v.eye
-        def screen(coords):
-            a, b = {"plan":(0, 2), "front":(0, 1), "side":(2, 1)}[view.view_key]
-            return QPointF(*view.screen(coords[a]*UNIT, coords[b]*UNIT))
-        p = screen(eye)
-        target = screen(camera.nav.pivot)
-        delta = screen(eye+camera.nav.forward())-p
-        length = math.hypot(delta.x(), delta.y())
+        p, axis = eye_marker(view)
+        target = projected(view, camera.nav.pivot)
         with QPainter(self) as draw:
             draw.setRenderHint(QPainter.Antialiasing)
             # Keyline the amber guide on light paper. Dash lengths are in
@@ -70,8 +91,7 @@ class Indicator(QWidget):
                 draw.drawLine(p, target)
                 draw.setPen(QPen(QColor(ink), 1.6+edge, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                 draw.drawEllipse(p, 5, 5)
-                if length > 1e-6:
-                    axis = delta/length
+                if axis is not None:
                     side = QPointF(-axis.y(), axis.x())*7
                     draw.drawPolyline(QPolygonF([p+axis*18+side, p+axis*5, p+axis*18-side]))
 
@@ -129,9 +149,9 @@ class MapInput:
             return
         old = self.sequence
         if old or mask != event.button():
-            if (not old or old.mode == "handle" or mask != L|R or old.button == event.button() or old.chord
+            if (not old or old.mode in ("handle", "eye") or mask != L|R or old.button == event.button() or old.chord
                     or old.spent or old.target != self.target() or n.controls.no_chord
-                    or (old.moved and old.mode in ("heading", "transform", "parts", "box", "object", "select"))):
+                    or (old.moved and old.mode in ("cell", "heading", "transform", "parts", "box", "object", "select"))):
                 self.cancel_input()
                 return
             # A chord supersedes a pending click, never a running transform.
@@ -143,7 +163,10 @@ class MapInput:
         self.last_edit = False
         activating = self.view_key != h.active or getattr(self, "activating", False)
         self.activating = False
-        h.rapid.cancel()
+        if three and self.placement.active and event.button() == L and not activating:
+            self.placement.press(pos)
+        else:
+            h.rapid.cancel()
         h.activate(self.view_key)
         self.grab_focus()
         if not self.content(pos):
@@ -155,6 +178,12 @@ class MapInput:
         selecting = h.scope == "Objects" and h.tool == "Select"
         ctrl, alt = bool(pt.state & units.CONTROL), bool(pt.state & units.ALT)
         precision = h.scope == "Objects" and h.tool in EDIT[1:]
+        if (left and not three and selecting and not pt.state and not h.link
+                and self.camera.show):
+            grip = eye_grip(self, pos)
+            if grip is not None:
+                self.begin(event, "eye", grip)
+                return
         if left and h.link:
             grip = h.link.handle(self,pos) if not h.link.picking else None
             if grip or h.link.picking:
@@ -228,6 +257,7 @@ class MapInput:
         pos = event.position()
         self.watch_device(event.pointingDevice(), "pointer")
         self.sequence = SimpleNamespace(button=event.button(), mask=event.buttons(), start=pos,
+            origin=self.sequence.origin if chord else event.globalPosition().toPoint(),
             last=pos, target=self.target(), mode=mode, hit=hit, moved=False, point=pointer(event),
             plane=self.host.rapid.frame(self) if self.host.tool in RAPID else None,
             chord=chord, spent=False, started=False, peak=0., pane=self.view_key, device=event.pointingDevice())
@@ -236,11 +266,57 @@ class MapInput:
         seq.peak = max(seq.peak, (pos-seq.start).manhattanLength())
         seq.moved = seq.peak >= max(4, QApplication.startDragDistance())
 
+    def finish_camera_drag(self, restore=True):
+        origin = getattr(self, "_camera_origin", None)
+        if origin is None:
+            return
+        self._camera_origin = None
+        self._warp_pending = False
+        grabbed = QWidget.mouseGrabber() is self
+        try:
+            if restore and QApplication.platformName() == "xcb":
+                adjust = grabbed and getattr(QApplication.instance(), "gped_scaled_unlock", False)
+                QCursor.setPos(return_target(self, origin, adjust))
+        finally:
+            if grabbed:
+                self.releaseMouse()
+            QApplication.restoreOverrideCursor()
+            QApplication.setAttribute(Qt.AA_CompressHighFrequencyEvents, self._compress_motion)
+
+    def camera_motion(self, seq, pos):
+        x11 = QApplication.platformName() == "xcb"
+        if getattr(self, "_camera_origin", None) is None:
+            self._camera_origin = seq.origin
+            self._warp_pending = False
+            self._compress_motion = QApplication.testAttribute(Qt.AA_CompressHighFrequencyEvents)
+            QApplication.setOverrideCursor(Qt.BlankCursor)
+            if x11:
+                # Acknowledge each recenter in order, including under fast input.
+                QApplication.setAttribute(Qt.AA_CompressHighFrequencyEvents, False)
+                self.grabMouse(QCursor(Qt.BlankCursor))
+        delta = pos - seq.last
+        if x11 and QWidget.mouseGrabber() is self:
+            anchor = QPointF(self.mapFromGlobal(self._camera_origin))
+            if self._warp_pending and (pos-anchor).manhattanLength() < 1:
+                self._warp_pending = False
+                return 0., 0., pos
+            if not self._warp_pending and pos != anchor:
+                self._warp_pending = True
+                QCursor.setPos(self._camera_origin)
+            # Events queued before the warp still use the previous real point.
+        return delta.x(), delta.y(), pos
+
     def mouseMoveEvent(self, event):
         seq = self.sequence
         pt = pointer(event)
         if not seq:
             ui = self.host.construction
+            if ui and self.view_key=="plan" and ui.street.routes.active:
+                hit=self.cell_hit(event.position())
+                key=hit[0] if hit else None
+                if ui.street.routes.hover!=key:
+                    ui.street.routes.hover=key
+                    self.update()
             if ui and self.view_key=="plan" and self.host.scope=="Cells" and ui.tabs.currentIndex()==2:
                 ui.pointer(self, event.position())
             if self.host.tool in RAPID and not event.buttons() and not (getattr(self, "keys", None) or self.camera.nav.look):
@@ -262,16 +338,32 @@ class MapInput:
             return
         self.excursion(seq, event.position())
         if not seq.moved:
-            self.update()
+            if self.view_key != "3d" or not self.placement.active:
+                self.update()
             return
-        # Use logical pixels and bounded absolute motion. No cursor warping.
-        pos = QPointF(max(0., min(self.width()-1., pt.x)), max(0., min(self.height()-1., pt.y)))
-        dx, dy = (pos-seq.last).toTuple()
+        pos = event.position()
+        if seq.mode in ("look", "drive", "pan", "strafe", "orbit", "pan2", "zoom"):
+            dx, dy, pos = self.camera_motion(seq, pos)
+            if not dx and not dy:
+                seq.last = pos
+                return
+        else:
+            # Edit tools keep absolute coordinates and a visible pointer.
+            pos = QPointF(max(0., min(self.width()-1., pt.x)), max(0., min(self.height()-1., pt.y)))
         first = not seq.started
         seq.started = True
         seq.last = pos
         mode = seq.mode
-        if mode == "heading":
+        if mode == "eye":
+            self.drag_eye(seq, pos, first)
+        elif mode=="cell":
+            from qt_city_drag import Gesture
+            if first:
+                seq.city=Gesture.begin(self,seq)
+            if seq.city:
+                hit=self.cell_hit(pos) if self.content(pos) else None
+                seq.city.update(hit[0] if hit else None)
+        elif mode == "heading":
             self.host.rapid.motion(self, pos, seq.start)
         elif mode == "handle":
             seq.hit.drag(pos)
@@ -301,15 +393,34 @@ class MapInput:
         elif mode == "marquee":
             self.markers.update()
 
+    def drag_eye(self, seq, pos, first):
+        if first:
+            # Keep the source projection fixed while other panes follow.
+            self.camera.record_jump()
+            self.camera.follow.discard(self.view_key)
+        self.camera.move_eye(self, pos - seq.hit, dragging=True)
+
     def mouseReleaseEvent(self, event):
+        if (self.sequence and self.sequence.chord and event.buttons()
+                and getattr(self, "_camera_origin", None) is not None):
+            self.sequence.mask = event.buttons()
+            return
+        self.finish_camera_drag()
         seq, self.sequence = self.sequence, None
         h = self.host
         if (not seq or seq.chord or event.button() != seq.button or event.buttons() or
                 event.pointingDevice() != seq.device or h.running or h.process or
                 seq.target != self.target() or not self.content(event.position())):
+            if getattr(seq,"city",None):
+                seq.city.clear()
+                h.notice("Drag cancelled")
             self.cancel_input()
             return
         self.excursion(seq, event.position())
+        if seq.mode == "eye":
+            if seq.moved:
+                self.drag_eye(seq, event.position(), not seq.started)
+            return
         pt = pointer(event)
         pt.state = seq.point.state
         before = h.p
@@ -335,7 +446,16 @@ class MapInput:
                 else:
                     h.precision.cancel()
             elif seq.moved:
-                if seq.mode in ("parts", "box") and h.construction.key:
+                if seq.mode=="cell":
+                    from qt_city_drag import Gesture
+                    city=seq.city if hasattr(seq,"city") else Gesture.begin(self,seq)
+                    if city:
+                        hit=self.cell_hit(event.position())
+                        try:
+                            h.invoke(lambda:city.release(hit[0] if hit else None))
+                        finally:
+                            city.clear()
+                elif seq.mode in ("parts", "box") and h.construction.key:
                     if (event.position()-seq.start).manhattanLength() >= max(4, QApplication.startDragDistance()):
                         self.parts_drag(seq.start, event.position(), seq.mode == "box")
                 elif seq.mode in ("transform", "object", "select") and self.drag:
@@ -346,6 +466,8 @@ class MapInput:
             elif not seq.spent:
                 self.click_release(seq, event)
         finally:
+            if self.view_key == "3d":
+                self.placement.pressed = None
             self.last_edit = before is not h.p
             self.drag = self.movement = None
             if self.view_key == "3d":
@@ -389,6 +511,16 @@ class MapInput:
         elif h.tool in RAPID:
             if seq.plane == h.rapid.frame(self) and not (self.view_key == "3d" and
                     (self.keys or self.camera.nav.look or (self.camera.nav.profile == "Modern" and pt.state & units.ALT))):
+                if self.view_key == "3d" and self.placement.active and self.placement.presented:
+                    frame = self.placement.presented
+                    try:
+                        changed = frame.pixel(*event.position().toTuple()) != frame.pixel(*seq.start.toTuple())
+                    except ValueError:
+                        changed = True
+                    if changed:
+                        h.rapid.cancel()
+                        h.notice("Pointer moved · aim again")
+                        return
                 h.rapid.motion(self, seq.start, release=True)
         elif h.tool != "Select":
             if self.view_key == "plan":

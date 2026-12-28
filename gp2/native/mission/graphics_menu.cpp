@@ -18,7 +18,7 @@ constexpr const char* aa_names[]={"Off","SMAA","MSAA 2x","MSAA 4x"};
 // INI 1 shows as Low (docs/GRAPHICS-SETUP.md).
 constexpr const char* shadow_names[]={"Off","Low","Medium","High","Extreme"};
 constexpr const char* haze_names[]={"Original","Off","Atmospheric"};
-constexpr const char* effects_names[]={"Original","Low","Medium"};
+constexpr const char* effects_names[]={"Original","Low","Medium","High"};
 constexpr const char* traffic_names[]={"Original","Half Density","One Sixth Density"};
 constexpr const char* menu_names[]={"Original","HD 4:3","Recommissioned"};
 
@@ -38,8 +38,8 @@ void apply_preset(Settings& s,int p,const GraphicsMenu::Support& caps) {
     if(caps.post)s.bloom=p>=2;
     if(caps.shadows)s.shadows=p?p+1:0;
     s.haze=p>=3 && caps.haze?Haze::atmospheric:Haze::original;
-    // The first game's presets: Original, Low, then Medium (Low without post-processing).
-    s.effects=p==0?Effects::original:p>=2 && caps.post?Effects::medium:Effects::low;
+    // The first game's presets: Original, Low, Medium, then High twice (Low without post-processing).
+    s.effects=p==0?Effects::original:p==1 || !caps.post?Effects::low:p==2?Effects::medium:Effects::high;
     s.traffic_density=TrafficDensity::high;
     s.hd_instruments=s.hd_hud_fonts=s.hd_menu_fonts=s.full_detail=p!=0;
     s.crt=p!=0 && caps.post;
@@ -106,6 +106,7 @@ int GraphicsMenu::minimum(Row row) const {return row==blur_intensity?min_blur_in
 int GraphicsMenu::maximum(Row row) const {
     switch(row) {
     case preset:case shadows:return 4;
+    case effects:return 3;
     case resolution:return int(modes_.size());
     case fov:return max_fov-min_fov+1;
     case aa:return 3;
@@ -113,7 +114,7 @@ int GraphicsMenu::maximum(Row row) const {
     case gamma:return 14;
     case intensity:case opacity:return 100;
     case blur_intensity:return max_blur_intensity;
-    case blur:case haze:case effects:case traffic:case menus:return 2;
+    case depth:case blur:case haze:case traffic:case menus:return 2;
     default:return 1;
     }
 }
@@ -130,9 +131,9 @@ bool GraphicsMenu::enabled(Row row) const {
 bool GraphicsMenu::available(Row row,int choice) const {
     if(row==aa && choice>0)return choice==1?support.post:choice==2?support.msaa2:support.msaa4;
     if(row==filtering && choice>=4)return support.anisotropy>=(choice==4?2:4);
-    if(row==haze && choice==2)return support.haze;
-    // Medium effects' glare and cast light: OpenGL 3.0 post-processing.
-    if(row==effects && choice==2)return support.post;
+    if((row==haze || row==depth) && choice==2)return support.haze;
+    // Medium effects' glare and cast light, and High with them: OpenGL 3.0 post-processing.
+    if(row==effects && choice>=2)return support.post;
     // Remastered flight blur records motion vectors: OpenGL 3.0 post-processing.
     if(row==blur && choice==2)return support.post;
     if(row==hud && (choice==1 || (choice<0 && candidate.hd_hud_fonts)))return support.fonts.empty();
@@ -141,6 +142,8 @@ bool GraphicsMenu::available(Row row,int choice) const {
     return true;
 }
 std::string GraphicsMenu::hint(Row row) const {
+    if(row==depth && !support.haze)return "Furthest needs the atmospheric shader. Further is used instead.";
+    if(row==effects && !support.post)return "Medium and High need OpenGL 3.0.";
     if(row!=hud && row!=menus)return {};
     const auto state=support.state();
     for(int choice=1;choice<=(row==menus?2:1);++choice)
@@ -207,7 +210,7 @@ std::string GraphicsMenu::value(Row row) const {
     case aa:return aa_names[i];
     case filtering:return filters[i];
     case gamma:return candidate.gamma?gamma_to_string(candidate.gamma):"Normal";
-    case depth:return i?"Further":"Original";
+    case depth:return i==2?"Furthest":i?"Further":"Original";
     case blur_intensity:case intensity:case opacity:return std::to_string(i)+"%";
     case shadows:return shadow_names[i];
     case haze:return haze_names[i];

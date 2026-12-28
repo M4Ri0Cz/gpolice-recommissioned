@@ -1,5 +1,6 @@
 """Orthographic district view, anchored zoom, snapping, picking and mesh inspection."""
 import math
+from snap_grid import spacing
 import struct
 from functools import lru_cache
 import cairo
@@ -85,6 +86,7 @@ class PlanView:
     colours = ORIGINAL_PLAN
 
     def init_plan(self, host):
+        self.failed_shapes = set()
         self.host=host;self.zoom=.00055;self.cx=0;self.cz=0;self.drag=None;self.hover=None;self.pending_fit=True
 
     def screen(self,x,z):
@@ -131,8 +133,7 @@ class PlanView:
                     text_at(cr,x+ui.size(4),y+ui.size(13),name,ui.size(9),
                             "#8a9b9c" if palette is ORIGINAL_PLAN else ink)
         if h.grid_on:
-            step=h.snap or 16384
-            while step*self.zoom<19:step*=2
+            step = spacing(h.snap, self.zoom)
             left,top=self.world(0,0);right,bottom=self.world(w,height)
             # Draw the same snapped coordinates at two strengths. Keep
             # roads and heights visible through the light wire grid.
@@ -166,6 +167,17 @@ class PlanView:
                 cr.stroke()
                 if h.labels_on:text_at(cr,x+4,y+13,f"Sector {i+1}",10,palette.ink if palette.light else palette.lettering)
         if r and getattr(h,"construction",None):h.construction.overlay(self,cr)
+        # Import here because elevation also uses the Plan palette and text helpers.
+        from elevation import draw_wire
+        left, top = self.world(0, 0)
+        right, bottom = self.world(w, height)
+        for key, obj in sorted(h.scene.items(), key=lambda row: row[0] in h.selection):
+            if h.shown(obj):
+                selected = key in h.selection
+                ink = (palette.selection or PALETTE[obj.get("kind", "prop")]) if selected else (
+                    palette.ink if palette.light else palette.lettering)
+                draw_wire(self, cr, obj, *self.marker_world(obj, selected), selected,
+                          (left, right, bottom, top), 0, 2, None, 0, ink)
         if h.visible["Links"]:
             for a,b in h.links:
                 if a not in h.scene or b not in h.scene:continue
@@ -196,18 +208,28 @@ class PlanView:
                 preview = "#68b9ff" if palette is ORIGINAL_PLAN else palette.link
                 colour(cr,preview,.25);cr.rectangle(x,y,size*self.zoom,size*self.zoom);cr.fill_preserve()
                 colour(cr,preview);cr.stroke()
-        scale=16384
+        scale=512
         while scale*self.zoom<ui.size(55):scale*=2
-        sw=scale*self.zoom;colour(cr,palette.legend,.9);cr.rectangle(ui.size(8),height-ui.size(36),sw+ui.size(22),ui.size(29));cr.fill()
-        text_at(cr,ui.size(16),height-ui.size(20),f"{scale:,} units",ui.size(10),palette.lettering)
+        sw = scale*self.zoom
+        legend = f"{scale:,} units" + (f"    Grid {step:,}" if h.grid_on else "")
+        cr.select_font_face("sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(ui.size(10))
+        box_width = max(sw, cr.text_extents(legend).x_advance) + ui.size(18)
+        colour(cr,palette.legend,.9)
+        cr.rectangle(ui.size(8),height-ui.size(36),box_width,ui.size(29));cr.fill()
+        text_at(cr,ui.size(16),height-ui.size(20),legend,ui.size(10),palette.lettering)
         colour(cr,"#acbdba" if palette is ORIGINAL_PLAN else palette.lettering);cr.set_line_width(ui.factor);cr.move_to(ui.size(16),height-ui.size(15));cr.rel_line_to(sw,0);cr.stroke()
         return False
-    def marker(self,cr,key,o,labels):
-        x,y=self.screen(o["x"],o["z"]);kind=o.get("kind","prop");selected=key in self.host.selection
+    def marker_world(self, o, selected):
         if self.drag and self.drag[0]=="object" and selected and self.hover:
             primary=self.host.scene[self.host.selected];px,pz=self.host.snapped(*self.hover)
             axis=self.host.axis_mode
-            x,y=self.screen(o["x"]+(0 if axis==2 else px-primary["x"]),o["z"]+(0 if axis==1 else pz-primary["z"]))
+            return (o["x"]+(0 if axis==2 else px-primary["x"]),o["z"]+(0 if axis==1 else pz-primary["z"]))
+        return o["x"], o["z"]
+
+    def marker(self,cr,key,o,labels):
+        kind=o.get("kind","prop");selected=key in self.host.selection
+        x,y=self.screen(*self.marker_world(o, selected))
         w=self.get_allocated_width();h=self.get_allocated_height()
         if not -8<x<w+8 or not -8<y<h+8:return
         col=PALETTE[kind];size=7 if kind=="player" else 5

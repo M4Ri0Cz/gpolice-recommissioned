@@ -25,7 +25,8 @@ import tempfile
 
 GP1 = Path(__file__).resolve().parents[1]
 SHARED = GP1.parent / "shared"
-COPIED = ("CMakeLists.txt", "cmake", "src", "tests")
+COPIED = ("CMakeLists.txt", "cmake", "src", "tests", "scripts/prepare_hd_packs.py",
+          "assets/hud/GPoliceHUD.bin.gz", "assets/fonts/GPoliceMenuFonts.bin.gz")
 SOURCES = {".c", ".h", ".cpp", ".hpp", ".inc", ".in"}
 INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^">]+)[">]')
 GP2_WORD = re.compile(r"(?<![A-Za-z0-9_.-])gp2(?![A-Za-z0-9_-])")
@@ -99,7 +100,9 @@ def copy_tree(root, generated):
             shutil.copytree(source, root / "gp1" / name, symlinks=True,
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         else:
-            shutil.copy2(source, root / "gp1" / name)
+            dest = root / "gp1" / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
     shutil.copytree(SHARED, root / "shared", symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if generated and (GP1 / "generated").is_dir():
         (root / "gp1/generated").symlink_to(GP1 / "generated", target_is_directory=True)

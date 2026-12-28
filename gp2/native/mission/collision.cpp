@@ -394,7 +394,7 @@ CollisionData load_collision(const std::filesystem::path& path) {
     char magic[8];
     if (!in.read(magic,8) || std::string(magic,6)!="WOJCOL" ||
         magic[6]<'1' || magic[6]>'5' || magic[7]!=0)
-        throw std::runtime_error("Invalid collision data at "+path.string());
+        throw std::runtime_error("Invalid collision data at "+path.u8string());
     CollisionData data;
     const int nr=count(in,256), np=count(in,1000000);
     data.planes.reserve(np);

@@ -1,3 +1,4 @@
+#include "host_path_io.h"
 /* Native adaptation of the user's C026/C053/C054/C055 mod controls.
  * Original keyboard decoding/physics remain compiled OEM routines; these
  * explicit hooks supply the already-established mouse displacement behavior. */
@@ -65,7 +66,7 @@ static void sample_feedback(int flight) {
 
 void gp_controls_init(const char *save) {
     char path[4096];if(snprintf(path,sizeof path,"%s/.native-controls.ini",save)>=(int)sizeof path)hle_fatal("Controls path too long");
-    FILE *f=fopen(path,"r");if(!f)return;
+    FILE *f=gp_host_fopen(path,"r");if(!f)return;
     char line[160],key[80],value[80];unsigned version=0;
     while(fgets(line,sizeof line,f)) {
         if(sscanf(line,"%79[^=]=%79s",key,value)!=2)continue;
@@ -87,7 +88,7 @@ void gp_controls_init(const char *save) {
     unsigned used=0;for(unsigned i=0;i<16;i++) {if(bindings[i]&&(used&(1u<<bindings[i])))bindings[i]=0;else used|=1u<<bindings[i];}
     gp_input_capture_flight(capture_flight);
     configured=1;none_string=hle_guest_strdup(" KEY_NONE\n");
-    const char *log=getenv("GP_CONTROLS_LOG");if(log&&*log)trace=fopen(log,"a");
+    char *log=gp_host_getenv_path("GP_CONTROLS_LOG");if(log&&*log)trace=gp_host_fopen(log,"a");free(log);
     fprintf(stderr,"[controls] Imported mod profile: mouse %s, sensitivity %u/%u, invert %d, strafe %s\n",enabled?"on":"off",sensitivity_x,sensitivity_y,invert,strafe_enabled?"on":"off");
 }
 void gp_controls_configure(const GPConfig *config) {

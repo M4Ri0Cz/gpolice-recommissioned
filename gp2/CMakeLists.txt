@@ -1,14 +1,39 @@
 cmake_minimum_required(VERSION 3.16)
 project(WeaponsOfJustice LANGUAGES CXX)
+if(WIN32)
+    enable_language(C)
+endif()
+if(WIN32)
+    set(gp2_editor_default OFF)
+else()
+    set(gp2_editor_default ON)
+endif()
+option(GP2_BUILD_REFERENCE "Build the separate reference host" ${gp2_editor_default})
+option(GP2_BUILD_GPED_E3 "Build the optional Windows GPed player and tools" OFF)
+option(GP2_BUILD_GPED_E0 "Build the isolated Windows GPed Qt preview pilot" OFF)
+option(GP2_BUILD_GPED_PREVIEW "Build the GPed preview shared library" ${gp2_editor_default})
+if(WIN32 AND (GP2_BUILD_REFERENCE OR GP2_BUILD_GPED_PREVIEW))
+    message(FATAL_ERROR "Windows GP2 supports the native campaign graph only")
+endif()
+include(CTest)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+if(WIN32 AND NOT GP2_BUILD_REFERENCE AND NOT GP2_BUILD_GPED_PREVIEW)
+    # File API queries must exist BEFORE configure, not be written during it.
+    if(BUILD_TESTING AND NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/.cmake/api/v1/query/codemodel-v2")
+        message(FATAL_ERROR "Prepare Windows I3 inputs and File API query with tools/check-windows-i3.py --prepare BUILD_DIR")
+    endif()
+endif()
 # Code and data both games share (../shared/README.md).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../shared/shared.cmake")
 set_property(SOURCE native/mission/frontend.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
 find_package(SDL2 REQUIRED CONFIG)
+if(GP2_BUILD_REFERENCE)
 add_executable(woj-recommissioned host/main.cpp host/session.cpp)
 target_compile_features(woj-recommissioned PRIVATE cxx_std_17)
 target_compile_options(woj-recommissioned PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(woj-recommissioned SYSTEM PRIVATE ".local/deps/beetle-pristine")
 target_link_libraries(woj-recommissioned PRIVATE SDL2::SDL2)
+endif()
 
 find_package(OpenGL REQUIRED)
 find_package(Freetype REQUIRED)
@@ -35,10 +60,13 @@ add_library(woj-mission STATIC
     native/mission/collision.cpp native/mission/collision_debris.cpp native/mission/asteroid.cpp native/mission/sky.cpp
     native/mission/vehicle.cpp native/mission/vehicle_road.cpp native/mission/vehicle_raptor.cpp
     native/mission/armament.cpp
-    native/mission/flight.cpp native/mission/flight_combat.cpp native/mission/remaster_effects.cpp native/mission/surface_marks.cpp
-    native/mission/crash_log.cpp native/mission/display_config.cpp native/mission/display.cpp native/mission/graphics.cpp native/mission/palette_gamma.cpp native/mission/shadows.cpp native/mission/bloom_catalog.cpp
+    native/mission/flight.cpp native/mission/flight_combat.cpp native/mission/remaster_effects.cpp native/mission/fire_cards.cpp native/mission/wave_shells.cpp native/mission/jet_cards.cpp native/mission/hit_parts.cpp native/mission/surface_marks.cpp
+    native/mission/crash_log.cpp native/mission/display_config.cpp native/mission/display.cpp native/mission/graphics.cpp native/mission/palette_gamma.cpp native/mission/shadows.cpp native/mission/bloom_catalog.cpp native/mission/surface.cpp
     native/mission/frame_interpolation.cpp native/mission/frame_pacing.cpp native/mission/fps_counter.cpp
     native/mission/frame_queue.cpp native/mission/controls_config.cpp native/mission/controls.cpp native/mission/debug_tools.cpp native/mission/save_game.cpp)
+target_sources(woj-mission PRIVATE "${GP_SHARED_DIR}/subtitle_s1.cpp")
+set_property(SOURCE "${GP_SHARED_DIR}/subtitle_s1.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
+set_property(SOURCE native/mission/fire_cards.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings")
 target_compile_features(woj-mission PUBLIC cxx_std_17)
 target_compile_options(woj-mission PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(woj-mission PUBLIC native/mission)
@@ -59,7 +87,7 @@ configure_file("${crt_dir}/shaders.hpp.in" "${CMAKE_CURRENT_BINARY_DIR}/generate
 set(monitor_master "${CMAKE_CURRENT_SOURCE_DIR}/docs/images/dispatch-console-deck-final.png")
 set(monitor_pack "${CMAKE_CURRENT_BINARY_DIR}/WOJMonitor.bin")
 add_custom_command(OUTPUT "${monitor_pack}"
-    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-monitor-pack.py" "${monitor_master}" "${monitor_pack}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-monitor-pack.py" "${monitor_master}" "${monitor_pack}"
     DEPENDS tools/build-monitor-pack.py "${monitor_master}" VERBATIM)
 add_custom_target(woj-monitor-pack DEPENDS "${monitor_pack}")
 # A check program: not built by default, one source, linked with the game
@@ -97,19 +125,50 @@ woj_check(woj-controls-check native/mission/tests/controls.cpp)
 woj_check(woj-hover-down-check native/mission/tests/hover_down.cpp)
 woj_check(woj-frame-interpolation-check native/mission/tests/frame_interpolation.cpp)
 woj_check(woj-remaster-effects-check native/mission/tests/remaster_effects.cpp)
+# The engine jets' checks read the palettes of the same shared header (21 December 2026).
+set_property(SOURCE native/mission/tests/remaster_effects.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../gp1/src/render")
+woj_check(woj-restored-effects-check native/mission/tests/restored_effects.cpp)
+woj_check(woj-face-culling-check native/mission/tests/face_culling.cpp)
 woj_check(woj-surface-marks-check native/mission/tests/surface_marks.cpp)
 woj_check(woj-frame-pacing-check native/mission/tests/frame_pacing.cpp)
+woj_check(woj-surface-check native/mission/tests/surface.cpp)
 woj_check(woj-depth-precision-check verification/native-depth-precision.cpp)
 woj_check(woj-civilian-contact-check native/mission/tests/civilian_contacts.cpp)
 woj_check(woj-civilian-destruction-check verification/native-civilian-destruction.cpp)
 woj_check(woj-wide-breakup-check verification/native-wide-breakup.cpp)
 woj_check(woj-wide-gameplay-check verification/native-wide-gameplay.cpp)
 target_link_libraries(woj-mission PUBLIC SDL2::SDL2 OpenGL::GL PRIVATE Freetype::Freetype ZLIB::ZLIB)
-add_executable(woj-native-mission native/mission/mission_loading.cpp native/mission/main.cpp native/mission/video.cpp)
+target_sources(woj-mission PRIVATE native/mission/mission_loading.cpp native/mission/main.cpp native/mission/video.cpp)
+add_executable(woj-native-mission native/mission/campaign_main.cpp)
+if(NOT WIN32)
+    target_sources(woj-mission PRIVATE native/mission/gped_live.cpp)
+    add_executable(gped-player native/mission/gped_main.cpp)
+    target_link_libraries(gped-player PRIVATE woj-mission)
+endif()
 if(EXISTS "${monitor_master}")
     add_dependencies(woj-native-mission woj-monitor-pack)
 endif()
-include(native/mission/gped_preview.cmake)
+if(WIN32 AND GP2_BUILD_GPED_E3)
+    target_compile_definitions(woj-mission PRIVATE GPED_WINDOWS_PLAYER)
+    add_executable(gped-player EXCLUDE_FROM_ALL native/mission/gped_main.cpp)
+    add_executable(gped-routes EXCLUDE_FROM_ALL native/mission/gped_routes.cpp)
+    add_executable(gped-owned-worker EXCLUDE_FROM_ALL native/mission/gped_owned_worker.cpp)
+    foreach(target gped-player gped-routes)
+        target_link_libraries(${target} PRIVATE woj-mission)
+        target_link_options(${target} PRIVATE -municode)
+    endforeach()
+    target_compile_features(gped-owned-worker PRIVATE cxx_std_17)
+    target_compile_definitions(gped-owned-worker PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX)
+    target_link_options(gped-owned-worker PRIVATE -municode)
+endif()
+if(GP2_BUILD_GPED_E0 AND WIN32)
+    include(native/mission/gped_preview.cmake)
+endif()
+if(GP2_BUILD_GPED_PREVIEW)
+    include(native/mission/gped_preview.cmake)
+    add_dependencies(woj-native-mission gped-player)
+endif()
 target_compile_options(woj-native-mission PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(woj-native-mission PRIVATE woj-mission)
 woj_check(woj-patrol-pilot verification/native-patrol-pilot.cpp)
@@ -238,7 +297,42 @@ woj_check(woj-hoop-pilot verification/pilot/hoop-pilot.cpp)
 # The reference test uses locally reproduced OEM gamma values.
 set(gamma_ref "${CMAKE_CURRENT_BINARY_DIR}/generated/gamma_reference.inc")
 add_custom_command(OUTPUT "${gamma_ref}"
-    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-gamma-reference.py" "${gamma_ref}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-gamma-reference.py" "${gamma_ref}"
     DEPENDS tools/build-gamma-reference.py ../gp1/scripts/catalog_bloom_gamma.py VERBATIM)
 target_sources(woj-display-check PRIVATE "${gamma_ref}")
 target_include_directories(woj-display-check PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+if(BUILD_TESTING)
+    include(cmake/native_tests.cmake)
+endif()
+
+if(WIN32 AND BUILD_TESTING)
+    include(cmake/windows_platform_tests.cmake)
+endif()
+
+if(WIN32)
+    target_compile_definitions(woj-mission PUBLIC NOMINMAX _WIN32_WINNT=0x0A00)
+    target_compile_options(woj-mission PUBLIC
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/native/mission/platform/windows_headers.hpp\">")
+    target_link_options(woj-native-mission PRIVATE -municode)
+    target_link_libraries(woj-mission PUBLIC winpthread)
+    get_filename_component(toolchain_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    get_filename_component(toolchain_root "${toolchain_bin}" DIRECTORY)
+    # vcpkg stages its own DLLs; these three come from the pinned compiler.
+    foreach(runtime
+        "libc++.dll;952b41b1370ddb5e7299cc9fcefce2ad8c2021409948b057ec4d903c03760b6c"
+        "libunwind.dll;8d9f60801f50c0a6cb7beb7fd2e121f98bf39ebe40e6c7e07a8a39fccb817c03"
+        "libwinpthread-1.dll;849d176464140e0705bd4fdec6974a1d6efeba20efebc13a364c58b7bf0ba594")
+        list(GET runtime 0 runtime_name)
+        list(GET runtime 1 runtime_hash)
+        add_custom_command(TARGET woj-native-mission POST_BUILD
+            COMMAND "${CMAKE_COMMAND}"
+                "-DSOURCE=${toolchain_root}/x86_64-w64-mingw32/bin/${runtime_name}"
+                "-DDESTINATION=$<TARGET_FILE_DIR:woj-native-mission>/${runtime_name}"
+                "-DEXPECTED_SHA256=${runtime_hash}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/../gp1/cmake/StageWindowsRuntime.cmake"
+            VERBATIM COMMENT "Staging verified x64 ${runtime_name}")
+    endforeach()
+    configure_file(".local/subtitles/gp2.en.gps"
+        "${CMAKE_CURRENT_BINARY_DIR}/../.local/subtitles/gp2.en.gps" COPYONLY)
+endif()

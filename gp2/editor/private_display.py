@@ -13,6 +13,25 @@ from Xlib import display, error
 
 
 class PrivateDisplay:
+    last_pointer = None
+
+    def move_pointer(self, window, position, pixel):
+        """Forward motion in pane units and position only the private menu cursor."""
+        from Xlib import X
+        from Xlib.ext import xtest
+
+        # XInput2 exposes the operands of absolute XTest motion as raw counts.
+        # SDL would turn the craft by its entire cursor position on every event.
+        # A warp in the private display updates the menu without adding raw motion.
+        if self.last_pointer is not None:
+            dx = position[0] - self.last_pointer[0]
+            dy = position[1] - self.last_pointer[1]
+            if dx or dy:
+                xtest.fake_input(self.display, X.MotionNotify, detail=1, x=dx, y=dy)
+        self.last_pointer = position
+        window.warp_pointer(*pixel)
+        self.display.flush()
+
     def connect_display(self):
         cookie = os.urandom(16)
         # Simultaneous private sessions can have separate abstract X socket

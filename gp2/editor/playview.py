@@ -6,7 +6,7 @@ from widgets import box,pack,pad,label,button
 class PlayView(Gtk.Box):
     def __init__(self,host):
         super().__init__(orientation=Gtk.Orientation.VERTICAL,spacing=0)
-        self.host=host;self.bridge=None;self.fallback=None;self.display=None;self.window=None;self.pending=None
+        self.host=host;self.bridge=None;self.fallback=None;self.display=None;self.window=None;self.pending=None;self.xinput=None
         self.header=pack(self,pad(box(False,8),8))
         self.caption=pack(self.header,label("Native playtest","subheading"),True)
         pack(self.header,button("Restart",host.restart))
@@ -46,10 +46,7 @@ class PlayView(Gtk.Box):
         from Xlib import X,error
         if self.window is not None:
             if self.bridge:return
-            while self.display.pending_events():
-                if self.display.next_event().type==X.KeyPress:
-                    self.host.stop()
-                    break
+            self.xinput.poll()
             return
         if self.pending is not None:
             if self.surface.get_mapped() and self.surface.get_allocated_width()>32:
@@ -80,16 +77,16 @@ class PlayView(Gtk.Box):
         xid=GdkX11.X11Window.get_xid(self.surface.get_window())
         parent=self.display.create_resource_object("window",xid)
         # Keep the game alive if the UI connection is closed before SDL exits.
-        from Xlib import X,XK
+        from Xlib import X
         window.change_save_set(X.SetModeInsert)
         window.reparent(parent,0,0);window.map();self.window=window
-        key=self.display.keysym_to_keycode(XK.string_to_keysym("Escape"))
-        for locks in (0,X.LockMask,X.Mod2Mask,X.LockMask|X.Mod2Mask):
-            window.grab_key(key,X.ControlMask|locks,False,X.GrabModeAsync,X.GrabModeAsync)
-        self.caption.set_text(f'Native playtest   ·   {self.host.p["title"]}   ·   Ctrl+Esc to return')
+        from play_capture import X11PlayerInput, PLAY_HINTS
+        host_id = GdkX11.X11Window.get_xid(self.host.get_window())
+        host_window = self.display.create_resource_object("window", host_id)
+        self.caption.set_text(PLAY_HINTS)
+        self.xinput = X11PlayerInput(self.display, window, host_window, self.host.notice, self.host.stop)
         self.resize();self.display.sync()
         focused=self.display.get_input_focus().focus
-        host_id=GdkX11.X11Window.get_xid(self.host.get_window())
         if self.host.is_active() or getattr(focused,"id",focused) in (window.id,host_id,0,1):
             self.focus()
     def resize(self):
@@ -99,13 +96,14 @@ class PlayView(Gtk.Box):
                               height=max(1,self.surface.get_allocated_height()*scale))
         self.display.flush()
     def focus(self):
-        if self.bridge:return False
+        if self.bridge or (self.xinput and self.xinput.released):return False
         if self.window:
             from Xlib import X
             if self.window.get_attributes().map_state==X.IsViewable:
                 self.window.set_input_focus(X.RevertToParent,X.CurrentTime);self.display.flush()
         return False
     def release(self):
+        self.xinput = None
         if self.bridge:
             self.bridge.close();self.bridge=None
         elif self.display:self.display.close()

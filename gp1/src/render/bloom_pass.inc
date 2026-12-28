@@ -47,13 +47,15 @@ static void bloom_input_frame(void){
  * with the same depth, coverage and blending as colour; blur never reads colour. */
 static struct {
     GLuint emission,ms,resolve,work[2],fbo[2],program,vao;
-    GLint step,mode,gain,bounds;
+    GLint step,mode,gain,bounds,cut;
     int width,height,samples,active,failed,view,ui;
     uint64_t scene_generation;
     unsigned frames;
     int sources,rect[4];float minx,miny,maxx,maxy;
-    /* Sources that drive the bloom past its ordinary range (glare, below). */
+    /* Sources that drive the bloom past its ordinary range (glare, below): the weapons' hot layers, and
+     * apart from them (21 December 2026) the craft engine jets' hot layers (material.glare_engine). */
     int glare;float glare_minx,glare_miny,glare_maxx,glare_maxy;
+    int engine_glare;float engine_minx,engine_miny,engine_maxx,engine_maxy;
 } bloom;
 /* Medium effects (docs/WEAPON-EFFECTS.md#glare). Ordinary emitters write at
  * most 1 a channel. A hot effect layer writes GP_RENDER_FX_GLARE_GAIN times
@@ -63,6 +65,10 @@ static struct {
 static int fx_glare_enabled;
 static const float glare_threshold=1.25f,glare_gain=.4f,glare_cap=.32f;
 void gp_render_fx_glare_enable(int enabled){fx_glare_enabled=!!enabled;}
+/* The engine jets' own pass thresholds at its own cut (21 December 2026, verdict 3); until weapon_fx.c sets it,
+ * the weapons' threshold. */
+static float engine_glare_cut=1.25f;
+void gp_render_fx_engine_glare_cut(float cut){engine_glare_cut=cut>0?cut:glare_threshold;}
 static void bloom_close(void){
     if(gl_DeleteTextures){gl_DeleteTextures(1,&bloom.emission);gl_DeleteTextures(2,bloom.work);}
     if(gl_DeleteRenderbuffers)gl_DeleteRenderbuffers(1,&bloom.ms);
@@ -75,7 +81,7 @@ int gp_render_bloom_active(void){return bloom.active&&!bloom.ui;}
 static float bloom_source_gain(const gp_render_material *m,const image *im){
     if(!bloom.active||m->surface_decal)return 0;
     if(bloom.ui)return !m->depth_test?(im?im->ui_emission_gain:m->ui_emission_gain):0;
-    return m->depth_test&&!m->hud_width?(im?(im->hud_w?0:im->emission_gain):m->emission_gain):0;
+    return m->depth_test&&!m->hud_width?(im&&im->atlas!=2?(im->hud_w?0:im->emission_gain):m->emission_gain):0; /* 2: a fire atlas (fx_art.inc) */
 }
 /* World emitters use their emission mask. In the interface pass a cockpit
  * screen or lamp image glows only in its lit texels (docs/SELECTIVE-BLOOM.md);
@@ -107,13 +113,20 @@ static void bloom_draw_state(const gp_render_material *m,uint32_t texture,const 
 static void bloom_note(const gp_render_material *m,uint32_t texture,const gp_render_vertex *v,size_t n,float visibility){
     if(visibility<=0)return;
     const image *im=texture?&r.textures[texture&65535]:NULL;
+    const int ours=!im||im->atlas==2; /* our own shapes, plain or with a fire atlas */
     if(bloom_source_gain(m,im)<=0)return;
     unsigned peak=0,alpha=0;
     for(size_t i=0;i<n;i++){for(unsigned c=0;c<3;c++)if(v[i].rgba[c]>peak)peak=v[i].rgba[c];if(v[i].rgba[3]>alpha)alpha=v[i].rgba[3];}
     if(!peak||(!alpha&&m->blend!=GP_BLEND_ONE_ONE&&m->blend!=GP_BLEND_OFF))return;
     bloom.sources=1;
     for(size_t i=0;i<n;i++){bloom.minx=fminf(bloom.minx,v[i].x);bloom.maxx=fmaxf(bloom.maxx,v[i].x);bloom.miny=fminf(bloom.miny,v[i].y);bloom.maxy=fmaxf(bloom.maxy,v[i].y);}
-    if(fx_glare_enabled&&!bloom.ui&&!im&&m->emission_gain>1){
+    if(fx_glare_enabled&&!bloom.ui&&ours&&m->emission_gain>1&&m->glare_engine){
+        bloom.engine_glare=1;
+        for(size_t i=0;i<n;i++){
+            bloom.engine_minx=fminf(bloom.engine_minx,v[i].x);bloom.engine_maxx=fmaxf(bloom.engine_maxx,v[i].x);
+            bloom.engine_miny=fminf(bloom.engine_miny,v[i].y);bloom.engine_maxy=fmaxf(bloom.engine_maxy,v[i].y);
+        }
+    }else if(fx_glare_enabled&&!bloom.ui&&ours&&m->emission_gain>1){
         bloom.glare=1;
         for(size_t i=0;i<n;i++){
             bloom.glare_minx=fminf(bloom.glare_minx,v[i].x);bloom.glare_maxx=fmaxf(bloom.glare_maxx,v[i].x);
@@ -139,10 +152,13 @@ static int bloom_prepare(void){
     if(bloom.program&&w==bloom.width&&h==bloom.height&&s==bloom.samples)return 1;
     bloom_close();
     const char *vs="#version 130\nout vec2 uv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p*2.-1.,0,1);}";
-    const char *fs="#version 130\nin vec2 uv;out vec4 colour;uniform sampler2D source,near_image;uniform vec2 step_size;uniform vec4 bounds;uniform int mode;uniform float gain,near_limit;"
+    const char *fs="#version 130\nin vec2 uv;out vec4 colour;uniform sampler2D source,near_image;uniform vec2 step_size;uniform vec4 bounds,cut;uniform int mode;uniform float gain,near_limit;"
       "vec3 tap(vec2 p){return texture(source,clamp(p,bounds.xy,bounds.zw)).rgb;}"
-      /* Glare: the part of an emission above `gain`, in its own hue. */
-      "vec3 hot(vec2 p){vec3 e=tap(p);float k=max(e.r,max(e.g,e.b));return e*max(1.-gain/max(k,1e-4),0.);}"
+      /* Glare: the part of an emission above `gain`, in its own hue, taken only inside `bounds` and outside
+       * `cut`. The weapons' glare passes the whole picture and an empty cut, so it reads the emission as it
+       * always has; the engine jets' glare passes their hot layers' own extent and the weapons' rectangle
+       * (21 December 2026). */
+      "vec3 hot(vec2 p){if(any(lessThan(p,bounds.xy))||any(greaterThan(p,bounds.zw))||(all(greaterThan(p,cut.xy))&&all(lessThan(p,cut.zw))))return vec3(0.);vec3 e=tap(p);float k=max(e.r,max(e.g,e.b));return e*max(1.-gain/max(k,1e-4),0.);}"
       "void main(){vec3 c;"
       "if(mode==0){c=(tap(uv+vec2(-step_size.x,-step_size.y))+tap(uv+vec2(step_size.x,-step_size.y))+tap(uv+vec2(-step_size.x,step_size.y))+tap(uv+step_size))*.25;}"
       "else if(mode==1){c=tap(uv)*.227027;c+=(tap(uv+step_size*1.384615)+tap(uv-step_size*1.384615))*.316216;c+=(tap(uv+step_size*3.230769)+tap(uv-step_size*3.230769))*.070270;}"
@@ -155,7 +171,7 @@ static int bloom_prepare(void){
     bloom.program=gl_CreateProgram();gl_AttachShader(bloom.program,v);gl_AttachShader(bloom.program,f);link_program(bloom.program);
     gl_DeleteShader(v);gl_DeleteShader(f);GLint linked=0;gl_GetProgramiv(bloom.program,GL_LINK_STATUS,&linked);if(!linked)return fail("Bloom shader link failed");
     gl_UseProgram(bloom.program);gl_Uniform1i(gl_GetUniformLocation(bloom.program,"source"),0);gl_Uniform1i(gl_GetUniformLocation(bloom.program,"near_image"),1);
-    bloom.step=gl_GetUniformLocation(bloom.program,"step_size");bloom.mode=gl_GetUniformLocation(bloom.program,"mode");bloom.gain=gl_GetUniformLocation(bloom.program,"gain");bloom.bounds=gl_GetUniformLocation(bloom.program,"bounds");
+    bloom.step=gl_GetUniformLocation(bloom.program,"step_size");bloom.mode=gl_GetUniformLocation(bloom.program,"mode");bloom.gain=gl_GetUniformLocation(bloom.program,"gain");bloom.bounds=gl_GetUniformLocation(bloom.program,"bounds");bloom.cut=gl_GetUniformLocation(bloom.program,"cut");
     gl_Uniform1f(gl_GetUniformLocation(bloom.program,"near_limit"),glare_cap);
     gl_GenVertexArrays(1,&bloom.vao);
     gl_ActiveTexture(GL_TEXTURE0);
@@ -205,6 +221,7 @@ static int bloom_begin_mode(int ui){
         gl_ClearColor(0,0,0,0);gl_Clear(GL_COLOR_BUFFER_BIT);
         bloom.sources=0;bloom.minx=r.info.logical_width;bloom.miny=r.info.logical_height;bloom.maxx=bloom.maxy=0;
         bloom.glare=0;bloom.glare_minx=r.info.logical_width;bloom.glare_miny=r.info.logical_height;bloom.glare_maxx=bloom.glare_maxy=0;
+        bloom.engine_glare=0;bloom.engine_minx=r.info.logical_width;bloom.engine_miny=r.info.logical_height;bloom.engine_maxx=bloom.engine_maxy=0;
         bloom.active=1;bloom.view=!ui&&getenv("GP_BLOOM_VIEW")&&!strcmp(getenv("GP_BLOOM_VIEW"),"1");
     }
     const GLenum colour=GL_COLOR_ATTACHMENT0;gl_DrawBuffers(1,&colour);
@@ -263,23 +280,45 @@ static void bloom_capture(const char *name,GLuint framebuffer){
  * emission above the threshold, at half resolution inside the hot layers'
  * own rectangle, then one added composite. The margin holds the whole reach,
  * so the blur is zero at the rectangle's edge and a tap clamped there adds
- * nothing. */
-static void bloom_glare(target *scene){
+ * nothing.
+ *
+ * Two kinds of source, each with its own rectangle and pass (21 December 2026).
+ * The weapons' glare (engine==0) thresholds the whole emission inside its
+ * rectangle exactly as it always has, so a finished weapon's pixels do not
+ * change. Where other sources there add up past the threshold close to the
+ * rectangle's edge, that glare is cut at the edge in a straight line: a fault
+ * of the finished weapons, recorded and left as it is. The engine jets' glare
+ * (engine==1) thresholds only their hot layers' own extent (one pixel wider),
+ * which lies a whole margin inside its rectangle, so nothing it blurs can reach
+ * the edge, and it leaves out the weapons' rectangle when the frame has one,
+ * so no pixel feeds both passes. Its rectangle out[4] is returned for that. */
+static void bloom_glare(target *scene,int engine,float minx,float miny,float maxx,float maxy,const int *cut,int out[4]){
     const float radius=bloom_radius(),steps[]={radius,radius*2.4f,radius*6.f};
     float reach=4.f;
     for(int i=0;i<3;i++)reach+=3.231f*steps[i];
     const int margin=(int)ceilf(reach),bottom=r.info.drawable_height-r.info.y-r.info.height;
     const float sx=(float)r.info.width/r.info.logical_width,sy=(float)r.info.height/r.info.logical_height;
     int rect[4],standard[4];
-    rect[0]=(int)fmaxf(r.info.x,floorf(r.info.x+bloom.glare_minx*sx)-margin);
-    rect[2]=(int)fminf(r.info.x+r.info.width,ceilf(r.info.x+bloom.glare_maxx*sx)+margin);
-    rect[1]=(int)fmaxf(bottom,floorf(r.info.drawable_height-r.info.y-bloom.glare_maxy*sy)-margin);
-    rect[3]=(int)fminf(bottom+r.info.height,ceilf(r.info.drawable_height-r.info.y-bloom.glare_miny*sy)+margin);
+    rect[0]=(int)fmaxf(r.info.x,floorf(r.info.x+minx*sx)-margin);
+    rect[2]=(int)fminf(r.info.x+r.info.width,ceilf(r.info.x+maxx*sx)+margin);
+    rect[1]=(int)fmaxf(bottom,floorf(r.info.drawable_height-r.info.y-maxy*sy)-margin);
+    rect[3]=(int)fminf(bottom+r.info.height,ceilf(r.info.drawable_height-r.info.y-miny*sy)+margin);
     if(rect[2]-rect[0]<4||rect[3]-rect[1]<4)return;
+    if(out)memcpy(out,rect,sizeof rect);
     memcpy(standard,bloom.rect,sizeof standard);memcpy(bloom.rect,rect,sizeof rect);
     gl_Disable(GL_BLEND);
     /* The emission is whole; the work targets hold this frame only inside the rectangle. */
-    gl_Uniform4f(bloom.bounds,0,0,1,1);gl_Uniform1f(bloom.gain,glare_threshold);
+    if(!engine)gl_Uniform4f(bloom.bounds,0,0,1,1);
+    else{
+        const float inner[4]={floorf(r.info.x+minx*sx)-1.f,floorf(r.info.drawable_height-r.info.y-maxy*sy)-1.f,
+                              ceilf(r.info.x+maxx*sx)+1.f,ceilf(r.info.drawable_height-r.info.y-miny*sy)+1.f};
+        gl_Uniform4f(bloom.bounds,inner[0]/bloom.width,inner[1]/bloom.height,inner[2]/bloom.width,inner[3]/bloom.height);
+    }
+    /* The cut, in the half-resolution pixels the threshold pass writes (bloom_pass's scissor). */
+    const float hw=(float)((bloom.width+1)/2),hh=(float)((bloom.height+1)/2);
+    if(cut)gl_Uniform4f(bloom.cut,(cut[0]/2)/hw,(cut[1]/2)/hh,((cut[2]+1)/2)/hw,((cut[3]+1)/2)/hh);
+    else gl_Uniform4f(bloom.cut,2.f,2.f,-1.f,-1.f);
+    gl_Uniform1f(bloom.gain,engine?engine_glare_cut:glare_threshold);
     bloom_pass(bloom.fbo[0],bloom.emission,5,steps[0]/bloom.width,0,0);
     gl_Uniform4f(bloom.bounds,(rect[0]+1.f)/bloom.width,(rect[1]+1.f)/bloom.height,(rect[2]-1.f)/bloom.width,(rect[3]-1.f)/bloom.height);
     bloom_pass(bloom.fbo[1],bloom.work[0],1,0,steps[0]/bloom.height,0);
@@ -334,7 +373,11 @@ static int bloom_composite(void){
     /* Existing HUD phosphor and CRT glow remain the tight inner treatment. */
     gl_Uniform1f(bloom.gain,r.options.bloom_strength/100.f);
     bloom_pass(scene->framebuffer,bloom.view?bloom.emission:bloom.work[1],bloom.view?3:2,0,0,1);
-    if(bloom.glare&&!bloom.ui&&!bloom.view)bloom_glare(scene);
+    if(!bloom.ui&&!bloom.view){
+        int weapons[4],have=0;
+        if(bloom.glare){weapons[0]=-1;bloom_glare(scene,0,bloom.glare_minx,bloom.glare_miny,bloom.glare_maxx,bloom.glare_maxy,NULL,weapons);have=weapons[0]!=-1;}
+        if(bloom.engine_glare)bloom_glare(scene,1,bloom.engine_minx,bloom.engine_miny,bloom.engine_maxx,bloom.engine_maxy,have?weapons:NULL,NULL);
+    }
     if(!bloom.ui)bloom_capture("world-after",scene->framebuffer);
     gl_BindFramebuffer(GL_FRAMEBUFFER,scene->framebuffer);
     gl_Disable(GL_SCISSOR_TEST);gl_Viewport(r.info.x,r.info.drawable_height-r.info.y-r.info.height,r.info.width,r.info.height);
@@ -342,7 +385,9 @@ static int bloom_composite(void){
     return check_gl("bloom world composite");
 }
 int gp_render_bloom_world_end(void){
+    surface_world_end(); /* surface shading's world/HUD boundary (surface_pass.inc) */
     if(bloom.ui)return 1;
+    if(!timer_world_end())return 0; /* GP_SURFACE_TIMERS: the world's drawing ends here */
     if(!bloom_composite())return 0;
     /* The existing optional world-frame capture can bracket this exposure
      * on exactly the same simulation tick, including the same bloom and AA. */

@@ -1,6 +1,7 @@
 /* Renderer-owned GPU composition, included after the ordinary draw helpers.
  * The retained scene target is never modified by CRT or screen-space text. */
 #include "crt_shaders.inc"
+#include "../host_path_io.h"
 #include "../../../shared/hud_glyphs.h"
 typedef struct {GLuint framebuffer,texture;int width,height;} crt_target;
 static struct {
@@ -40,7 +41,7 @@ static int crt_allocate(crt_target *t,int width,int height,int linear_light){
 static uint32_t crt_word(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 #include "crt_motion.inc"
 static uint8_t *crt_read_asset(const char *path){
-    FILE *f=fopen(path,"rb");if(!f){fail("Cannot open CRT monitor asset: %s",path);return NULL;}
+    FILE *f=gp_host_fopen(path,"rb");if(!f){fail("Cannot open CRT monitor asset: %s",path);return NULL;}
     uint8_t header[20];size_t bytes=2773u*1191u*3u;
     uint8_t *data=NULL;
     if(fread(header,1,20,f)!=20||memcmp(header,"GPCRT01\0",8)||

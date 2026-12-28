@@ -37,9 +37,32 @@ SINGLE={'MuzzleFlash':('MUZZLE',0),'GpSpike1':('SPIKE',0),'GpSpike2':('SPIKE',1)
         # discs are the engine glow's texture, glo01), and variant 1 the red haze where it hits, GpHazemag (lasglow).
         # Only the laser draws these two. Its hit also draws GpSpike1 and four GpPart2, which other weapons share:
         # the game knows those by the haze they stand with (docs/WEAPON-EFFECTS.md).
-        'GpNewLaser':('LASER',0),'GpHazemag':('LASER',1)}
+        'GpNewLaser':('LASER',0),'GpHazemag':('LASER',1),
+        # Craft engine glows (21 December 2026; docs/WEAPON-EFFECTS.md): glow shapes that only craft carry, as parts
+        # of their models. The engine glows that use GpGlowmaa, GpGlowmst, GpGlowmfs or GpGlowwp keep those shapes'
+        # kinds above; the game tells a craft's from a missile's or a trail by the model it is a part of.
+        'GpGlowwbp':('ENGINE',0),'GpGlowwyo2':('ENGINE',1),'GpGpGlowib':('ENGINE',2),
+        # The body of the DROPBOMB (23 December 2026). It is not replaced: the game follows it as it falls, and knows
+        # by it that the blast it ends in is a DROPBOMB's and not a BMB-1000's (docs/WEAPON-EFFECTS.md).
+        'GpBomb01':('DROPBOMB',0),
+        # The dark violet haze that grows and shrinks inside the EPP's hit (23 December 2026). The PLASMA weapon draws it
+        # as well, so the kind is that weapon's and the number leaves room for its other shapes: the game replaces it
+        # only where an EPP has just struck (docs/WEAPON-EFFECTS.md) and leaves it to the original anywhere else.
+        'GpHazemhy':('PLASMA',5),
+        # The PLASMA's own shapes (23 December 2026): variants 0 to 4 the pink ring that stands round each glow of the
+        # lance and grows in five steps, one shape a step, and 6 the blue-white points thrown from its hit. The EPP's
+        # hit throws those points as well: the game knows the PLASMA's by the haze they start beside.
+        'GpPlashock1':('PLASMA',0),'GpPlashock2':('PLASMA',1),'GpPlashock3':('PLASMA',2),'GpPlashock4':('PLASMA',3),
+        'GpPlashock5':('PLASMA',4),'GpEpbal5':('PLASMA',6),
+        # The SUPPLIES crate and its parachute (23 December 2026). Neither is replaced: the green glow that the crate
+        # carries is a lamp that blinks and not an engine, and the game knows it by the crate it is a part of.
+        'GpCrate01':('CRATE',0),'GpChute01':('CRATE',1)}
+# The rings of the BEACON (23 December 2026): six steps for each of its three colours, green, blue and red-gold.
+# They are not replaced: the game knows a BEACON by them (docs/WEAPON-EFFECTS.md).
+SINGLE.update({f'Gp{letter}smoke{step+1}':('BEACON_RING',6*colour+step) for colour,letter in enumerate('FBR') for step in range(6)})
 KINDS=['TRACER','MUZZLE','SPIKE','IMPACT_HAZE','EXHAUST_HAZE','MISSILE_GLOW','FLASH','FIREBALL','SHOCK',
-       'BOLT','GLOW','PARTICLE','BURST_HAZE','BOMBLET','LASER']   # appended only: the trace prints these numbers
+       'BOLT','GLOW','PARTICLE','BURST_HAZE','BOMBLET','LASER','ENGINE','DROPBOMB','PLASMA',
+       'BEACON_RING','CRATE']   # appended only: the trace prints these numbers
 SEQUENCES=[(re.compile(r'GpKlm([1-4])x(\d\d)$'),'FIREBALL',lambda m:(int(m[1])-1,int(m[2])-1,28)),
            (re.compile(r'GpFbmbx(\d\d)$'),'FIREBALL',lambda m:(4,int(m[1])-1,25)),
            (re.compile(r'GpExp2_(\d+)$'),'FIREBALL',lambda m:(5,int(m[1])-1,15)),

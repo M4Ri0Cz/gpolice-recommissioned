@@ -2,6 +2,7 @@
 # Build the project artwork shared by both architectures. Keep existing packs.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+python3 -B scripts/prepare_hd_packs.py
 menus=assets/menus/GPoliceMenus.bin
 if [[ ! -e "$menus" ]]; then
     stage=$(mktemp -d assets/menus/.pack.XXXXXXXX)

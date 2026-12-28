@@ -18,6 +18,7 @@ NAME.mid and NAME.far (docs/WEAPON-EFFECTS.md#detail). The header is baked
 from those, never from the model directly, so the .blend is the source of the
 game's data.
 """
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -28,6 +29,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import weapon_fx_model as model  # noqa: E402
+import card_pictures  # noqa: E402
+import rings_atlas  # noqa: E402
+import rings_geometry  # noqa: E402
 
 BLEND = ROOT / 'assets/effects/weapon-fx.blend'
 HEADER = ROOT / 'src/render/weapon_fx_assets.h'
@@ -119,8 +123,10 @@ def build_scene():
 def read_scene():
     """The layers as numpy arrays, from the open .blend."""
     palettes = json.loads(bpy.data.texts['weapon_fx_palettes.json'].as_string())
-    assets = []
+    assets, built = [], {a.name for a in model.build(0)}   # a mesh the model no longer makes is left out
     for collection in sorted((c for c in bpy.data.collections if 'fx_order' in c), key=lambda c: (c['fx_order'], c.get('fx_detail', 0))):
+        if collection.get('fx_name', collection.name) not in built:
+            continue
         frames, layers = int(collection['fx_frames']), []
         for obj in sorted((o for o in collection.objects if 'fx_layer' in o), key=lambda o: o['fx_layer']):
             mesh = obj.data
@@ -149,6 +155,72 @@ def read_scene():
 def rows(values, per=32):
     values = [str(int(v)) for v in values]
     return ',\n'.join(','.join(values[i:i + per]) for i in range(0, len(values), per))
+
+
+def rings():
+    """The ring atlas and the tables of its bands (scripts/rings_atlas.py, scripts/rings_geometry.py; drawn by
+    src/render/fx_rings.h). These come from formulas and not from the .blend: a texture has no mesh to edit."""
+    a, g = rings_atlas, rings_geometry
+    levels, young, old = a.build()
+    assert (young, old) == (g.SHOCK_YOUNG_LEVEL, g.SHOCK_OLD_LEVEL), 'rings_geometry.py holds old level tables'
+    assert tuple(a.lance_light()) == g.LANCE_LIGHT, 'rings_geometry.py holds an old LANCE_LIGHT'
+    data = b''.join(level.tobytes() for level in levels)
+    assert all((level[..., 3] == 255).all() for level in levels)
+    number = lambda v: '%sf' % (lambda t: t if '.' in t or 'e' in t else t + '.')('%.9g' % float(v))
+    line = lambda row: '{' + ','.join(number(v) for v in row) + '}'
+    texels = np.concatenate([level[..., :3].ravel() for level in levels])
+    out = ['/* The rings: one atlas of our own and the tables of its bands (scripts/rings_atlas.py, scripts/rings_geometry.py).',
+           ' * RGB, every mip level, largest first; alpha is 255 throughout. SHA-256 of the levels as RGBA:',
+           ' * ' + hashlib.sha256(data).hexdigest() + ' */',
+           'enum { GP_FX_RING_SIZE=%d, GP_FX_RING_LEVELS=%d, GP_FX_RING_TEXELS=%d, GP_FX_RING_GUTTER=%d };' % (
+               a.SIZE, len(levels), len(texels) // 3, a.GUTTER),
+           'enum { ' + ', '.join('GP_FX_RING_' + n.upper() for n in a.CELLS) + ', GP_FX_RING_CELLS };',
+           'static const uint16_t gp_fx_ring_cells[GP_FX_RING_CELLS][4]={' + ','.join('{%d,%d,%d,%d}' % c for c in a.CELLS.values()) + '}; /* x, y, width, height in texels */',
+           'enum { GP_FX_RING_SHOCK_SEGMENTS=%d, GP_FX_RING_LINE_SEGMENTS=%d, GP_FX_RING_WASH_SEGMENTS=%d, GP_FX_RING_ARC_SEGMENTS=%d, GP_FX_RING_FILAMENTS=%d };' % (
+               a.SHOCK_SEGMENTS, a.PLASMA_SEGMENTS, g.WASH_SEGMENTS, g.ARC_SEGMENTS, g.FILAMENTS),
+           'enum { GP_FX_RING_PERIOD=%d, GP_FX_RING_PAD=%d, GP_FX_RING_WASH_PERIOD=%d, GP_FX_RING_WASH_PAD=%d, GP_FX_RING_AGES=%d, GP_FX_RING_AGE_ROWS=%d, GP_FX_RING_AGE_COLUMN=%d }; /* texels along v */' % (
+               a.SHOCK_PERIOD, a.SHOCK_PAD, a.WASH_PERIOD, a.WASH_PAD, a.LANCE_AGES, a.LANCE_ROWS, a.LANCE_COLUMN),
+           'static const float gp_fx_ring_shock_band[2][2]={%s,%s}; /* inner and outer circle at scale 256: young, old */' % tuple(
+               line(r * a.SHOCK_UNIT for r in a.SHOCK_BAND[c]) for c in ('shock_young', 'shock_old')),
+           'enum { GP_FX_RING_SHOCK_STEPS=%d };' % (len(young) - 1),
+           'static const float gp_fx_ring_shock_level[2][GP_FX_RING_SHOCK_STEPS+1]={%s,%s}; /* at even steps of its life */' % (line(young), line(old)),
+           'static const float gp_fx_ring_shock_drift=%s; /* radians over its life */' % number(a.SHOCK_DRIFT),
+           'static const float gp_fx_ring_line=%s; /* the PLASMA line\'s radius at scale 256 */' % number(a.PLASMA_LINE),
+           'static const float gp_fx_ring_line_band[2]=%s,gp_fx_ring_wash_band[2]=%s; /* line radii */' % (
+               line(a.PLASMA_BAND), line((a.PLASMA_WASH[0][0], a.PLASMA_WASH[-1][0]))),
+           'static const float gp_fx_ring_line_at[GP_FX_RING_AGES]=%s; /* the progress each age is drawn for */' % line(a.LANCE_STOPS),
+           'static const float gp_fx_ring_line_light[GP_FX_RING_AGES]=%s;' % line(g.LANCE_LIGHT),
+           'static const float gp_fx_ring_arc_turn[2]=%s;' % line(run for _, run in a.PLASMA_ARCS),
+           'static const float gp_fx_ring_arc_half[%d][2]={%s}; /* progress, half-width in line radii */' % (
+               len(a.PLASMA_ARC_HALF), ','.join(line(row) for row in zip(a.PLASMA_AGES, a.PLASMA_ARC_HALF))),
+           'static const float gp_fx_ring_filaments[GP_FX_RING_FILAMENTS][5]={%s}; /* start (radians), reach (line radii), lean, born, dies */' % (
+               ','.join(line(row) for row in g.FILAMENT_TABLE)),
+           'static const float gp_fx_ring_filament_half=%s,gp_fx_ring_filament_ms=%s;' % (number(a.FILAMENT_HALF), number(g.FILAMENT_STEP_MS)),
+           'static const uint8_t gp_fx_ring_texels[GP_FX_RING_TEXELS*3]={\n' + rows(texels, 48) + '};']
+    print('ring atlas', len(data), 'bytes, sha256', hashlib.sha256(data).hexdigest())
+    return out
+
+
+def cards():
+    """The pictures of the cards (scripts/card_pictures.py; drawn by shared/fx_card.h and src/render/ fx_card_parts.h), packed
+    by zlib, which the game unpacks with the library it has. They come from formulas and not from the .blend, by way
+    of scripts/card_pictures.bin."""
+    c, b = card_pictures, card_pictures.BEACON
+    sets, texels, packed = c.load()
+    number = lambda v: '%sf' % (lambda t: t if '.' in t or 'e' in t else t + '.')('%.9g' % float(v))
+    out = ['/* The pictures of the cards: our own drawings (scripts/card_pictures.py), RGB on black, in places of %d x %d texels' % (c.PLACE, c.PLACE),
+           ' * in one atlas of %d x %d places. Packed by zlib, one place after the other in the order of the table; the places' % (c.COLUMNS, c.ROWS),
+           ' * it leaves out are black. SHA-256 of the %d unpacked bytes: %s */' % (texels.size, hashlib.sha256(texels.tobytes()).hexdigest()),
+           'enum { GP_FX_CARD_PLACE=%d, GP_FX_CARD_PLACES=%d, GP_FX_CARD_BYTES=%d };' % (c.PLACE, c.COLUMNS * c.ROWS, texels.size),
+           'enum { ' + ', '.join('GP_FX_CARD_%s=%d' % (name.upper(), at) for name, at, _, _ in c.PLACES) + ' }; /* first places */',
+           'static const struct { uint8_t first,places,parts; } gp_fx_card_sets[%d]={%s}; /* parts: pictures a side of a place */' % (
+               len(sets), ','.join('{%d,%d,%d}' % row[1:] for row in sets)),
+           'enum { GP_FX_BEACON_VARIANTS=%d, GP_FX_BEACON_MOMENTS=%d, GP_FX_BEACON_LOOP=%d };' % (b['variants'], len(b['at']), b['loop']),
+           "static const float gp_fx_beacon_at[GP_FX_BEACON_MOMENTS]={%s}; /* the puff's pictures, in the original's frames */" % ','.join(number(t) for t in b['at']),
+           'static const float gp_fx_beacon_end=%s,gp_fx_beacon_fill=%s; /* black from here; the original quad\'s share of the card */' % (number(b['end']), number(b['fill'])),
+           'static const uint8_t gp_fx_card_packed[%d]={\n' % len(packed) + rows(packed, 48) + '};']
+    print('card pictures', texels.size, 'bytes, packed', len(packed))
+    return out
 
 
 def bake():
@@ -231,7 +303,7 @@ def bake():
             out.append('{"%s",%d,%d,%d,%.3ff,%s}, /* %s */' % (
                 asset['name'], asset['frames'], asset['loop'], len(asset['layers']), radius, table, asset['note']))
         out.append('},')
-    out += ['};', '#endif', '']
+    out += ['};', *rings(), *cards(), '#endif', '']
     return '\n'.join(out), summary
 
 

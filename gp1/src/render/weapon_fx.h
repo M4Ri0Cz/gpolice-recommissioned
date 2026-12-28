@@ -34,8 +34,10 @@ int gp_weapon_fx_lights(void);
 int gp_weapon_fx_marks(void);
 /* Running totals since the start: effects replaced, triangles submitted,
  * aftermath pieces started, ribbon lengths drawn, lights cast, missiles
- * followed in flight and lens flare discs redrawn. */
-typedef struct { uint64_t effects,triangles,kinds[16],particles,ribbons,lights,missiles,flares; } gp_weapon_fx_stats;
+ * followed in flight and lens flare discs redrawn. Craft engine jets (since
+ * 21 December 2026) are counted apart: the jets drawn and their triangles,
+ * which the effects and triangles before them leave out. */
+typedef struct { uint64_t effects,triangles,kinds[20],particles,ribbons,lights,missiles,flares,engines,engine_triangles; } gp_weapon_fx_stats;
 void gp_weapon_fx_stats_read(gp_weapon_fx_stats *out);
 /* The engine frame owner and the world boundary (458A44): replacements are
  * drawn only in the world pass of a game frame. */

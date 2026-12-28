@@ -109,13 +109,24 @@ void validate_opengl_context();         // After context creation; publish actua
 // fragments write zero there, so they hide light behind them; alpha smoke
 // attenuates it with the same blending as the colour.
 //
+// Surface shading (developer switches only; docs/SURFACE-SHADING.md): with
+// Features::surface the program is built from the same source with a surface
+// stage, by checked insertions as the bloom program is built. Each set of
+// elements has its own source with only that set's code (surface_elements);
+// with none named it is the general program of the views and of
+// WOJ_SURFACE=none, with everything in it. Never in the GLSL 1.10 conversion.
+// Without it the program and its calls are today's.
+//
 // It reproduces the states the scene uses (MODULATE, COMBINE with an RGB
 // scale, linear fog). The scene_gl wrappers below keep its uniforms in step
 // with texture, texture-environment and fog changes; with no shader active
 // they are the plain GL calls. Alpha testing stays a fixed-function stage.
 class SceneShader {
 public:
-    struct Features { bool crisp=false, radial=false, haze=false, bloom=false, motion=false; };
+    struct Features {
+        bool crisp=false, radial=false, haze=false, bloom=false, motion=false, furthest=false, surface=false;
+        unsigned surface_elements=0;   // with surface: the SURFACE_* bits its program holds; 0: the general program
+    };
     // One frame's atmosphere; colour 0..1, distances in world units, `up` the
     // world's +Y in eye space and `camera_y` the camera's world height.
     struct Haze {
@@ -138,6 +149,10 @@ public:
     void motion_blending();
     void anchor(const double eye[3]);  // radial distance and haze horizon origin, eye space
     void haze(const Haze*);            // this frame's atmosphere, or none
+    // Furthest only. Columns of the camera rotation take eye rays back
+    // to world axes by dot product. Bounds are relative to the camera.
+    void dome(const double view[16],const float walls[4],float roof,float veil);
+    void lattice(const float reveal[3]);
     void sky(bool);                    // draw the haze of empty sky instead of a surface
     // Bloom: a texture's emission gain and optional R8 texel mask (0 = every
     // texel). Unregistered textures do not glow; untextured draws glow only
@@ -146,6 +161,7 @@ public:
     void emission(GLuint texture,float gain,GLuint mask);
     void clear_emission();
     void emission_override(float gain);  // < 0: none
+    void smooth_sampling(bool);          // scene_gl::smooth_sampling
     static constexpr float additive_gain=.65f;
     // Interface bloom gains, the first game's: HUD markings and text 0.20,
     // panel and menu text 0.28. Backgrounds, frames and logos use 0.
@@ -154,6 +170,29 @@ public:
     // True when the interface pass since begin(true) set a gain above 0;
     // otherwise its emission is empty and the halo can be skipped.
     bool interface_emitted() const;
+    // Surface shading, with Features::surface only (otherwise these do
+    // nothing). surface_class: a texture's class (shared/surface_shading.h),
+    // kept in the same record as its emission; every other texture is class 0.
+    // surface_world(false): the following draws are outside the world (the
+    // cockpit), class -1, until the next begin(); the interface pass is -1
+    // throughout. view: SURFACE_VIEW_*; elements: SURFACE_* bits.
+    void surface_class(GLuint texture,int surface_class);
+    void surface_world(bool world);
+    // stepped: hold may step the light (0 under Bilinear (Original)).
+    void surface_setup(int view,unsigned elements,bool stepped=true);
+    // Where the light on painted metal comes from, a unit direction in eye space.
+    void surface_from(const float direction[3]);
+    // Soft smoke edges: the scene depth copy with the near and far planes, and
+    // the distance over which the following draws fade; 0 for none.
+    void surface_depth(GLuint depth,const float planes[2]);
+    void surface_fade(float distance);
+    int surface_view() const;
+    // Forget every cached uniform value, so the next sync writes them all
+    // (WOJ_SURFACE_ALTERNATE switches programs between frames).
+    void invalidate();
+    // The surface program's source for these features, or empty and `why`
+    // set when an insertion point is missing (woj-surface-check).
+    static std::string fragment_source(Features,bool glsl110,std::string& why);
     struct Impl;
 private:
     SceneShader();
@@ -174,9 +213,15 @@ void blend_func(GLenum source,GLenum destination);
 // The active shader's atmosphere for this frame (null: none) and sky mode.
 void haze(const SceneShader::Haze*);
 void haze_sky(bool);
+// Surface shading: the cockpit and anything else drawn after the world in the
+// scene pass is class -1 (SceneShader::surface_world).
+void surface_world(bool);
 // Bloom: emission gain for the following draws regardless of texture (the
 // first game's tracer cores), or < 0 to return to the catalogue.
 void emission_override(float);
+// Our own textures (the fire cards): the driver's smooth filter for the following draws, whatever Texture
+// Filtering says. Without it the exact magnification of that setting would turn them into blocks.
+void smooth_sampling(bool);
 // Standard HUD markings participate in both interface bloom and local phosphor.
 // Callers can select the phosphor mask independently of the bloom gain.
 void interface_emission(float);
@@ -250,9 +295,16 @@ public:
     // the cast light off for the session with one line on stderr.
     void cast_light(const float lens[4],const float planes[2],const GLint viewport[4],const int rect[4],
                     const float (*position)[4],const float (*colour)[3],unsigned n);
+    // Copies the scene's depth inside rect (x0, y0, x1, y1) for the soft smoke
+    // edges and returns the texture, or 0 when the scene is not drawn offscreen or the
+    // driver refuses the copy (logged once).
+    GLuint copy_depth(const int rect[4]);
     // The glare's hot rectangle (x0, y0, x1, y1) for this frame's bloom, or
     // nullptr for none. Set each frame before finish().
     void set_glare(const int* rect) {glare_on_=rect!=nullptr;if(rect)for(int i=0;i<4;++i)glare_[i]=rect[i];}
+    // The craft engine jets' hot extent (x0, y0, x1, y1) and the threshold of their own glare pass, or
+    // nullptr for none (docs/WEAPON-EFFECTS.md#engines). Set each frame before finish().
+    void set_engine_glare(const int* rect,float cut) {engine_glare_on_=rect!=nullptr;engine_cut_=cut;if(rect)for(int i=0;i<4;++i)engine_glare_[i]=rect[i];}
     struct Impl;
 private:
     display::AntiAliasing mode_=display::AntiAliasing::off;
@@ -262,8 +314,10 @@ private:
     int bloom_strength_=0;
     bool lens_flare_=false;
     float blur_share_=1.f;
-    bool cast_light_=false,glare_on_=false;
-    int glare_[4]{};
+    bool cast_light_=false,glare_on_=false,engine_glare_on_=false;
+    bool depth_refused_=false,depth_reported_=false;
+    int glare_[4]{},engine_glare_[4]{};
+    float engine_cut_=1.25f;
     std::vector<std::string> notes_;
     std::unique_ptr<Impl> impl_;
 };

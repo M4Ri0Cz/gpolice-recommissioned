@@ -670,7 +670,7 @@ if sys.argv[1] in ("mission-speed","mission-edits"):
     benchmark()
 
 
-def installed():
+def installed(portable=False):
     """Normal launchers in a private profile, plus F5 and a live failure jump."""
     from Xlib import X,XK,display
     from Xlib.ext import xtest
@@ -680,8 +680,59 @@ def installed():
     from time import sleep
     data=a.home/"data/gpolice-recommissioned"
     root=(data/"current").resolve()
+    player = root/"gp2/build/gped-player"
+    native = portable and player.is_file()
+    def worker(preview=True):
+        for pid in Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split():
+            ps = Path("/proc")/pid
+            try:
+                if (ps/"exe").readlink() == player and (b"--gped-preview" in (ps/"cmdline").read_bytes().split(b"\0")) == preview:
+                    if preview:
+                        # Night Shift starts in City. Inspect only this
+                        # worker's own redirected stderr, after its first draw.
+                        log=(ps/"fd/2").readlink()
+                        if (log.name!="preview.log" or not log.parent.name.startswith("view-")
+                                or log.parent.parent!=root/"gp2/.local/gped/sessions"
+                                or b"[graphics] City visibility:" not in log.read_bytes()):
+                            continue
+                    return pid
+            except (OSError, PermissionError):
+                continue
     path=root/"gp2/examples/gped/blackout-run.gped"
     assert path.read_bytes()==(a.maps/path.name).read_bytes()
+    entry = path
+    title_text = b"Blackout Run"
+    if portable:
+        from shutil import copytree
+        from qt_workspace import workspace_settings
+        from portable import Folder, MANIFEST
+        example = root/"gp2/examples/projects/Night Shift"
+        if os.environ.get("GPED_VERIFY_DEMO") == "1":
+            from hashlib import sha256
+            def contents(folder):
+                files = {}
+                for file in folder.rglob("*"):
+                    assert not file.is_symlink()
+                    if file.is_file():
+                        files[file.relative_to(folder)] = sha256(file.read_bytes()).digest()
+                return files
+            installed_demo = root.parent/"Custom Maps/Night Shift"
+            assert (root.parent/"current").resolve() == root
+            assert not installed_demo.is_symlink() and contents(installed_demo) == contents(example)
+            example = installed_demo
+            print("Verified and copied the installed editable Night Shift folder")
+        target = data/"Custom Maps/Night Shift"
+        copytree(example, target)
+        entry = target/MANIFEST
+        project = Folder(entry)
+        path = project.load()[1]
+        title_text = b"Docks"
+        settings = workspace_settings()
+        settings.setValue("bindings/mission.script", "Ctrl+Alt+J")
+        if native:
+            settings.setValue("bindings/settings.native", "Ctrl+Alt+N")
+            settings.setValue("bindings/mission.restart", "F9")
+        settings.sync()
     env=dict(os.environ)
     for k in ("WOJ_NATIVE_BINARY","GPED_GP1_ROOT","GPED_GP1_DATA","WOJ_CUE","PYTHONPATH"):
         env.pop(k,None)
@@ -694,14 +745,14 @@ def installed():
         command("gpolice-play","--check",*bits)
         command("gpolice-woj","--check-config","--config",env["WOJ_CONFIG"],*bits)
     command("gpolice-editor","--check-install")
-    command("gpolice-editor","--check",path)
+    command("gpolice-editor","--check",entry)
     print("Native configs, both architectures, launcher Check passed",root.name)
     con=display.Display()
     def windows():
         for win in con.screen().root.query_tree().children:
             try:
                 title=win.get_full_property(con.intern_atom("_NET_WM_NAME"),X.AnyPropertyType)
-                if title and b"Blackout Run" in title.value and win.get_attributes().map_state==X.IsViewable:
+                if title and title_text in title.value and win.get_attributes().map_state==X.IsViewable:
                     yield win
             except Exception:
                 continue
@@ -711,9 +762,44 @@ def installed():
         con.sync()
     def tap(sym):
         keys([(X.KeyPress,sym),(X.KeyRelease,sym)])
+    if portable:
+        with (a.home/"edit.log").open("w") as f:
+            proc=subprocess.Popen(["gpolice-editor","--ui","qt",entry],env=env,stdout=f,stderr=f)
+            try:
+                a.wait(lambda:proc.poll() is not None or list(windows()),45)
+                assert proc.poll() is None
+                win=next(windows())
+                win.set_input_focus(X.RevertToParent,X.CurrentTime)
+                con.sync()
+                sleep(1)
+                def chord(*sequence):
+                    keys([(X.KeyPress,s) for s in sequence]+[(X.KeyRelease,s) for s in reversed(sequence)])
+                    sleep(.25)
+                if native:
+                    chord("Control_L","Alt_L","n")
+                    a.wait(worker,45)
+                    sleep(1)
+                    assert worker()
+                    print("Installed preview before editing",player.name)
+                chord("Control_L","Alt_L","j")
+                chord("Control_L","End")
+                tap("Return")
+                chord("Shift_L","3")
+                tap("p")
+                tap("1")
+                chord("Control_L","s")
+                a.wait(lambda:"#p1" in load(path)["script"],8)
+                chord("Control_L","q")
+                assert proc.wait(timeout=15)==0
+                assert "#p1" in Folder(entry).load()[0]["script"]
+                print("Installed manifest launch, script edit, Save and close passed")
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(10)
     log=a.home/"installed.log"
     with log.open("w") as f:
-        proc=subprocess.Popen(["gpolice-editor","--ui","qt",path],env=env,stdout=f,stderr=f)
+        proc=subprocess.Popen(["gpolice-editor","--ui","qt",entry],env=env,stdout=f,stderr=f)
         try:
             a.wait(lambda:proc.poll() is not None or list(windows()))
             assert proc.poll() is None
@@ -721,6 +807,13 @@ def installed():
             win.set_input_focus(X.RevertToParent,X.CurrentTime)
             con.sync()
             sleep(1)
+            if native:
+                assert not worker()
+                chord("Control_L","Alt_L","n")
+                a.wait(worker,45)
+                sleep(1)
+                assert worker()
+                print("Reopened in Editor and selected native preview")
             tap("F7")
             sleep(1)
             tap("F5")
@@ -762,9 +855,42 @@ def installed():
                 return status=="attached player"
             a.wait(ready_for_input,12)
             assert live()["objectives"].get("1")==1
-            keys([(X.KeyPress,"Control_L"),(X.KeyPress,"Escape"),(X.KeyRelease,"Escape"),(X.KeyRelease,"Control_L")])
+            if portable:
+                tap("F8")
+                a.wait(lambda: con.get_input_focus().focus == win, 8)
+                assert live()["objectives"].get("1")==1
+                print("F8 returned focus to the editor with the mission still running")
+                if native:
+                    first = worker(False)
+                    assert first and not worker()
+                    # X sends a key to the descendant under the pointer
+                    # when focus is its parent. Move back to the menu bar.
+                    pos=con.screen().root.translate_coords(win,22,9)
+                    def over_menu():
+                        xtest.fake_input(con,X.MotionNotify,x=pos.x,y=pos.y)
+                        con.sync()
+                        sleep(.15)
+                        cursor=con.screen().root.query_pointer()
+                        return (cursor.root_x,cursor.root_y)==(pos.x,pos.y)
+                    a.wait(over_menu,20)
+                    assert con.get_input_focus().focus==win
+                    print("SDL released confinement, pointer back over the menu")
+                    tap("F9")
+                    a.wait(lambda:worker(False)!=first,15)
+                    a.wait(lambda:worker(False) and live(),70)
+                    a.wait(ready_for_input,15)
+                    assert live()["objectives"].get("1")==1
+                    tap("F8")
+                    a.wait(lambda:con.get_input_focus().focus==win,8)
+                    print("Observed F5 and Restart in distinct",player.name,"processes")
+            keys([(X.KeyPress,"Shift_L"),(X.KeyPress,"F5"),(X.KeyRelease,"F5"),(X.KeyRelease,"Shift_L")])
             a.wait(lambda:not list((a.home/"tmp").glob("gped-play-*")),12)
-            print("Installed Qt title, F7, real-start F5, objective 1 and Ctrl+Esc passed")
+            if native:
+                a.wait(worker,45)
+                sleep(1)
+                assert worker() and not worker(False)
+                print("Preview restored on return")
+            print("Installed Qt title, F7, real-start F5, objective 1 and Shift+F5 passed")
             win.set_input_focus(X.RevertToParent,X.CurrentTime)
             keys([(X.KeyPress,"Control_L"),(X.KeyPress,"q"),(X.KeyRelease,"q"),(X.KeyRelease,"Control_L")])
             assert proc.wait(timeout=10)==0
@@ -773,6 +899,9 @@ def installed():
                 proc.terminate()
                 proc.wait(10)
             con.close()
+    if portable:
+        print("Installed project reopened with the saved script in the live native snapshot")
+        return
     w=a.open_map("relay-shift")
     def select():
         dialog=a.app.activeModalWidget()
@@ -809,8 +938,8 @@ def installed():
     w.close()
 
 
-if sys.argv[1]=="mission-install":
-    installed()
+if sys.argv[1] in ("mission-install","portable-install"):
+    installed(sys.argv[1]=="portable-install")
 
 
 def frames():

@@ -92,6 +92,10 @@ def replacements(exe):
     add(0x47194f,0x471954,1,'    gp_world_tiles_frame(ecx,ebp);','before')
     old='    RECOMP_ENTER(0x00476248u);\n    RECOMP_REGS_LOCALS'
     rows.append((0x476248,old,old+'\n    if (gp_world_extended()) { gp_world_grid_frame((int32_t)eax); RECOMP_FLAGS_OUT(); esp+=4; RECOMP_RETURN(); }',1))
+    # Haze-Matched (19 December 2026): the per-frame range routine derives every
+    # cull and fade value from 0x53DFD4/0x53DFE8; set them first (docs/DOME-REVEAL-20261219.md).
+    old='    RECOMP_ENTER(0x0049279Cu);\n    RECOMP_REGS_LOCALS'
+    rows.append((0x49279c,old,old+'\n    gp_world_range_frame();',1))
     add(0x471a34,0x471a37,3,
         '    { int gp_pass=gp_world_tile_pass(ebx,(int32_t)edx,(int32_t)ecx);\n'
         '      if(gp_pass==1)goto L_00471AFC; if(gp_pass==0)goto L_00471BC0; }','before')

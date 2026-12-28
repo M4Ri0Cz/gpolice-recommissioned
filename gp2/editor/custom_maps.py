@@ -2,7 +2,7 @@
 from functools import cached_property, lru_cache
 import os
 
-from media import Kit, u32, CELL, PC_ROOT, GP2_BINARY, kit, pc, routes
+from media import pc_snapshot, Kit, u32, CELL, PC_ROOT, kit, pc, routes
 
 # These libraries supply the native controllers, block catalogue and materials.
 # The project owns its terrain, placements, program and presentation.
@@ -10,11 +10,10 @@ VEHICLES = {"Havoc": 1, "Venom": 7, "Raptor": 14, "Rhino": 21, "Corsair": 25}
 ENVIRONMENTS = {"City": tuple(VEHICLES)[:-1], "Orbital": ("Corsair",)}
 
 
-def require_games(editor=False):
+def require_games(editor=False, project=None, *, editing=False):
     from media import ROOT, installed
-    from desktop_io import executable
+    from players import probe, select
     import json
-    import subprocess
     if installed:
         status = json.loads((ROOT.parent / "installed.json").read_text())
         if not status.get("gp1") or not status.get("gp2"):
@@ -30,22 +29,15 @@ def require_games(editor=False):
     if not CUE.is_file() or not data_track(CUE).is_file():
         raise FileNotFoundError("Weapons of Justice needs its PAL disc. Check Game libraries.")
     routes()
-    for title, path in (("G-Police", executable(PC_ROOT,"gpolice-native")),
-                        ("Weapons of Justice", GP2_BINARY)):
-        if not path.is_file() or not os.access(path, os.X_OK):
-            raise FileNotFoundError(f"{title} player is missing. Repair the installation or choose its location in Game libraries.")
-
-    # Probe the player before accepting it. An older build would silently
-    # ignore the new objective rules, handover and HUD metadata.
-    try:
-        version = subprocess.run([GP2_BINARY, "--custom-map-version"], capture_output=True, timeout=8)
-        graphics = subprocess.run([GP2_BINARY, "--gped-graphics-version"], capture_output=True, timeout=8)
-    except subprocess.TimeoutExpired:
-        raise ValueError("The Weapons of Justice player did not respond") from None
-    if version.returncode or version.stdout.strip() != b"2":
-        raise ValueError("Update the Weapons of Justice player for combined custom maps.")
-    if graphics.returncode or graphics.stdout.strip() != b"1":
-        raise ValueError("Update the Weapons of Justice player for GPed graphics settings.")
+    if editing:
+        return
+    if project is None or project.get("game") == "gp1":
+        if not (pc_snapshot()).is_file():
+            raise FileNotFoundError("Missing original-v2.gpn. Repair G-Police or choose its port folder in Game libraries.")
+    if project is not None:
+        return select(project)
+    for role in ("gp1", "gp2", "custom"):
+        probe(role)
 
 
 class CityLibrary(Kit):

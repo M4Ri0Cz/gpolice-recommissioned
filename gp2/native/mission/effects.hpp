@@ -6,9 +6,44 @@
 #include <vector>
 namespace woj::mission {
 // The weapon whose builder emitted an effect, for [Graphics] Effects = low
-// (remaster_effects.hpp, docs/WEAPON-EFFECTS.md). Engine glows, beacons, EPP,
+// (remaster_effects.hpp, docs/WEAPON-EFFECTS.md). Engine glows, beacons,
 // destruction and civilian effects keep none and always draw as the original.
-enum class WeaponFx : std::uint8_t { none, cannon, laser, explosive, trail, muzzle };
+// plasma: the player's Corsair Plasma (cannon 11), whose hits have shapes of their own.
+// epp: the EPP's blue glows, haze, pulse and thrown bits; bbq: the BBQ-BOMB's
+// (EPP type 1) puffs and flames, which stay the original's and only gain light
+// round them. The spokes and orbiting glows of a craft hit (SHP 5092, 4978 and
+// the fire sheets) keep none.
+// launch: the puff at a launch of the player's (restored_effects.hpp).
+enum class WeaponFx : std::uint8_t { none, cannon, laser, explosive, trail, muzzle, plasma, epp, bbq, launch };
+// A contact of an EPP (a wall or the ground; a craft) or a BBQ-BOMB's first
+// touch of a surface. normal: the surface's, or against the shot's flight on
+// a craft. burn: it lights a burn of its own (EPP_BURN_REACH, EPP_BURN_CLOCKS),
+// which a further hit on the same place only keeps alive, until burn_until.
+struct EnergyContact {
+    enum Kind : std::uint8_t { wall, craft, splash } kind=wall;
+    Vec3 at{},normal{};
+    unsigned clock=0;
+    std::uint32_t serial=0;
+    bool burn=false;
+    unsigned burn_until=0;
+};
+// The three shells of a Harbinger's or a Mortar's hit (explosive_effects.hpp shell_blast(); wave_shells.hpp): their last
+// scales, Q8, times 4 (SHP 3506) or 5 (SHP 3653), and what MeshEffect::wave_shell holds besides 1 to 3, the shell's number.
+constexpr int WAVE_SHELL_SIZES[3]={6800,5600,4000};
+constexpr std::uint8_t WAVE_TWICE=4,WAVE_SECOND=5;   // the third shell of a world hit, which the original emits twice; its second copy
+constexpr float EPP_HAZE_HALF=1973.f*1356.f/256.f;     // the EPP hit's haze at its first size, half-width in world units
+constexpr float EPP_BURN_REACH=.3f*EPP_HAZE_HALF;
+constexpr unsigned EPP_BURN_CLOCKS=1800;
+// A wall hit at `at`: true when no burn is alive there (it lights one);
+// otherwise the live burn's time starts again.
+inline bool epp_burn_new(std::vector<EnergyContact>& contacts,Vec3 at,unsigned now) {
+    for(auto& c:contacts) {
+        if(!c.burn || c.burn_until<=now)continue;
+        const double x=at.x-c.at.x,y=at.y-c.at.y,z=at.z-c.at.z;
+        if(x*x+y*y+z*z<double(EPP_BURN_REACH)*EPP_BURN_REACH){c.burn_until=now+EPP_BURN_CLOCKS;return false;}
+    }
+    return true;
+}
 struct CraftGlow {
     int model=0,minimum=0,maximum=0;
     unsigned attachment=0;
@@ -56,6 +91,8 @@ struct MeshEffect {
     std::vector<int> frames;
     unsigned cycles=1;
     bool alpha=false;
+    bool solid=false;       // an opaque model (a shell casing), not a sheet of light or smoke
+    bool flame=false;       // the Raptor's cannon fire: at Effects = low and higher a card of our own stands for it (jet_cards.hpp)
     int angular_velocity=0; // raw descriptor+5c; constructor divides by1024
     std::array<int,3> fade_rgb{227,227,227};
     steering::Matrix basis{};
@@ -95,6 +132,30 @@ struct MeshEffect {
     // (docs/MARKS-DESIGN.md#missile-scorch). Presentation only.
     bool surface_blast=false;
     Vec3 surface_normal{},blast_at{};
+    // Whether blast_at is a surface that was found: its fire sinks into it. A
+    // Harbinger's spherical wave: found all round the hit. Presentation only.
+    bool surface_found=false;
+    // A BBQ-BOMB's flame: the number of its bomb (FlightProjectile::fx_number)
+    // and its own among that bomb's flames, from 0. Presentation only.
+    std::uint32_t fx_shot=0,fx_flame=0;
+    // A Corsair Plasma hit (WeaponFx::plasma): where the ball struck, before the
+    // original scattered its puff or star; the way its sparks fly (the hull's
+    // normal, or against the ball's flight on a craft); and the struck craft's
+    // velocity in units per millisecond. Presentation only.
+    Vec3 contact{},contact_normal{};
+    std::array<float,3> contact_drift{};
+    // Presentation only (docs/WEAPON-EFFECTS.md#ring, #pings, #starburst-hit, #crown): the type of the Corsair's missile whose hit
+    // made this shape (a SONIC's 12 or 15), or 9 for a Starburst's hit on a wall (0: none, or another weapon's; on a wall or street contact_normal is its normal), and the part of a craft's
+    // destruction crown it carries (1 a ray sheet, SHP 5092; 2 the glow, SHP 4978; 0 none) with the
+    // number that the shapes of one destruction share.
+    std::uint8_t hit_type=0,crown=0;
+    // Presentation only: the type of the missile whose hit made this shape, whoever fired it (0 none, or type 0); and which of
+    // the four glows round a craft the EPP has struck this is (1 to 4; 0 none).
+    std::uint8_t missile=0,orbit_glow=0;
+    std::uint32_t crown_group=0;
+    // Presentation only: which of a spherical wave's shells this is (0 none, WAVE_SHELL_SIZES). A Harbinger's on a wall or
+    // street has the surface it stands on in blast_at and surface_normal, with surface_blast and surface_found.
+    std::uint8_t wave_shell=0;
     int frame(unsigned age) const {
         if(frames.empty())return model;
         const auto phase=(std::uint64_t(age)*cycles)%unsigned(std::max(1,duration));

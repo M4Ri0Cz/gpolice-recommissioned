@@ -16,7 +16,14 @@ public:
     void reset();
     // Mix native-clock stereo PCM into the 44.1 kHz output field. Radio
     // retains priority on the single retail soundtrack stream.
-    void mix(double* stereo, unsigned frames, int mood, bool radio_active);
+    // A one-shot can start partway through a field after the initial seek
+    // or radio hold. Offsets/counts are output frames, times refer to XA.
+    struct CutSpan {
+        unsigned offset=0, count=0;
+        double start_ms=0;
+        bool ended=false;
+    };
+    void mix(double* stereo, unsigned frames, int mood, bool radio_active, CutSpan* cut=nullptr);
 
 private:
     struct Track {
